@@ -454,6 +454,18 @@ fn a_simple_part_brings_a_stock_of_its_own_size() {
         assert!((p.min.z - s.cam.stock_floor_z()).abs() < 1e-6 && s.pending_shape.is_none(), "{spec:?}");
         // Turned or clamped in the chuck it is made again the same way.
         assert_eq!(s.stock_origin, Some(crate::app::state::StockOrigin::Dialog(spec.stock())));
+        // Its window opens with these values, and with the sizes it has.
+        for loaded in [false, true] {
+            if loaded {
+                s.stock_origin = None;
+            }
+            crate::app::commands::open_stock_edit(&mut s);
+            let e = s.stock_dialog.take().unwrap_or_else(|| panic!("{spec:?}: {}", s.status)).spec;
+            assert_eq!(e.form == crate::cam::stock_spec::StockForm::Round, round);
+            crate::app::commands::create_stock(&mut s, e).unwrap();
+            let again = s.cam.stock.as_ref().unwrap();
+            assert!((again.aabb.min - stock.aabb.min).length() < 1e-4 && (again.aabb.max - stock.aabb.max).length() < 1e-4, "{spec:?} {loaded}: {:?}", again.aabb);
+        }
         if spec.kind == K::Rect {
             plan(&mut s);
         }

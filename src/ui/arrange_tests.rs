@@ -837,6 +837,19 @@ fn every_part_comes_from_its_own_block_with_its_own_zero() {
         assert!(seen.iter().any(|t| t.contains(want)), "{want}: {seen:?}");
     }
     s.stock_dialog = None;
+    // The blocks there are, edited: also after loading a project.
+    for loaded in [false, true] {
+        let kept = s.stock_origin.clone();
+        if loaded {
+            s.stock_origin = None;
+        }
+        crate::app::commands::open_stock_edit(&mut s);
+        let e = s.stock_dialog.take().unwrap_or_else(|| panic!("{}", s.status)).spec;
+        assert!(e.per_part && e.own_zero == s.cam_engine.zero_per_block);
+        let again = s.cam.blocks_from_spec(&s.scene, &e).unwrap();
+        assert!((again.aabb.min - stock.aabb.min).length() < 1e-4 && (again.aabb.max - stock.aabb.max).length() < 1e-4, "{:?} {:?}", again.aabb, stock.aabb);
+        s.stock_origin = kept;
+    }
     let lines = crate::app::commands::block_zero_lines(&s).unwrap();
     assert!(lines.len() == 2 && lines[0].contains("G54") && lines[1].contains("G55"), "{lines:?}");
 

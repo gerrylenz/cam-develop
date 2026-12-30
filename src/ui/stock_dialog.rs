@@ -23,22 +23,39 @@ pub struct StockDialog {
     /// Workpiece material (all operations take their cutting values from it).
     pub material: Material,
     pub error: Option<String>,
+    /// The values of the stock there is, when that one is edited.
+    pub edited: Option<StockSpec>,
 }
 
 impl StockDialog {
     /// Start from the last values; exact dimensions not set yet are filled
     /// from the workpiece.
     pub fn open(state: &AppState, part: Aabb) -> Self {
-        let mut spec = state.stock_spec.clone();
+        Self::with(state, part, state.stock_spec.clone())
+    }
+
+    /// The stock there is again, made with `spec`.
+    pub fn edit(state: &AppState, part: Aabb, spec: StockSpec) -> Self {
+        let mut d = Self::with(state, part, spec);
+        d.edited = Some(d.spec.clone());
+        d
+    }
+
+    fn with(state: &AppState, part: Aabb, mut spec: StockSpec) -> Self {
         let verts = state.cam.workpiece_vertices_world(&state.scene);
-        if spec.len_x <= 0.0 || spec.len_y <= 0.0 || spec.diameter <= 0.0 || spec.height <= 0.0 {
-            spec.prefill_exact(&part, &verts);
+        // Only those not set: the others are the stock's own.
+        let mut fill = spec.clone();
+        fill.prefill_exact(&part, &verts);
+        for (v, f) in [(&mut spec.len_x, fill.len_x), (&mut spec.len_y, fill.len_y), (&mut spec.diameter, fill.diameter), (&mut spec.height, fill.height)] {
+            if *v <= 0.0 {
+                *v = f;
+            }
         }
         let parts = match state.cam.rotary_mount {
             Some(_) => 1,
             None => state.cam.stock_groups(&state.scene).map_or(1, |g| g.len()),
         };
-        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, material: state.cam.library_material, error: None }
+        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, material: state.cam.library_material, error: None, edited: None }
     }
 }
 
@@ -218,7 +235,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             egui::vec2(ui.available_width(), 26.0),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
-            ui.heading(t!("stock_dialog.title"));
+            ui.heading(if dlg.edited.is_some() { t!("stock_dialog.edit_title") } else { t!("stock_dialog.title") });
             ui.add_space(10.0);
             ui.label(egui::RichText::new(t!("stock_dialog.part_size", x = format!("{:.1}", s.x), y = format!("{:.1}", s.y), z = format!("{:.1}", s.z))).weak());
             },
@@ -333,7 +350,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
                 cancel = true;
             }
-            if crate::ui::chrome::icon_button(ui, "check", t!("stock_dialog.create")).clicked() {
+            let ok = if dlg.edited.is_some() { t!("stock_dialog.apply") } else { t!("stock_dialog.create") };
+            if crate::ui::chrome::icon_button(ui, "check", ok).clicked() {
                 create = true;
             }
         });
@@ -342,12 +360,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         cancel = true;
     }
     if create {
-        state.stock_spec = dlg.spec.clone();
-        // Stock and material are one step.
-        let made = state.undoable(crate::i18n::tr("cmd.stock.dialog.label"), |s| {
-            crate::app::commands::create_stock_from_spec(s).map(|()| s.set_workpiece_material(dlg.material))
-        });
-        match made {
+        match accept(state, &dlg) {
             Ok(n) => {
                 if n > 0 {
                     state.status = t!(
@@ -365,6 +378,30 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if !cancel {
         state.stock_dialog = Some(dlg);
     }
+}
+
+/// „Anlegen“ / „Übernehmen“: stock and material are one step. An edited stock
+/// left as it was stays, with its paths. Returns how many operations took the
+/// material.
+pub(crate) fn accept(state: &mut AppState, dlg: &StockDialog) -> Result<usize, String> {
+    let Some(before) = &dlg.edited else {
+        state.stock_spec = dlg.spec.clone();
+        return state.undoable(crate::i18n::tr("cmd.stock.dialog.label"), |s| {
+            crate::app::commands::create_stock_from_spec(s).map(|()| s.set_workpiece_material(dlg.material))
+        });
+    };
+    if *before == dlg.spec && dlg.material == state.cam.library_material {
+        return Ok(0);
+    }
+    state.undoable(t!("stock_dialog.edit_title"), |s| {
+        if *before != dlg.spec {
+            crate::app::commands::create_stock(s, dlg.spec.clone())?;
+            // The sizes belong to this part; the next one starts from the
+            // values last used to make a stock.
+            (s.stock_spec.per_part, s.stock_spec.own_zero) = (dlg.spec.per_part, dlg.spec.own_zero);
+        }
+        Ok(s.set_workpiece_material(dlg.material))
+    })
 }
 
 /// Every workpiece material, grouped by ISO 513 main group (with its colour

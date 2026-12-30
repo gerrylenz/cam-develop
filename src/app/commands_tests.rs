@@ -1293,6 +1293,70 @@ fn wcs_follows_a_new_stock() {
     assert_eq!(s.cam.wcs_origin, o);
 }
 
+/// 2026-12-30: the stock is edited in its dialog, which opens with the values
+/// of the stock there is — also of one from a loaded project — and not with
+/// those typed last. Left as it was it keeps the paths.
+#[test]
+fn the_stock_is_edited_with_its_own_values() {
+    use crate::cam::stock_spec::{StockForm, StockSizing, StockSpec};
+    use crate::ui::stock_dialog::accept;
+    let mut s = headless_state();
+    commands::open_stock_edit(&mut s);
+    assert!(s.stock_dialog.is_none() && !s.status.is_empty());
+    load_gallery(&mut s);
+    commands::open_stock_edit(&mut s);
+    assert!(s.stock_dialog.is_none(), "nothing to edit yet");
+    let last = s.stock_spec.clone();
+    let rect = StockSpec { x_neg: 3.0, y_pos: 4.5, z_pos: 1.5, z_neg: 1.0, ..Default::default() };
+    let exact = StockSpec { sizing: StockSizing::Exact, len_x: 400.0, len_y: 300.0, height: 80.0, ..Default::default() };
+    let round = StockSpec { form: StockForm::Round, radial: 2.5, z_pos: 3.0, ..Default::default() };
+    for (spec, loaded) in [(&rect, false), (&rect, true), (&exact, false), (&exact, true), (&round, false), (&round, true)] {
+        commands::create_stock(&mut s, spec.clone()).unwrap();
+        if loaded {
+            s.stock_origin = None;
+        }
+        let before = s.cam.stock.clone().unwrap();
+        commands::open_stock_edit(&mut s);
+        let d = s.stock_dialog.take().unwrap_or_else(|| panic!("{spec:?} {loaded}: {}", s.status));
+        assert_eq!(d.spec.form, spec.form);
+        if !loaded {
+            assert_eq!(d.spec.sizing, spec.sizing);
+        }
+        // Made again with these values it is the same stock.
+        commands::create_stock(&mut s, d.spec.clone()).unwrap();
+        let again = s.cam.stock.clone().unwrap();
+        assert!((again.aabb.min - before.aabb.min).length() < 1e-5 && (again.aabb.max - before.aabb.max).length() < 1e-5, "{spec:?} {loaded}: {:?} {:?}", again.aabb, before.aabb);
+        // The exact sizes are those of the stock too.
+        let size = before.size();
+        assert!((d.spec.height - size.z).abs() < 1e-5, "{:?} {size:?}", d.spec);
+        if spec.form == StockForm::Rect {
+            assert!((d.spec.len_x - size.x).abs() < 1e-5 && (d.spec.len_y - size.y).abs() < 1e-5, "{:?} {size:?}", d.spec);
+        }
+        assert_eq!(s.stock_spec, last);
+    }
+    // Unchanged: nothing happens. Changed: the new stock, and the values
+    // typed last stay for the next part.
+    commands::create_stock(&mut s, rect.clone()).unwrap();
+    let (before, origin) = (s.cam.stock.clone(), s.stock_origin.clone());
+    commands::open_stock_edit(&mut s);
+    let mut d = s.stock_dialog.take().unwrap();
+    assert_eq!(accept(&mut s, &d), Ok(0));
+    assert_eq!((&s.cam.stock, &s.stock_origin), (&before, &origin));
+    d.spec.z_pos += 5.0;
+    accept(&mut s, &d).unwrap();
+    let grown = s.cam.stock.as_ref().unwrap().aabb.max.z - before.as_ref().unwrap().aabb.max.z;
+    assert!((grown - 5.0).abs() < 1e-6, "{grown}");
+    assert_eq!(s.stock_spec, last);
+    assert_eq!(run(&mut s, "edit.undo").0, Dispatch::Ran);
+    assert_eq!(s.cam.stock, before);
+    // What an earlier clamping left has no values to change.
+    let bounds = before.unwrap().aabb;
+    s.cam.stock.as_mut().unwrap().shape = crate::cam::stock::StockShape::Columns { bounds, nx: 1, ny: 1, cols: vec![vec![[bounds.min.z, bounds.max.z]]] };
+    commands::open_stock_edit(&mut s);
+    assert!(s.stock_dialog.is_none());
+    assert_eq!(s.status, t!("stock_dialog.own_shape"));
+}
+
 /// 2026-12-21: another stock afterwards — every path is outdated, also one
 /// from a loaded project (no recorded inputs) and where the part had to be
 /// moved, and the vise jaws clamp the new stock, also after the old one was

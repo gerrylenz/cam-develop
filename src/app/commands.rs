@@ -2113,6 +2113,35 @@ pub(crate) fn open_stock_dialog(s: &mut AppState) {
     };
     s.stock_dialog = Some(crate::ui::stock_dialog::StockDialog::open(s, bb));
 }
+/// Whether the stock there is can be opened again in its dialog, else why not.
+pub(crate) fn can_edit_stock(s: &AppState) -> Result<(), String> {
+    use crate::cam::stock::StockShape as S;
+    availability("stock.dialog", s, false).map_err(|e| e.to_string())?;
+    match s.cam.stock.as_ref().map(|b| &b.shape) {
+        Some(S::Aabb | S::Cylinder { .. } | S::Blocks(_)) => Ok(()),
+        Some(_) => Err(t!("stock_dialog.own_shape").into()),
+        None => Err(t!("tree.no_stock").into()),
+    }
+}
+/// The stock dialog with the values of the stock there is.
+pub(crate) fn open_stock_edit(s: &mut AppState) {
+    let spec = can_edit_stock(s).and_then(|()| {
+        let bb = stock_aabb_from_model(s).ok_or(t!("commands.no_model_aabb"))?;
+        let made = match &s.stock_origin {
+            Some(crate::app::state::StockOrigin::Dialog(spec)) => Some(spec),
+            _ => None,
+        };
+        let mut spec = s.cam.spec_of_stock(&s.scene, bb, made).ok_or(t!("stock_dialog.own_shape"))?;
+        if spec.per_part {
+            spec.own_zero = s.cam_engine.zero_per_block;
+        }
+        Ok((bb, spec))
+    });
+    match spec {
+        Ok((bb, spec)) => s.stock_dialog = Some(crate::ui::stock_dialog::StockDialog::edit(s, bb, spec)),
+        Err(why) => s.status = why,
+    }
+}
 /// How many zero points the control of the machine has, and its name.
 pub(crate) fn work_offsets(s: &AppState) -> (usize, String) {
     post_script(s).map_or((9, "RS274NGC".into()), |p| (p.work_offsets(), p.description))

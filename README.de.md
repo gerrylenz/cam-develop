@@ -787,7 +787,8 @@ anlegen.
   jeder Operation und der Aufspannung und wechselt nach dem Erzeugen der
   Bahnen in den Tab „Setup“. Im Tab „Modell“ löscht ein Rechtsklick ein
   Feature samt seinen Operationen und Bahnen; aufgelegte Texte und Zeichnungen
-  öffnet er mit **Bearbeiten…** wieder in ihrem Fenster.
+  öffnet er mit **Bearbeiten…** wieder in ihrem Fenster. Doppelklick oder
+  Rechtsklick auf das Rohteil öffnet dessen Fenster mit den jetzigen Werten.
 - **Eine einzelne Bahn rechnen:** Rechtsklick auf eine Operation → **Bahnen
   erzeugen** rechnet nur diese Operation. Bahnen danach bleiben stehen,
   solange sie noch passen, sonst werden sie als veraltet markiert. Nach dem

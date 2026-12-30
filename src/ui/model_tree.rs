@@ -1872,10 +1872,14 @@ fn show_node(
             }
             if label.double_clicked() {
                 *select = Some((id, false));
-                *fit_id = Some(id);
+                if state.cam.stock_object == Some(id) {
+                    pick = Some(PartPick::EditStock);
+                } else {
+                    *fit_id = Some(id);
+                }
             }
             if has_part_menu(state, id) {
-                label.context_menu(|ui| pick = part_menu(ui, state, id));
+                label.context_menu(|ui| pick = part_menu(ui, state, id).or(pick));
             }
             match role {
                 Some(r @ BodyRole::Unclassified) => {
@@ -1940,16 +1944,19 @@ pub(crate) enum PartPick {
     PlanAll,
     /// The stock dialog: nothing is planned without a stock.
     Stock,
+    /// The stock dialog with the values of the stock there is.
+    EditStock,
     Role(BodyRole),
     RemovePart,
     RemoveModel,
     Copies(u32),
 }
 
-/// A body, an assembly or a copy on the plasma sheet: right click opens
+/// A body, an assembly, the stock or a copy on the plasma sheet: right click opens
 /// [`part_menu`], in the browser and in the view.
 pub(crate) fn has_part_menu(state: &AppState, id: CadObjectId) -> bool {
     state.cam.is_part_copy(id)
+        || state.cam.stock_object == Some(id)
         || state.scene.get(id).is_some_and(|o| {
             (o.cad_body_id.is_some() && o.body_role().is_some())
                 || (state.document.is_some() && (o.kind == ObjectKind::Assembly || state.scene.model_object_ids().contains(&id)))
@@ -1967,6 +1974,16 @@ pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) ->
         }
         if ui.add(menu_entry(ui.ctx(), Some("delete"), t!("tree.copy.remove_all"))).on_hover_text(t!("tree.copy.remove_all_tip")).clicked() {
             pick = Some(PartPick::Copies(1));
+        }
+    } else if state.cam.stock_object == Some(id) {
+        let can = crate::app::commands::can_edit_stock(state);
+        let r = ui.add_enabled(can.is_ok(), menu_entry(ui.ctx(), Some("settings"), t!("tree.edit_stock"))).on_hover_text(t!("tree.edit_stock_tip"));
+        if r.clicked() {
+            pick = Some(PartPick::EditStock);
+        }
+        // Greyed: why.
+        if let Err(why) = can {
+            ui.label(egui::RichText::new(why).small().weak());
         }
     } else {
         let several = state.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
@@ -2028,6 +2045,7 @@ pub(crate) fn apply_part_pick(state: &mut AppState, id: CadObjectId, pick: PartP
         }
         PartPick::PlanAll => crate::app::commands::run_auto_plan(state),
         PartPick::Stock => crate::app::commands::open_stock_dialog(state),
+        PartPick::EditStock => crate::app::commands::open_stock_edit(state),
         PartPick::Role(r) => state.set_body_role(&ids, r),
         PartPick::RemovePart => {
             let bodies: Vec<_> = ids.iter().filter_map(|i| state.scene.get(*i)?.cad_body_id).collect();
@@ -2106,6 +2124,64 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| assert_eq!(browser_tab_row(ui, &s), None));
         });
+    }
+
+    /// 2026-12-30: the stock's row opens its dialog, by a double click and
+    /// from the menu of the right click.
+    #[test]
+    fn the_stock_row_opens_the_stock_dialog() {
+        let mut s = AppState::new();
+        let part = crate::geometry::bounding_box::Aabb { min: DVec3::ZERO, max: DVec3::new(50.0, 40.0, 10.0) };
+        s.cam.set_stock_from_aabb(&mut s.scene, part, 2.0).unwrap();
+        let id = s.cam.stock_object.unwrap();
+        assert!(has_part_menu(&s, id));
+        for menu in [false, true] {
+            s.status.clear();
+            let ctx = egui::Context::default();
+            let frame = |s: &mut AppState, time: f64, events: Vec<egui::Event>| {
+                let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 500.0)));
+                let mut fit = None;
+                let out = ctx.run(egui::RawInput { events, screen_rect, time: Some(time), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        show_node(ui, s, id, 0, &mut None, &mut None, &mut fit, &mut None, &mut None, &mut None, &mut Vec::new(), &mut None);
+                    });
+                });
+                assert_eq!(fit, None);
+                fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                    match shape {
+                        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+                        _ => {}
+                    }
+                }
+                let mut found = Vec::new();
+                out.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+                found
+            };
+            let name = s.scene.get(id).unwrap().name.clone();
+            let find = |f: &[(String, egui::Pos2)], what: &str| f.iter().find(|t| t.0.contains(what)).unwrap_or_else(|| panic!("{what}: {f:?}")).1;
+            frame(&mut s, 0.0, vec![]);
+            let at = find(&frame(&mut s, 0.1, vec![]), &name);
+            let press = |button, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+            frame(&mut s, 0.2, vec![egui::Event::PointerMoved(at)]);
+            if menu {
+                frame(&mut s, 0.3, vec![press(egui::PointerButton::Secondary, true)]);
+                frame(&mut s, 0.35, vec![press(egui::PointerButton::Secondary, false)]);
+                frame(&mut s, 0.4, vec![]);
+                let f = frame(&mut s, 0.5, vec![]);
+                find(&f, t!("tree.edit_stock"));
+                // Without a model it is greyed, with the reason below it.
+                let why = crate::app::commands::can_edit_stock(&s).unwrap_err();
+                find(&f, &why);
+            } else {
+                for t in [0.3, 0.4] {
+                    frame(&mut s, t, vec![press(egui::PointerButton::Primary, true)]);
+                    frame(&mut s, t + 0.05, vec![press(egui::PointerButton::Primary, false)]);
+                }
+                // (Refused here, with the reason: there is no model.)
+                assert_eq!(s.status, crate::app::commands::can_edit_stock(&s).unwrap_err());
+            }
+        }
     }
 
     #[test]

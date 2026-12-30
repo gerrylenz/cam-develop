@@ -422,11 +422,17 @@ impl CamSession {
         part: Aabb,
         spec: &crate::cam::stock_spec::StockSpec,
     ) -> Result<CadObjectId, String> {
+        let stock = self.stock_of_spec(scene, part, spec)?;
+        let id = self.set_stock_box(scene, stock).map_err(|e| e.to_string())?;
+        // Built as asked, not a fallback.
+        self.stock_aabb_fallback_reason = None;
+        Ok(id)
+    }
+
+    /// The stock [`Self::set_stock_from_spec`] installs.
+    fn stock_of_spec(&self, scene: &Scene, part: Aabb, spec: &crate::cam::stock_spec::StockSpec) -> Result<StockBox, String> {
         if self.wants_blocks(scene, spec) {
-            let stock = self.blocks_from_spec(scene, spec)?;
-            let id = self.set_stock_box(scene, stock).map_err(|e| e.to_string())?;
-            self.stock_aabb_fallback_reason = None;
-            return Ok(id);
+            return self.blocks_from_spec(scene, spec);
         }
         let verts = self.workpiece_vertices_world(scene);
         // Round stock along the rotary axis when the part is clamped on it,
@@ -441,11 +447,41 @@ impl CamSession {
                 }
             }
         }
-        let stock = spec.build_ex(&part, &verts, self.rotary_mount.map(|m| m.axis))?;
-        let id = self.set_stock_box(scene, stock).map_err(|e| e.to_string())?;
-        // Built as asked, not a fallback.
-        self.stock_aabb_fallback_reason = None;
-        Ok(id)
+        spec.build_ex(&part, &verts, self.rotary_mount.map(|m| m.axis))
+    }
+
+    /// The dialog's values for the stock there is: `made` with, while they
+    /// still give it, else read off its shape (a loaded project, a stock
+    /// made without the dialog, a part laid another way since). `None`: it
+    /// has a shape of its own, e.g. what an earlier clamping left.
+    pub fn spec_of_stock(&self, scene: &Scene, part: Aabb, made: Option<&crate::cam::stock_spec::StockSpec>) -> Option<crate::cam::stock_spec::StockSpec> {
+        use crate::cam::stock_spec::StockSpec;
+        let now = self.stock.as_ref()?;
+        let same = |b: &StockBox| {
+            std::mem::discriminant(&b.shape) == std::mem::discriminant(&now.shape)
+                && (b.aabb.min - now.aabb.min).length() < 1e-3
+                && (b.aabb.max - now.aabb.max).length() < 1e-3
+        };
+        if let Some(spec) = made.filter(|spec| self.stock_of_spec(scene, part, spec).is_ok_and(|b| same(&b))) {
+            let mut spec = spec.clone();
+            // The exact sizes start from the stock there is.
+            if let Some(is) = self.spec_of_stock(scene, part, None).filter(|_| spec.sizing != crate::cam::stock_spec::StockSizing::Exact) {
+                (spec.len_x, spec.len_y, spec.diameter, spec.height) = (is.len_x, is.len_y, is.diameter, is.height);
+            }
+            return Some(spec);
+        }
+        if let Some(blocks) = now.blocks() {
+            let groups = self.stock_groups(scene).ok()?;
+            let floor = groups.iter().map(|g| g.1.min.z).fold(f64::INFINITY, f64::min);
+            let of = |b: &crate::cam::stock::StockBlock| {
+                let (ids, mut part) = groups.iter().find(|g| g.0.iter().any(|i| scene.get(*i).and_then(|o| o.cad_body_id).is_some_and(|x| b.bodies.contains(&x)))).cloned()?;
+                part.min.z = floor;
+                let verts: Vec<DVec3> = ids.iter().flat_map(|id| self.vertices_world_of(scene, *id)).collect();
+                StockSpec::of_stock(&b.stock, &part, &verts, None)
+            };
+            return blocks.first().and_then(of).map(|s| StockSpec { per_part: true, ..s });
+        }
+        StockSpec::of_stock(now, &part, &self.workpiece_vertices_world(scene), self.rotary_mount.map(|m| m.axis))
     }
 
     /// Install a pre-built stock solid (Occupancy / OrientedBox / Aabb) into the session.

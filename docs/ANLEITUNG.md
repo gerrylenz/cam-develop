@@ -1012,6 +1012,12 @@ wieder; der Plan wird danach neu berechnet.
 
 Das Rohteil erscheint als Umriss um das Teil.
 
+**Später ändern:** Doppelklicke im Browser im Tab **Modell** auf das Rohteil,
+oder klicke es mit der rechten Maustaste an und wähle **Rohteil bearbeiten…**.
+Das Fenster geht mit den jetzigen Werten auf. Nach **Übernehmen** erzeugst du
+die Bahnen neu. Ein Rohteil, das aus einem früheren Setup übrig ist, lässt sich
+so nicht ändern.
+
 Tipp: Den Werkstoff kannst du auch später in der Titelleiste ändern. Ein
 Klick auf den Werkstoff öffnet die Liste. Alle Operationen bekommen dann
 neue Schnittwerte.
@@ -1019,10 +1025,6 @@ neue Schnittwerte.
 ### Schritt 3: Nullpunkt setzen
 
 Der Nullpunkt (WCS) ist der Punkt, an dem du an der Maschine antastest.
-
-Solange du ihn nicht selbst setzt, liegt Z beim Fräsen auf der Oberseite des
-Rohteils und geht mit, wenn du das Rohteil änderst. X und Y stellst du hier
-ein.
 
 Klicke in der Gruppe „WCS“ auf:
 

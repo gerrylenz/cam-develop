@@ -744,7 +744,8 @@ be edited, excluded or added by hand in the browser.
   operation and of the setup and switches to the Setup tab once toolpaths
   were made. In the Model tab a right-click deletes a feature with its
   operations and toolpaths; a text or drawing laid on is opened in its window
-  again with **Edit…**.
+  again with **Edit…**. A double click or right click on the stock opens its
+  window with the present values.
 - **Compute a single toolpath:** right-click on an operation → **Generate
   toolpaths** computes this operation only. Later toolpaths stay as long as
   they still fit, otherwise they are marked as outdated. After a project is

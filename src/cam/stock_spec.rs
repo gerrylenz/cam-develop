@@ -170,6 +170,43 @@ impl StockSpec {
         self.height = up(s.z + self.z_pos + self.z_neg);
     }
 
+    /// The values that give `stock` round `part` (world envelope, its mesh
+    /// `vertices`), for a stock that is a box or a bar; `None`: no values of
+    /// the dialog give such a shape.
+    pub fn of_stock(stock: &StockBox, part: &Aabb, vertices: &[DVec3], clamped: Option<DVec3>) -> Option<Self> {
+        use crate::cam::stock::StockShape;
+        // (Free of the noise of subtracting: 2, not 2.0000000000000004.)
+        let over = |v: f64| ((v * 1e6).round() / 1e6).max(0.0);
+        let mut s = Self::default();
+        match &stock.shape {
+            StockShape::Aabb => {
+                let (lo, hi, size) = (part.min - stock.aabb.min, stock.aabb.max - part.max, stock.aabb.size());
+                (s.x_neg, s.y_neg, s.z_neg) = (over(lo.x), over(lo.y), over(lo.z));
+                (s.x_pos, s.y_pos, s.z_pos) = (over(hi.x), over(hi.y), over(hi.z));
+                (s.len_x, s.len_y, s.height) = (over(size.x), over(size.y), over(size.z));
+                s.diameter = over(size.x.hypot(size.y).ceil());
+            }
+            StockShape::Cylinder { center, radius, half_len, axis } => {
+                let k = (0..3).find(|k| axis[*k].abs() > 1.0 - 1e-9)?;
+                s.form = StockForm::Round;
+                if s.resolved_axis(part, clamped) != k {
+                    s.round_axis = [RoundAxis::X, RoundAxis::Y, RoundAxis::Z][k];
+                }
+                let corners = [part.min, part.max];
+                let corners: Vec<DVec3> = (0..8).map(|i| dvec3(corners[i & 1].x, corners[i >> 1 & 1].y, corners[i >> 2].z)).collect();
+                let pts = if vertices.is_empty() { &corners } else { vertices };
+                let need = pts.iter().map(|p| { let mut d = *p - *center; d[k] = 0.0; d.length() }).fold(0.0, f64::max);
+                s.radial = over(radius - need);
+                s.z_neg = over(part.min[k] - (center[k] - half_len));
+                s.z_pos = over(center[k] + half_len - part.max[k]);
+                (s.diameter, s.height) = (over(2.0 * radius), over(2.0 * half_len));
+                (s.len_x, s.len_y) = (s.diameter, s.diameter);
+            }
+            _ => return None,
+        }
+        Some(s)
+    }
+
     /// The stock for workpiece `part` (world envelope) with its mesh
     /// `vertices` (world; empty → envelope corners).
     #[cfg(test)]

@@ -853,7 +853,8 @@ impl PartGougeChecker {
     /// details between them (within `x_span`, which holds every row);
     /// `body(x, y)` gives the swept body's interval(s); the deepest overlap wins.
     /// The body lies within `z`: a known ray without material there is not
-    /// asked for it.
+    /// asked for it, and `body` is told the column (`None`: not known) so
+    /// that it need not work out what stays clear of it.
     #[allow(clippy::too_many_arguments)]
     fn scan(
         &self,
@@ -862,7 +863,7 @@ impl PartGougeChecker {
         x_span: (f64, f64),
         z: (f64, f64),
         row: impl Fn(f64) -> Option<(f64, f64)>,
-        body: impl Fn(f64, f64) -> [Option<(f64, f64)>; 2],
+        body: impl Fn(f64, f64, Option<&Column>) -> [Option<(f64, f64)>; 2],
         segment: usize,
     ) -> Option<GougeHit> {
         let iy0 = (((y_lo - self.y0) / self.d - 0.5).ceil().max(0.0)) as usize;
@@ -881,7 +882,7 @@ impl PartGougeChecker {
                     if clear(p.col.as_ref()) {
                         continue;
                     }
-                    for iv in body(p.x, p.y).into_iter().flatten() {
+                    for iv in body(p.x, p.y, p.col.as_ref()).into_iter().flatten() {
                         if let Some((len, top, kind)) = self.overlap_of(p.col.as_ref(), p.x, p.y, iv.0, iv.1) {
                             worst = deeper(worst, Some(GougeHit { kind, at: DVec3::new(p.x, p.y, top), depth: len, segment }));
                         }
@@ -905,11 +906,12 @@ impl PartGougeChecker {
             }
             let ix1 = (ix1f as usize).min(self.full.0 - 1);
             for ix in ix0..=ix1 {
-                if ix < self.nx && iy < self.ny && clear(self.rays[ix + iy * self.nx].as_ref()) {
+                let known = (ix < self.nx && iy < self.ny).then(|| self.rays[ix + iy * self.nx].as_ref()).flatten();
+                if clear(known) {
                     continue;
                 }
                 let (x, y) = self.ray_xy(ix, iy);
-                for iv in body(x, y).into_iter().flatten() {
+                for iv in body(x, y, known).into_iter().flatten() {
                     if let Some((len, top, kind)) = self.overlap(ix, iy, iv.0, iv.1) {
                         worst = deeper(worst, Some(GougeHit { kind, at: DVec3::new(x, y, top), depth: len, segment }));
                     }
@@ -1086,7 +1088,7 @@ impl PartGougeChecker {
             let hit = if vertical {
                 let rows = |y: f64| stadium_row_x(y, a, b, r);
                 let (y_lo, y_hi) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
-                self.scan(y_lo, y_hi, (a.x.min(b.x) - r, a.x.max(b.x) + r), ANY_HEIGHT, rows, |x, y| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
+                self.scan(y_lo, y_hi, (a.x.min(b.x) - r, a.x.max(b.x) + r), ANY_HEIGHT, rows, |x, y, _| [flat_sweep_interval(x, y, a, b, r2, flute_len), None], i)
             } else {
                 self.stamps(a, b, axis, radius, r, flute_len, i)
             };
@@ -1122,7 +1124,7 @@ impl PartGougeChecker {
                 (tip.x - radius, tip.x + radius),
                 ANY_HEIGHT,
                 |_| Some((tip.x - radius, tip.x + radius)),
-                |x, y| {
+                |x, y, _| {
                     let d = (x - tip.x).hypot(y - tip.y);
                     if d > r {
                         return [None, None];
@@ -1165,6 +1167,7 @@ impl PartGougeChecker {
         if flute_len > t_full + 1e-9 {
             slices.push((t_full, flute_len, r * r));
         }
+        let slices = Slices::new(slices, axis);
         let len = (b - a).length();
         let ns = ((len / 0.5_f64.min(r * 0.5).max(0.05)).ceil() as usize).max(1);
         let far = axis * flute_len;
@@ -1179,20 +1182,11 @@ impl PartGougeChecker {
                 (lo.x - pad, hi.x + pad),
                 (lo.z - pad, hi.z + pad),
                 |_| Some((lo.x - pad, hi.x + pad)),
-                |x, y| {
+                |x, y, col| {
                     if beside(x, y, tip, axis, pad) {
                         return [None, None];
                     }
-                    let mut out: Option<(f64, f64)> = None;
-                    for &(t0, t1, rr2) in &slices {
-                        if let Some((z0, z1)) = cylinder_interval(x, y, tip + axis * t0, tip + axis * t1, rr2) {
-                            out = Some(match out {
-                                None => (z0, z1),
-                                Some((p, q)) => (p.min(z0), q.max(z1)),
-                            });
-                        }
-                    }
-                    [out, None]
+                    [slices.interval(x, y, tip, axis, col), None]
                 },
                 segment,
             );
@@ -1228,12 +1222,62 @@ impl PartGougeChecker {
                 (lo.x - pad, hi.x + pad),
                 (lo.z - pad, hi.z + pad),
                 |_| Some((lo.x - pad, hi.x + pad)),
-                |x, y| [cylinder_interval(x, y, tip, tip + far, r2), None],
+                |x, y, _| [cylinder_interval(x, y, tip, tip + far, r2), None],
                 segment,
             );
             worst = deeper(worst, hit);
         }
         worst
+    }
+}
+
+/// The body of a tilted tool as cylinders `(t0, t1, radius²)` along its axis,
+/// and the cylinders each round a few of them: a ray clear of such a one is
+/// clear of all within it (2026-12-30: an engraving round a bar asks for
+/// billions of slices, nearly all of them high above the part).
+struct Slices {
+    all: Vec<(f64, f64, f64)>,
+    /// `(t0, t1, radius²)` round every [`Slices::TOGETHER`] slices; none for
+    /// an axis so near the vertical that rounding counts.
+    round: Vec<(f64, f64, f64)>,
+}
+
+impl Slices {
+    const TOGETHER: usize = 6;
+
+    fn new(all: Vec<(f64, f64, f64)>, axis: DVec3) -> Self {
+        let round = if 1.0 - axis.z * axis.z < 1e-6 {
+            Vec::new()
+        } else {
+            // A little larger than what they hold, more than rounding takes.
+            let of = |c: &[(f64, f64, f64)]| {
+                c.iter().fold((f64::INFINITY, f64::NEG_INFINITY, 0.0_f64), |g, s| (g.0.min(s.0 - 1e-6), g.1.max(s.1 + 1e-6), g.2.max(s.2 * (1.0 + 1e-6) + 1e-9)))
+            };
+            all.chunks(Self::TOGETHER).map(of).collect()
+        };
+        Self { all, round }
+    }
+
+    /// Where the vertical at (x, y) is within the body standing at `tip`;
+    /// `None` also where it stays clear of the known column `col`.
+    fn interval(&self, x: f64, y: f64, tip: DVec3, axis: DVec3, col: Option<&Column>) -> Option<(f64, f64)> {
+        let join = |out: Option<(f64, f64)>, (z0, z1): (f64, f64)| Some(out.map_or((z0, z1), |(p, q)| (p.min(z0), q.max(z1))));
+        let at = |&(t0, t1, rr2): &(f64, f64, f64)| cylinder_interval(x, y, tip + axis * t0, tip + axis * t1, rr2);
+        // At most 120 slices and the flute: 21 groups.
+        let (mut met, mut hull) = (if self.round.is_empty() { u64::MAX } else { 0 }, None);
+        for (k, g) in self.round.iter().enumerate() {
+            if let Some(iv) = at(g) {
+                met |= 1 << k;
+                hull = join(hull, iv);
+            }
+        }
+        if !self.round.is_empty() {
+            let (lo, hi) = hull?;
+            if col.is_some_and(|c| c.iter().all(|iv| iv[1] <= lo - 1e-6 || iv[0] >= hi + 1e-6)) {
+                return None;
+            }
+        }
+        self.all.chunks(Self::TOGETHER).enumerate().filter(|(k, _)| met >> k & 1 == 1).flat_map(|(_, c)| c).filter_map(at).fold(None, join)
     }
 }
 
@@ -1394,6 +1438,48 @@ mod tests {
             }
         }
         assert!(seen[0] > 5 && seen[1] > 5, "{seen:?}");
+
+        // A tilted cone or ball: the same as from every slice on every ray.
+        let bodies: [(Box<dyn RevolvedBody>, f64); 3] = [
+            (Box::new(RemovalProfile::cone(45.0, 0.0).cone_shape().unwrap()), 5.0),
+            (Box::new(RemovalProfile::cone(10.0, 0.1).cone_shape().unwrap()), 1.6),
+            (Box::new(BallBody { radius: 3.0 }), 3.0),
+        ];
+        for (n, (body, radius)) in bodies.iter().enumerate() {
+            let (flute, r) = (12.0, radius - 0.25);
+            let t_full = body.surface_h(*radius).min(flute);
+            let mut all: Vec<_> = body.slices(t_full).into_iter().map(|(a, b, q)| (a, b, (q.min(*radius) - 0.25).max(0.0).powi(2))).filter(|s| s.2 > 0.0).collect();
+            if flute > t_full + 1e-9 {
+                all.push((t_full, flute, r * r));
+            }
+            let (mut seen, mut near) = ([0, 0], 0);
+            for k in 0..400 {
+                let a = k as f64 * 0.7;
+                let up = [0.0, 0.05, 0.4, 3.0, 40.0][k % 5];
+                let axis = dvec3(0.8 * a.cos(), 0.8 * a.sin(), up).normalize();
+                let tip = dvec3(15.0 + 15.0 * (a * 1.3).cos(), 10.0 + 11.0 * (a * 0.9).sin(), 11.0 - 0.02 * (k % 100) as f64);
+                let slices = Slices::new(all.clone(), axis);
+                let plain = |x: f64, y: f64| {
+                    let met = all.iter().filter_map(|s| cylinder_interval(x, y, tip + axis * s.0, tip + axis * s.1, s.2));
+                    met.fold(None, |o: Option<(f64, f64)>, i| Some(o.map_or(i, |o| (o.0.min(i.0), o.1.max(i.1)))))
+                };
+                let mut want: Option<GougeHit> = None;
+                for iy in 0..c.ny {
+                    for ix in 0..c.nx {
+                        let (x, y) = c.ray_xy(ix, iy);
+                        let is = plain(x, y);
+                        assert_eq!(slices.interval(x, y, tip, axis, None), is, "{n} {k}");
+                        let hit = is.and_then(|i| c.overlap(ix, iy, i.0, i.1)).map(|(depth, top, kind)| GougeHit { kind, at: dvec3(x, y, top), depth, segment: 0 });
+                        near += usize::from(is.is_some());
+                        want = deeper(want, hit);
+                    }
+                }
+                let hit = c.tilted_cone_stamps(tip, tip, axis, *radius, r, body.as_ref(), flute, 0);
+                assert_eq!(hit.as_ref().map(|h| h.depth), want.as_ref().map(|h| h.depth), "{n} {k}");
+                seen[usize::from(hit.is_some())] += 1;
+            }
+            assert!(seen[0] > 20 && seen[1] > 20 && near > 1000, "{n}: {seen:?} {near}");
+        }
 
         // A long path: on threads and by itself the same hit; cancelled it stops.
         let points: Vec<_> = (0..2000).map(|i| dvec3(-5.0 + 0.02 * i as f64, 10.0, 10.5 - if i == 1234 { 1.5 } else { 0.0 })).collect();
