@@ -559,6 +559,7 @@ impl CamEngine {
         let new_id = FeatureId(self.ids.next());
         let mut neu = CamFeature {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -702,6 +703,7 @@ impl CamEngine {
         let id = FeatureId(self.ids.next());
         let mut f = CamFeature {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,

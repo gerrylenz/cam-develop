@@ -743,7 +743,8 @@ be edited, excluded or added by hand in the browser.
   tool) and delete by right-click. It shows the estimated run time of each
   operation and of the setup and switches to the Setup tab once toolpaths
   were made. In the Model tab a right-click deletes a feature with its
-  operations and toolpaths.
+  operations and toolpaths; a text or drawing laid on is opened in its window
+  again with **Edit…**.
 - **Compute a single toolpath:** right-click on an operation → **Generate
   toolpaths** computes this operation only. Later toolpaths stay as long as
   they still fit, otherwise they are marked as outdated. After a project is
@@ -757,6 +758,8 @@ be edited, excluded or added by hand in the browser.
   missing texts in English. They are read at start and at every language
   switch; Setup → Language shows what each file gave and saves the built-in
   files as templates.
+- **Decimal separator:** number fields take a comma or a point (`12,5` or
+  `12.5`), typed or pasted; they show the point.
 - **Unit:** millimetres or inches (Setup → Language → Unit). Fields and
   texts show and take lengths in inches, feeds in in/min and cutting speeds
   in ft/min; inside, the program keeps everything in millimetres, so

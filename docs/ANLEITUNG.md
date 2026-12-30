@@ -387,7 +387,10 @@ Das Rohteil verschiebt den Arbeitsraum nicht.
   drehender Achse.
 - **Ebene anzeigen:** Zeigt die Höhe als Fläche in der Ansicht.
 - **Höhe:** Das Z der Sicherheitshöhe im Werkstück-Nullpunkt.
-- **aus Rohteil:** Setzt die Höhe auf die Oberkante des Rohteils plus
+- **Abstand über Rohteil:** Derselbe Wert, gemessen ab der Oberkante des
+  Rohteils. Änderst du eines von beiden, geht das andere mit. Der Abstand
+  bleibt: Er gilt auch für das nächste Rohteil und nach einem Neustart.
+- **aus Rohteil:** Setzt die Höhe wieder auf die Oberkante des Rohteils plus
   **Abstand über Rohteil**.
 
 **Einfahren von außen**
@@ -549,6 +552,8 @@ Diese Seite zeigt Befunde. Du stellst hier nichts ein.
   Gewindenamen wie M8 bleiben. Auch eine STL wird in dieser Einheit gelesen,
   denn sie speichert selbst keine. Intern rechnet das Programm in mm. Die Einheit
   des NC-Programms stellst du unter **Maschine und Achsen** ein.
+- **Komma oder Punkt:** In Zahlenfeldern kannst du Dezimalstellen mit Komma oder
+  Punkt eingeben (`12,5` oder `12.5`). Angezeigt wird immer der Punkt.
 - **Sprachdateien:** Im Ordner `lang` des Datenordners kannst du eigene Texte
   ablegen. Eine Datei `de.toml` ersetzt die Texte, die sie enthält. Eine Datei
   mit neuem Code, zum Beispiel `fr.toml`, ist eine neue Sprache. Fehlende
@@ -1465,9 +1470,13 @@ Schriftauswahl, klicke auf **Eigene Schriften …** und kopiere die Dateien in
 den Ordner, der aufgeht (`~/.config/cam-develop/fonts`). Es gehen TTF und OTF
 und Einlinien-Schriften als SVG-Schrift. Sie erscheinen gleich in der Liste.
 
-Der Text wird beim Übernehmen zu Umrissen. Willst du ihn später ändern,
-lösche die Gravur und klicke wieder auf **Text**: Text, Schriftart und Höhe
-vom letzten Mal stehen noch da.
+**Text oder Zeichnung später ändern:** Klicke im Browser im Tab **Modell** mit
+der rechten Maustaste auf die Auflage und wähle **Bearbeiten…**. Das Fenster
+geht wieder auf; ändere Text, Schriftart, Größe, Lage oder Tiefe und klicke auf
+**Übernehmen**. Die Operationen bleiben, ihre Bahnen erzeugst du neu. Bei
+Auflagen aus Version 0.7.42 und älter ist der Text nicht gespeichert: Dort
+gehen nur Größe, Lage und Tiefe. Das gilt für Gravuren; Tasche, Durchbruch und
+Ausschneiden werden Teil des Modells.
 
 Die Statuszeile meldet außerdem:
 

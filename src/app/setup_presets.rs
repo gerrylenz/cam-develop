@@ -179,7 +179,7 @@ impl SetupPreset {
             c.clearance_z = z.clamp(-50.0, 500.0);
         }
         if let Some(o) = self.clearance_offset {
-            c.clearance_offset = o.clamp(0.0, 50.0);
+            c.clearance_offset = o.clamp(0.0, 500.0);
         }
         set(&mut c.show_clearance_plane, self.show_clearance_plane);
         if let Some(e) = self.entry_outside_clearance {
@@ -360,6 +360,26 @@ mod tests {
         assert_eq!((next.cam.clearance_z, next.cam.clearance_offset, next.cam.octree_max_depth), (75.0, 3.0, 6));
         assert!(!next.cam.show_work_envelope && !next.cam.work_envelope_enabled);
         assert_ne!(next.cam.tool_library.machine.name, "nicht hier");
+    }
+
+    /// 2026-12-30: a safe height set by hand is not lost with the next stock
+    /// nor at the next start: its distance above the stock is kept.
+    #[test]
+    fn a_safe_height_set_by_hand_stays() {
+        use glam::DVec3;
+        let stock = |h: f64| crate::geometry::bounding_box::Aabb { min: DVec3::ZERO, max: DVec3::new(50.0, 40.0, h) };
+        let mut state = AppState::default();
+        state.cam.set_stock_from_aabb(&mut state.scene, stock(10.0), 0.0).unwrap();
+        assert_eq!(state.cam.clearance_z, 15.0);
+        state.cam.set_clearance_z(22.0);
+        assert_eq!(state.cam.clearance_offset, 12.0);
+        let mut next = AppState::default();
+        SetupPreset::values(&state).apply_values(&mut next);
+        next.cam.set_stock_from_aabb(&mut next.scene, stock(30.0), 0.0).unwrap();
+        assert_eq!((next.cam.clearance_z, next.cam.clearance_offset), (42.0, 12.0));
+        // The distance moves the height at once.
+        next.cam.set_clearance_offset(3.0);
+        assert_eq!(next.cam.clearance_z, 33.0);
     }
 
     /// A new installation shows neither keep-outs nor islands (2026-12-24);

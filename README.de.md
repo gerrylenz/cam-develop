@@ -786,7 +786,8 @@ anlegen.
   mit einem feineren Werkzeug) und Löschen per Rechtsklick. Er zeigt die geschätzte Laufzeit
   jeder Operation und der Aufspannung und wechselt nach dem Erzeugen der
   Bahnen in den Tab „Setup“. Im Tab „Modell“ löscht ein Rechtsklick ein
-  Feature samt seinen Operationen und Bahnen.
+  Feature samt seinen Operationen und Bahnen; aufgelegte Texte und Zeichnungen
+  öffnet er mit **Bearbeiten…** wieder in ihrem Fenster.
 - **Eine einzelne Bahn rechnen:** Rechtsklick auf eine Operation → **Bahnen
   erzeugen** rechnet nur diese Operation. Bahnen danach bleiben stehen,
   solange sie noch passen, sonst werden sie als veraltet markiert. Nach dem
@@ -800,6 +801,8 @@ anlegen.
   ist eine weitere Sprache, fehlende Texte auf Englisch. Gelesen werden sie
   beim Start und bei jedem Sprachwechsel; Setup → Sprache zeigt, was jede
   Datei beigetragen hat, und speichert die eingebauten Dateien als Vorlage.
+- **Dezimaltrennzeichen:** Zahlenfelder nehmen Komma oder Punkt (`12,5` oder
+  `12.5`), getippt oder eingefügt; angezeigt wird der Punkt.
 - **Maßeinheit:** Millimeter oder Zoll (Setup → Sprache → Maßeinheit). Felder
   und Texte zeigen und nehmen Längen in Zoll, Vorschübe in in/min und
   Schnittgeschwindigkeiten in ft/min; intern rechnet das Programm weiter in

@@ -53,6 +53,86 @@ pub struct Placement {
     pub center: DVec2,
     pub angle_deg: f64,
     pub mirror: bool,
+    /// Turned as it is, made that much higher (Y) than wide (X): 1 as drawn.
+    pub stretch: f64,
+}
+
+/// How a drawing laid on was made, kept with its feature.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Drawn {
+    pub name: String,
+    /// It is this text (else a drawing read from a file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<crate::cam::lettering::TextSetup>,
+    /// Width of the drawing itself [mm], and as it lies.
+    pub natural: f64,
+    pub width: f64,
+    pub angle_deg: f64,
+    pub mirror: bool,
+    pub stretch: f64,
+}
+
+impl Drawn {
+    pub fn new(name: &str, text: Option<crate::cam::lettering::TextSetup>, t: &Template, at: &Placement) -> Self {
+        Self { name: name.into(), text, natural: t.size().x, width: at.width, angle_deg: at.angle_deg, mirror: at.mirror, stretch: at.stretch }
+    }
+
+    fn place(&self, center: DVec2) -> Placement {
+        Placement { width: self.width, center, angle_deg: self.angle_deg, mirror: self.mirror, stretch: self.stretch }
+    }
+}
+
+/// The template `f` taken up again: the drawing as it was before it was laid
+/// on, and how it lies now. A wound one lies on `mantle`, unrolled. One laid
+/// on before this was kept counts as drawn the way it lies.
+pub fn taken_up(f: &CamFeature, mantle: Option<&Mantle>) -> Option<(Template, Placement, Drawn)> {
+    let rings: Vec<Vec<DVec2>> = match (f.wrap.as_ref(), mantle) {
+        (Some(g), Some(m)) => {
+            let (from, dir, side) = (m.start.truncate(), m.dir.truncate(), m.dir.cross(DVec3::Z).truncate() * m.radius);
+            g.rings.iter().map(|r| r.iter().rev().map(|p| from + dir * p.0 + side * p.1).collect()).collect()
+        }
+        (Some(_), None) => return None,
+        // (The last point of a closed line is its first.)
+        (None, _) => f.inner_boundary_polylines.iter().map(|r| r[..r.len().saturating_sub(1)].iter().map(|p| p.truncate()).collect()).collect(),
+    };
+    let laid = Template { rings, ..Default::default() };
+    let (lo, hi) = laid.extent()?;
+    let drawn = f.drawn.clone().unwrap_or_else(|| {
+        let name = f.name.rfind(" (").map_or(f.name.as_str(), |i| &f.name[..i]);
+        let label = t!("template.feature_name", name = "\u{1}", w = "", depth = "");
+        let name = name.strip_prefix(label.split('\u{1}').next().unwrap_or("")).unwrap_or(name);
+        Drawn { name: name.into(), text: None, natural: hi.x - lo.x, width: hi.x - lo.x, angle_deg: 0.0, mirror: false, stretch: 1.0 }
+    });
+    let grown = if drawn.natural > NO_WIDTH && drawn.width > NO_WIDTH { drawn.width / drawn.natural } else { 1.0 };
+    let m = turned(drawn.angle_deg, drawn.mirror, drawn.stretch) * grown;
+    let back = m.inverse();
+    let rings: Vec<Vec<DVec2>> = laid
+        .rings
+        .iter()
+        .map(|r| {
+            let mut r: Vec<DVec2> = r.iter().map(|p| back * *p).collect();
+            if drawn.mirror {
+                r.reverse();
+            }
+            r
+        })
+        .collect();
+    let line = |r: &Vec<DVec2>| crate::cam::line_font::is_line(&r.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
+    let template = Template { strokes: rings.iter().all(line), rings, ..Default::default() };
+    let place = drawn.place(DVec2::ZERO);
+    let place = Placement { center: middle_at(&template, &place, 0.5 * (lo + hi)), ..place };
+    Some((template, place, drawn))
+}
+
+/// Where the middle of `t` comes to lie as `at` says, when the middle of what
+/// is seen of it (it may be turned) is to be `seen`.
+pub fn middle_at(t: &Template, at: &Placement, seen: DVec2) -> DVec2 {
+    let at = Placement { center: DVec2::ZERO, ..*at };
+    t.placed_extent(&at).map_or(seen, |(lo, hi)| seen - 0.5 * (lo + hi))
+}
+
+fn turned(angle_deg: f64, mirror: bool, stretch: f64) -> DMat2 {
+    DMat2::from_diagonal(DVec2::new(1.0, stretch)) * DMat2::from_angle(angle_deg.to_radians()) * DMat2::from_diagonal(DVec2::new(if mirror { -1.0 } else { 1.0 }, 1.0))
 }
 
 impl Template {
@@ -72,7 +152,7 @@ impl Template {
     /// of their extent at `center`.
     #[cfg(test)]
     pub fn placed(&self, width: f64, center: DVec2) -> Vec<Vec<DVec2>> {
-        self.placed_at(&Placement { width, center, angle_deg: 0.0, mirror: false })
+        self.placed_at(&Placement { width, center, angle_deg: 0.0, mirror: false, stretch: 1.0 })
     }
 
     /// The map `p ↦ m·p + t` that lays the drawing as `at` says.
@@ -80,7 +160,7 @@ impl Template {
         let (lo, hi) = self.extent()?;
         // (A single upright line has no width to go by.)
         let s = if hi.x - lo.x > NO_WIDTH { at.width / (hi.x - lo.x) } else { 1.0 };
-        let m = DMat2::from_angle(at.angle_deg.to_radians()) * DMat2::from_diagonal(DVec2::new(if at.mirror { -s } else { s }, s));
+        let m = turned(at.angle_deg, at.mirror, at.stretch) * s;
         Some((m, at.center - m * ((lo + hi) * 0.5)))
     }
 
@@ -793,6 +873,15 @@ pub fn changed(f: &CamFeature, sheet: &Sheet, c: &Change) -> CamFeature {
     if let Some((lo, hi)) = sheet.frame(&f) {
         f.name = width_in_name(&f.name, even.then_some(c.scale.x), (hi - lo) * c.scale);
     }
+    if let Some(d) = f.drawn.as_mut() {
+        // On a mantle along Y the sheet's sides are Y and X of the drawing.
+        let upright = matches!(sheet, Sheet::Round { dir, .. } if dir.y.abs() > dir.x.abs());
+        let (x, y) = if upright { (c.scale.y, c.scale.x) } else { (c.scale.x, c.scale.y) };
+        d.width *= x;
+        if !even {
+            d.stretch *= y / x;
+        }
+    }
     if let (Sheet::Round { radius, .. }, true) = (sheet, f.wrap.is_some()) {
         let middle = c.at(sheet.point_of(f.position, sheet.frame(&f).map_or(DVec2::ZERO, |(lo, hi)| 0.5 * (lo + hi))));
         (f.position, f.orientation) = (sheet.world(middle), sheet.normal(middle));
@@ -1006,7 +1095,7 @@ mod tests {
         let arcs = plate.outer.segs.iter().filter(|s| matches!(s, Seg::Arc { r, .. } if (r - 5.0).abs() < 0.01)).count();
         assert_eq!((arcs, plate.outer.segs.len()), (4, 8), "{:?}", plate.outer.segs);
         assert!(t.regions.iter().any(|r| r.outer.segs.iter().any(|s| matches!(s, Seg::Curve(_)))));
-        let at = Placement { width: 2.0 * t.size().x, center: DVec2::new(7.0, 9.0), angle_deg: 30.0, mirror: true };
+        let at = Placement { width: 2.0 * t.size().x, center: DVec2::new(7.0, 9.0), angle_deg: 30.0, mirror: true, stretch: 1.0 };
         for (a, b) in t.regions.iter().zip(t.regions_at(&at)) {
             assert!((b.outer.area() / a.outer.area() - 4.0).abs() < 1e-6 && a.holes.len() == b.holes.len());
             // Every piece still meets the next.
@@ -1017,7 +1106,7 @@ mod tests {
         for (a, b) in t.rings.iter().zip(t.placed_at(&at)) {
             assert!((polygon::signed_area(&b) / polygon::signed_area(a) - 4.0).abs() < 1e-6);
         }
-        let turned = t.placed_extent(&Placement { width: t.size().x, center: DVec2::ZERO, angle_deg: 90.0, mirror: false }).unwrap();
+        let turned = t.placed_extent(&Placement { width: t.size().x, center: DVec2::ZERO, angle_deg: 90.0, mirror: false, stretch: 1.0 }).unwrap();
         assert!((turned.1.y - turned.0.y - t.size().x).abs() < 1e-6 && (turned.0 + turned.1).length() < 1e-6);
     }
 

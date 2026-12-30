@@ -60,6 +60,7 @@ pub fn show(
                 let mut feat_toggle: Option<(FeatureId, bool)> = None;
                 let mut feat_edit: Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)> = None;
                 let mut feat_delete: Vec<FeatureId> = Vec::new();
+                let mut feat_open: Option<FeatureId> = None;
 
                 // M63: tabs — Modell first, then Setup.
                 browser_tabs(ui, state);
@@ -148,6 +149,7 @@ pub fn show(
                                         &mut feat_toggle,
                                         &mut feat_edit,
                                         &mut feat_delete,
+                                        &mut feat_open,
                                     );
                                 }
                             }
@@ -159,6 +161,7 @@ pub fn show(
                                 &mut feat_toggle,
                                 &mut feat_edit,
                                 &mut feat_delete,
+                                &mut feat_open,
                             );
                         }
 
@@ -201,6 +204,9 @@ pub fn show(
                 }
                 if let Some((id, edit)) = feat_edit {
                     crate::ui::feature_branch::apply(state, id, edit);
+                }
+                if let Some(e) = feat_open.and_then(|id| state.edit_drawing(id).err()) {
+                    state.status = e;
                 }
                 if !feat_delete.is_empty() {
                     state.delete_features(&feat_delete);
@@ -1581,6 +1587,7 @@ fn feature_row(
     feat_toggle: &mut Option<(FeatureId, bool)>,
     feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
     feat_delete: &mut Vec<FeatureId>,
+    feat_open: &mut Option<FeatureId>,
 ) {
     let selected = state.cam_engine.marked_features().contains(&f.id);
     CollapsingState::load_with_default_open(ui.ctx(), feat_branch_id(f.id), false)
@@ -1616,6 +1623,15 @@ fn feature_row(
                 let marked = state.cam_engine.marked_features();
                 let ids = if marked.contains(&f.id) { marked } else { vec![f.id] };
                 let ops = state.cam_engine.operations.iter().filter(|o| ids.contains(&o.feature_id)).count();
+                // A drawing or text laid on: its window again.
+                if ids.len() == 1 && crate::cam::engrave_template::is_template(f) {
+                    let free = state.drawing_job.is_none();
+                    let r = ui.add_enabled(free, menu_entry(ui.ctx(), Some("settings"), t!("tree.feature.edit")));
+                    if r.on_hover_text(t!("tree.feature.edit_tip")).clicked() {
+                        *feat_open = Some(f.id);
+                        ui.close_menu();
+                    }
+                }
                 let what = if ids.len() > 1 { t!("tree.feature.delete_n", n = ids.len()) } else { t!("tree.feature.delete").to_string() };
                 let tip = if ops > 0 { t!("tree.feature.delete_tip_ops", n = ops) } else { t!("tree.feature.delete_tip").to_string() };
                 if ui.add(menu_entry(ui.ctx(), Some("delete"), what)).on_hover_text(tip).clicked() {
@@ -1687,6 +1703,7 @@ fn show_feature_children(
     feat_toggle: &mut Option<(FeatureId, bool)>,
     feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
     feat_delete: &mut Vec<FeatureId>,
+    feat_open: &mut Option<FeatureId>,
 ) {
     let features: Vec<_> = state
         .cam_engine
@@ -1705,7 +1722,7 @@ fn show_feature_children(
         })
         .body(|ui| {
             for f in &features {
-                feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit, feat_delete);
+                feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit, feat_delete, feat_open);
             }
         });
 }
@@ -1718,6 +1735,7 @@ fn show_orphan_features(
     feat_toggle: &mut Option<(FeatureId, bool)>,
     feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
     feat_delete: &mut Vec<FeatureId>,
+    feat_open: &mut Option<FeatureId>,
 ) {
     let bodies: std::collections::HashSet<_> =
         state.scene.objects.iter().filter_map(|o| o.cad_body_id).collect();
@@ -1737,7 +1755,7 @@ fn show_orphan_features(
         .default_open(true)
         .show(ui, |ui| {
             for f in &orphans {
-                feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit, feat_delete);
+                feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit, feat_delete, feat_open);
             }
         });
 }
@@ -1754,6 +1772,7 @@ fn show_node(
     feat_toggle: &mut Option<(FeatureId, bool)>,
     feat_edit: &mut Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)>,
     feat_delete: &mut Vec<FeatureId>,
+    feat_open: &mut Option<FeatureId>,
 ) {
     let Some(obj) = state.scene.get(id) else {
         return;
@@ -1891,6 +1910,7 @@ fn show_node(
                     feat_toggle,
                     feat_edit,
                     feat_delete,
+                    feat_open,
                 );
             }
             if let Some(body_id) = body_id {
@@ -1904,7 +1924,7 @@ fn show_node(
                         ));
                     }
                 }
-                show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit, feat_delete);
+                show_feature_children(ui, state, body_id, feat_select, feat_toggle, feat_edit, feat_delete, feat_open);
             }
         });
     if let Some(p) = pick {

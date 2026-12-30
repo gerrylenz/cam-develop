@@ -1657,12 +1657,13 @@ impl AppState {
         depth: f64,
     ) -> Result<crate::scene::object_id::FeatureId, String> {
         let c = crate::app::commands::stock_aabb_from_model(self).ok_or("no part")?.center();
-        let at = crate::cam::engrave_template::Placement { width, center: glam::DVec2::new(c.x, c.y), angle_deg: 0.0, mirror: false };
+        let at = crate::cam::engrave_template::Placement { width, center: glam::DVec2::new(c.x, c.y), angle_deg: 0.0, mirror: false, stretch: 1.0 };
         self.engrave_drawing(name, t, &at, depth, false, None)
     }
 
     /// The drawing `t` as an engraving, laid as `at` says, or wound round
     /// `mantle` (then `at` is where it lies on it unrolled).
+    #[cfg(test)]
     pub fn engrave_drawing(
         &mut self,
         name: &str,
@@ -1672,18 +1673,24 @@ impl AppState {
         follow_lines: bool,
         mantle: Option<&crate::cam::engrave_template::Mantle>,
     ) -> Result<crate::scene::object_id::FeatureId, String> {
-        self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(name, t, at, depth, follow_lines, mantle))
+        self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(name, t, at, depth, follow_lines, mantle, None))
     }
 
-    fn add_engrave_template_now(
-        &mut self,
+    /// The feature `id` of the drawing `t` laid on as in
+    /// [`Self::engrave_drawing`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn template_feature(
+        &self,
+        id: crate::scene::object_id::FeatureId,
+        key: &str,
         name: &str,
         t: &crate::cam::engrave_template::Template,
         at: &crate::cam::engrave_template::Placement,
         depth: f64,
         follow_lines: bool,
         mantle: Option<&crate::cam::engrave_template::Mantle>,
-    ) -> Result<crate::scene::object_id::FeatureId, String> {
+        text: Option<crate::cam::lettering::TextSetup>,
+    ) -> Result<crate::cam::feature::CamFeature, String> {
         use crate::cam::engrave_template as et;
         let bb = self.cam.stock.as_ref().map(|s| s.aabb).ok_or_else(|| t!("template.no_stock").to_string())?;
         let other = self.scene.unmachined_bodies();
@@ -1700,21 +1707,37 @@ impl AppState {
         let part = crate::app::commands::stock_aabb_from_model(self).unwrap_or(bb);
         let top = part.max.z.min(bb.max.z);
         let rings = t.placed_at(at);
+        let label = t!("template.feature_name", name = name, w = format!("{width:.1}"), depth = et::depth_text(depth));
+        let mut f = match mantle {
+            Some(m) => et::wound(id, body, &label, key, &rings, m, depth)?,
+            None => et::feature(id, body, &label, key, &rings, top, depth)?,
+        };
+        f.follow_lines = follow_lines;
+        f.drawn = Some(et::Drawn::new(name, text, t, at));
+        Ok(f)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_engrave_template_now(
+        &mut self,
+        name: &str,
+        t: &crate::cam::engrave_template::Template,
+        at: &crate::cam::engrave_template::Placement,
+        depth: f64,
+        follow_lines: bool,
+        mantle: Option<&crate::cam::engrave_template::Mantle>,
+        text: Option<crate::cam::lettering::TextSetup>,
+    ) -> Result<crate::scene::object_id::FeatureId, String> {
+        use crate::cam::engrave_template as et;
         let n = self.cam_engine.features.iter().filter(|f| et::is_template(f)).count() + 1;
         let mut k = n;
         while self.cam_engine.features.iter().any(|f| f.stable_key == format!("{}{k}", et::KEY_PREFIX)) {
             k += 1;
         }
         let key = format!("{}{k}", et::KEY_PREFIX);
-        let label = t!("template.feature_name", name = name, w = format!("{width:.1}"), depth = et::depth_text(depth));
-        let id = self.cam_engine.add_chain_feature(&key, |id| {
-            let mut f = match mantle {
-                Some(m) => et::wound(id, body, &label, &key, &rings, m, depth)?,
-                None => et::feature(id, body, &label, &key, &rings, top, depth)?,
-            };
-            f.follow_lines = follow_lines;
-            Ok(f)
-        })?;
+        // (The key is new: the feature gets the id drawn for it.)
+        let made = self.template_feature(crate::scene::object_id::FeatureId(0), &key, name, t, at, depth, follow_lines, mantle, text)?;
+        let id = self.cam_engine.add_chain_feature(&key, |id| Ok(crate::cam::feature::CamFeature { id, ..made }))?;
         self.cam_engine.select_feature_only(id);
         self.status = if follow_lines { t!("template.added_lines", name = name) } else { t!("template.added", name = name) };
         if mantle.is_some() && self.cam.rotary_mount.is_none() {

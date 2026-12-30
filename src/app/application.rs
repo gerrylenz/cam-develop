@@ -102,6 +102,8 @@ pub struct CamApplication {
     update_check_done: bool,
     /// Entered among the running programs (not in automation).
     running: Option<crate::app::running::Running>,
+    /// The setup window was open: its settings are saved once it is closed.
+    setup_was_open: bool,
     /// The model was sent again: ask as soon as nothing else is going on.
     sent_again: Vec<std::path::PathBuf>,
 }
@@ -109,6 +111,7 @@ pub struct CamApplication {
 impl CamApplication {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
+        crate::ui::number_input::install(&cc.egui_ctx);
 
         let gpu = cc
             .wgpu_render_state
@@ -162,6 +165,7 @@ impl CamApplication {
             pending_auto_path_scan: false,
             update_check_done: false,
             running: None,
+            setup_was_open: false,
             sent_again: Vec::new(),
         }
     }
@@ -2034,6 +2038,7 @@ impl eframe::App for CamApplication {
         self.frame_recorder(ctx);
         self.frame_quit_guard(ctx);
         self.frame_restart(ctx, frame);
+        self.frame_save_setup(frame);
         self.frame_feature_highlight(ctx);
         // M79: paths whose inputs changed leave the viewport.
         if self.state.check_path_inputs() > 0 {
@@ -2154,6 +2159,20 @@ impl CamApplication {
         }
         if go {
             self.restart(frame);
+        }
+    }
+
+    /// The setup window is closed: its settings are written now, not only
+    /// when the program ends (which it may not do in order).
+    fn frame_save_setup(&mut self, frame: &mut eframe::Frame) {
+        if self.state.show_setup_window {
+            self.setup_was_open = true;
+        } else if self.setup_was_open && !self.paths_run.as_ref().is_some_and(|r| r.busy()) {
+            self.setup_was_open = false;
+            if let Some(storage) = frame.storage_mut() {
+                eframe::App::save(self, storage);
+                storage.flush();
+            }
         }
     }
 

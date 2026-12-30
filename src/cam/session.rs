@@ -1733,6 +1733,22 @@ impl CamSession {
         })
     }
 
+    /// The safe height set by hand to `z` (world). Its distance above the
+    /// stock goes with it: the next stock and the next start keep it.
+    pub fn set_clearance_z(&mut self, z: f64) {
+        self.clearance_z = z;
+        let over = z - self.stock.as_ref().map_or(self.wcs_origin.z, |s| s.aabb.max.z);
+        if over >= 0.0 {
+            self.clearance_offset = over;
+        }
+    }
+
+    /// The distance above the stock set by hand: the height follows.
+    pub fn set_clearance_offset(&mut self, o: f64) {
+        self.clearance_offset = o;
+        self.clearance_z = self.stock.as_ref().map_or(self.wcs_origin.z, |s| s.aabb.max.z) + o;
+    }
+
     /// Set clearance to stock top + offset (Phase 28).
     pub fn sync_clearance_from_stock(&mut self) {
         if let Some(stock) = &self.stock {

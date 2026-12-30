@@ -33,6 +33,15 @@ pub struct Lettering {
     pub line: f64,
 }
 
+/// A text and its font, kept with the drawing made of it and for the next
+/// one.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TextSetup {
+    pub letters: Lettering,
+    pub family: String,
+    pub style: crate::app::fonts::Style,
+}
+
 impl Default for Lettering {
     fn default() -> Self {
         Self { text: "Text".into(), height: 10.0, align: Align::Left, spacing: 0.0, line: 100.0 }

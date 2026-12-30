@@ -7,7 +7,9 @@ use crate::cad::drawing::{CutJob, Outline, Work};
 use crate::app::fonts::{self, Font};
 use crate::cam::engrave_template::{Mantle, Placement, Template};
 use crate::cam::lettering::{self, Lettering};
+use crate::cam::operations::OperationKind;
 use crate::geometry::bounding_box::Aabb;
+use crate::scene::object_id::FeatureId;
 use glam::{DMat4, DVec2};
 use std::path::{Path, PathBuf};
 
@@ -64,12 +66,13 @@ pub struct Written {
     shown: Option<(Lettering, String, fonts::Style)>,
 }
 
-/// How the last text was written, kept for the next one.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct TextSetup {
-    pub letters: Lettering,
-    pub family: String,
-    pub style: fonts::Style,
+pub use crate::cam::lettering::TextSetup;
+
+/// The feature a drawing laid on already is, and the depth it was shown with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edited {
+    pub id: FeatureId,
+    pub depth: f64,
 }
 
 /// The window: the drawing, what becomes of it and where it lies.
@@ -80,6 +83,8 @@ pub struct DrawingDialog {
     pub template: Template,
     /// The drawing is this text (else read from a file).
     pub text: Option<Written>,
+    /// It lies on the part already and is changed.
+    pub edit: Option<Edited>,
     pub what: DrawingUse,
     /// Engrave: along the lines drawn (else the areas between them).
     pub follow_lines: bool,
@@ -120,6 +125,11 @@ impl DrawingDialog {
         Ok(())
     }
 
+    /// The text as it is kept.
+    pub fn text_setup(&self) -> Option<TextSetup> {
+        self.text.as_ref().map(|w| TextSetup { letters: w.letters.clone(), family: w.font.family.clone(), style: w.font.style.clone() })
+    }
+
     /// The mantle the drawing is wound round: the one its middle lies on.
     pub fn mantle(&self) -> Option<&Mantle> {
         if self.what != DrawingUse::Engrave || !self.wind {
@@ -138,6 +148,25 @@ impl DrawingDialog {
     pub fn area(&self) -> (DVec2, DVec2) {
         self.mantle().map_or_else(|| (self.part.min.truncate(), self.part.max.truncate()), |m| m.area())
     }
+}
+
+fn engraves(k: OperationKind) -> bool {
+    use OperationKind as K;
+    matches!(k, K::Engraving | K::VCarving | K::WrappedEngraving | K::WrappedVCarving)
+}
+
+/// How far `b` is turned against `a`, the same outlines else [deg].
+fn turn_between(a: &[Vec<DVec2>], b: &[Vec<DVec2>]) -> Option<f64> {
+    if a.len() != b.len() || a.iter().zip(b).any(|(a, b)| a.len() != b.len()) {
+        return None;
+    }
+    let n = a.iter().map(Vec::len).sum::<usize>().max(1) as f64;
+    let middle = |r: &[Vec<DVec2>]| r.iter().flatten().copied().sum::<DVec2>() / n;
+    let (ma, mb) = (middle(a), middle(b));
+    let (dot, cross) = a.iter().flatten().zip(b.iter().flatten()).fold((0.0, 0.0), |s, (p, q)| (s.0 + (*p - ma).dot(*q - mb), s.1 + (*p - ma).perp_dot(*q - mb)));
+    let turn = cross.atan2(dot);
+    let fits = a.iter().flatten().zip(b.iter().flatten()).all(|(p, q)| (DVec2::from_angle(turn).rotate(*p - ma) - (*q - mb)).length() < 1e-3);
+    (fits && turn.abs() > 1e-7).then(|| turn.to_degrees())
 }
 
 /// Smallest width in the window [mm].
@@ -175,6 +204,82 @@ impl AppState {
             d.write_text()?;
         }
         Ok(())
+    }
+
+    /// The window for the drawing or text laid on as feature `id`, as it
+    /// lies now.
+    pub fn edit_drawing(&mut self, id: FeatureId) -> Result<(), String> {
+        use crate::cam::engrave_template as et;
+        let f = self.cam_engine.feature(id).filter(|f| et::is_template(f)).cloned().ok_or(t!("template.gone"))?;
+        let mantles = self.drawing_mantles();
+        let f = if f.wrap.is_some() { et::wound_again(&f, f.body_id, &mantles).ok_or(t!("drawing.off_mantle"))? } else { f };
+        let mantle = f.wrap.as_ref().and_then(|g| mantles.iter().find(|m| m.start == g.axis_point && m.radius == g.outer_radius));
+        let (mut template, mut place, drawn) = et::taken_up(&f, mantle).ok_or(t!("template.gone"))?;
+        let mut text = None;
+        let mut error = None;
+        if let Some(t) = drawn.text {
+            let font = fonts::load(&t.family, &t.style).unwrap_or_else(|e| {
+                error = Some(format!("{}: {e}", t.family));
+                fonts::built_in()
+            });
+            let seen = template.placed_extent(&place).map_or(place.center, |(lo, hi)| 0.5 * (lo + hi));
+            let written = lettering::outlines(&t.letters, &font.data, font.style.index)?;
+            if !written.rings.is_empty() {
+                place.width = written.size().x * if drawn.natural > et::NO_WIDTH { drawn.width / drawn.natural } else { 1.0 };
+                // The part may have been turned with it.
+                place.angle_deg += turn_between(&written.placed_at(&place), &template.placed_at(&place)).filter(|_| (place.stretch - 1.0).abs() < 1e-9).unwrap_or(0.0);
+                place.center = et::middle_at(&written, &place, seen);
+                template = written;
+            }
+            let shown = Some((t.letters.clone(), font.family.clone(), font.style.clone()));
+            text = Some(Written { letters: t.letters, font, search: String::new(), only_lines: false, shown });
+        }
+        // The depth it is cut with now: that of its operation counts.
+        let depth = self.cam_engine.operations.iter().find(|o| o.feature_id == id && engraves(o.kind) && o.depth > 1e-6).map_or(f.dimensions.depth, |o| o.depth);
+        self.lay_on(drawn.name, template, DrawingUse::Engrave)?;
+        if let Some(d) = self.template_dialog.as_mut() {
+            d.text = text;
+            d.edit = Some(Edited { id, depth });
+            (d.place, d.depth, d.wind, d.follow_lines, d.error) = (place, depth, f.wrap.is_some(), f.follow_lines, error);
+            d.write_text()?;
+            d.follow_lines = f.follow_lines;
+        }
+        Ok(())
+    }
+
+    /// The drawing of the window engraved: laid on anew, or in the place of
+    /// the one it was; its operations stay.
+    pub fn lay_drawing(&mut self, d: &DrawingDialog) -> Result<FeatureId, String> {
+        let Some(edit) = d.edit else {
+            let text = d.text_setup();
+            return self.undoable(t!("undo.what.template"), |s| s.add_engrave_template_now(&d.name, &d.template, &d.place, d.depth, d.follow_lines, d.mantle(), text));
+        };
+        self.drawing_check(d)?;
+        let old = self.cam_engine.feature(edit.id).cloned().ok_or(t!("template.gone"))?;
+        let ops: Vec<_> = self.cam_engine.operations.iter().filter(|o| o.feature_id == edit.id).map(|o| o.kind).collect();
+        if d.follow_lines && ops.iter().any(|k| matches!(k, OperationKind::VCarving | OperationKind::WrappedVCarving)) {
+            return Err(t!("template.v_needs_areas").into());
+        }
+        if d.mantle().is_some() != old.wrap.is_some() && !ops.is_empty() {
+            return Err(t!("template.wind_with_ops").into());
+        }
+        let mut new = self.template_feature(edit.id, &old.stable_key, &d.name, &d.template, &d.place, d.depth, d.follow_lines, d.mantle(), d.text_setup())?;
+        new.enabled = old.enabled;
+        self.undoable(&t!("undo.what.edit", name = old.name), |s| {
+            for o in s.cam_engine.operations.iter_mut().filter(|o| o.feature_id == edit.id) {
+                o.name = o.name.replace(&old.name, &new.name);
+                if engraves(o.kind) && (o.depth - edit.depth).abs() < 1e-9 {
+                    o.depth = d.depth;
+                }
+            }
+            s.status = t!("template.changed", name = new.name);
+            if let Some(f) = s.cam_engine.feature_mut(edit.id) {
+                *f = new;
+            }
+            s.cam_engine.select_feature_only(edit.id);
+            s.meshes_dirty = true;
+        });
+        Ok(edit.id)
     }
 
     /// The window for the drawing at `path`.
@@ -219,9 +324,10 @@ impl AppState {
             name,
             template,
             text: None,
+            edit: None,
             what,
             follow_lines: true,
-            place: Placement { width, center: c, angle_deg: 0.0, mirror: false },
+            place: Placement { width, center: c, angle_deg: 0.0, mirror: false, stretch: 1.0 },
             depth: 1.0,
             part,
             lines,

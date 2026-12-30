@@ -7,6 +7,7 @@ pub mod dialogs;
 pub mod error_modal;
 pub mod feature_branch;
 pub mod model_tree;
+pub mod number_input;
 pub mod op_window;
 pub mod plasma_copies;
 pub mod plasma_nest;

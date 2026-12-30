@@ -4,7 +4,7 @@
 //! milled as pockets, cut through the part or cut out of it
 //! ([`crate::app::drawing`]).
 
-use crate::app::drawing::{DrawingDialog, DrawingUse, TextSetup, Written, TEXT_HEIGHT};
+use crate::app::drawing::{DrawingDialog, DrawingUse, Written, TEXT_HEIGHT};
 use crate::app::fonts;
 use crate::app::state::AppState;
 use crate::cam::lettering::Align;
@@ -38,7 +38,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let before = (d.place, d.what, d.depth);
     let mut unread = None;
     let font = d.text.as_ref().map(|w| w.font.style.clone());
-    let title = if d.text.is_some() { t!("lettering.title") } else { t!("template.title") };
+    let title = match (d.edit.is_some(), d.text.is_some()) {
+        (false, false) => t!("template.title"),
+        (false, true) => t!("lettering.title"),
+        (true, false) => t!("template.title_edit"),
+        (true, true) => t!("lettering.title_edit"),
+    };
     egui::Window::new(title)
         .id(egui::Id::new("engrave_template_window"))
         .open(&mut open)
@@ -57,8 +62,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             }
             ui.add_space(4.0);
             ui.add_enabled_ui(!busy, |ui| {
+                // (Changed, it stays the engraving it is.)
                 ui.horizontal(|ui| {
-                    for u in DrawingUse::ALL {
+                    for u in DrawingUse::ALL.into_iter().filter(|_| d.edit.is_none()) {
                         let lines = d.template.strokes && u != DrawingUse::Engrave;
                         let why = state.drawing_refused(u).or(lines.then(|| t!("lettering.lines_only")));
                         let r = ui.add_enabled(why.is_none(), egui::SelectableLabel::new(d.what == u, u.label()));
@@ -109,9 +115,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         return None;
     }
     if apply {
-        state.text_setup = d.text.as_ref().map(|w| TextSetup { letters: w.letters.clone(), family: w.font.family.clone(), style: w.font.style.clone() }).or(state.text_setup.take());
+        state.text_setup = d.text_setup().or(state.text_setup.take());
         if d.what == DrawingUse::Engrave {
-            match state.engrave_drawing(&d.name, &d.template, &d.place, d.depth, d.follow_lines, d.mantle()) {
+            match state.lay_drawing(&d) {
                 Ok(_) => return None,
                 Err(e) => d.error = Some(e),
             }
@@ -236,7 +242,7 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
         ui.label(t!("template.width"));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut d.place.width).range(crate::app::drawing::MIN_WIDTH..=5000.0).speed(0.5).max_decimals(2).unit(" mm"));
-            ui.label(egui::RichText::new(t!("template.height", h = format!("{:.1}", d.place.width * aspect))).weak());
+            ui.label(egui::RichText::new(t!("template.height", h = format!("{:.1}", d.place.width * aspect * d.place.stretch))).weak());
         });
         ui.end_row();
         // A text is set anew in every size: its letters' height says it.
@@ -246,6 +252,19 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
             if ui.add(egui::DragValue::new(&mut pct).range(0.1..=100_000.0).speed(1.0).max_decimals(1).suffix(" %")).changed() {
                 d.place.width = natural * pct / 100.0;
             }
+            ui.end_row();
+        }
+        if (d.place.stretch - 1.0).abs() > 1e-6 {
+            ui.label(t!("template.stretch")).on_hover_text(t!("template.stretch_hint"));
+            ui.horizontal(|ui| {
+                let mut pct = d.place.stretch * 100.0;
+                if ui.add(egui::DragValue::new(&mut pct).range(1.0..=10_000.0).speed(1.0).max_decimals(1).suffix(" %")).on_hover_text(t!("template.stretch_hint")).changed() {
+                    d.place.stretch = pct / 100.0;
+                }
+                if ui.button(t!("template.unstretch")).clicked() {
+                    d.place.stretch = 1.0;
+                }
+            });
             ui.end_row();
         }
         for (label, v, from) in [(t!("drawing.x"), &mut d.place.center.x, corner.x), (t!("drawing.y"), &mut d.place.center.y, corner.y)] {

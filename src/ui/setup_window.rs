@@ -1767,7 +1767,7 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
             let zero = state.cam.wcs_origin.z;
             let mut z = state.cam.clearance_z - zero;
             if ui.add(egui::DragValue::new(&mut z).range(-50.0..=500.0).speed(0.5).prefix("Z ").unit(" mm")).changed() {
-                state.cam.clearance_z = z + zero;
+                state.cam.set_clearance_z(z + zero);
                 state.cam.clear_collision_diagnostic();
             }
             if chrome::icon_button(ui, "stock_model", t!("setup.from_stock")).clicked() {
@@ -1778,7 +1778,11 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
         param(ui, "setup.offset_above_stock");
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut state.cam.clearance_offset).range(0.0..=50.0).speed(0.1).unit(" mm"));
+            let mut o = state.cam.clearance_offset;
+            if ui.add(egui::DragValue::new(&mut o).range(0.0..=500.0).speed(0.1).unit(" mm")).changed() {
+                state.cam.set_clearance_offset(o);
+                state.cam.clear_collision_diagnostic();
+            }
             note(ui, t!("setup.for_from_stock"));
         });
         ui.end_row();

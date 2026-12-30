@@ -263,6 +263,9 @@ pub struct CamFeature {
     /// inside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inner_contour: bool,
+    /// A drawing or text laid on: how it was, to be changed in its window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<crate::cam::engrave_template::Drawn>,
 }
 
 /// A feature in the mantle of a shaft, unrolled about the shaft's axis
@@ -393,6 +396,7 @@ impl CamFeature {
         let extent = area.sqrt();
         Self {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -450,6 +454,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -507,6 +512,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -566,6 +572,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -654,6 +661,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,
@@ -711,6 +719,7 @@ impl CamFeature {
         let _ = closed;
         Self {
             inner_contour: false,
+            drawn: None,
             step_thread: None,
             round_bottom_radius: None,
             flat_floor: false,

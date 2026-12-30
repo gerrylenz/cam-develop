@@ -1425,3 +1425,163 @@ fn single_line_letters_are_cut_once_along() {
 fn single_line_letters_are_wound_round_a_tube() {
     wound_round_a_tube("text:Ø 8 Äg", "strat.engrave", crate::cam::OperationKind::WrappedEngraving, true);
 }
+
+/// The window of the drawing laid on as `id`, opened from the browser.
+fn edit(s: &mut AppState, id: crate::scene::object_id::FeatureId) -> crate::app::drawing::DrawingDialog {
+    s.edit_drawing(id).unwrap();
+    let d = s.template_dialog.take().unwrap();
+    assert!(d.edit.is_some_and(|e| e.id == id) && d.error.is_none(), "{:?}", d.error);
+    d
+}
+
+/// Largest distance of the outlines of two features, point by point.
+fn apart(a: &crate::cam::feature::CamFeature, b: &crate::cam::feature::CamFeature) -> f64 {
+    let (a, b) = (&a.inner_boundary_polylines, &b.inner_boundary_polylines);
+    assert_eq!(a.iter().map(Vec::len).collect::<Vec<_>>(), b.iter().map(Vec::len).collect::<Vec<_>>());
+    a.iter().flatten().zip(b.iter().flatten()).map(|(p, q)| p.distance(*q)).fold(0.0, f64::max)
+}
+
+/// 2026-12-30: „Bearbeiten…“ on a text laid on: its window opens as it was
+/// written and lies, taken over unchanged it lies the same, another text
+/// takes its place and its operations stay.
+#[test]
+fn a_text_laid_on_is_edited() {
+    use crate::cam::engrave_template::{Change, Sheet, changed};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+    add_v_cutter(&mut s);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    write(&mut s, "Hier\nwohne ick", DrawingUse::Engrave);
+    let mut d = s.template_dialog.take().unwrap();
+    (d.place.angle_deg, d.place.mirror, d.depth) = (25.0, true, 0.3);
+    d.place.center += DVec2::new(4.0, -3.0);
+    let id = s.lay_drawing(&d).unwrap();
+    let first = s.cam_engine.feature(id).unwrap().clone();
+    run(&mut s, "strat.vcarve");
+    run(&mut s, "plan.toolpaths");
+    assert_eq!(s.cam.toolpaths.len(), 1, "{}", s.status);
+
+    // As it was, also out of a saved project.
+    let saved: crate::cam::feature::CamFeature = serde_json::from_str(&serde_json::to_string(&first).unwrap()).unwrap();
+    *s.cam_engine.feature_mut(id).unwrap() = saved;
+    let e = edit(&mut s, id);
+    let w = e.text.as_ref().unwrap();
+    assert_eq!((w.letters.text.as_str(), w.font.family.as_str(), e.depth), ("Hier\nwohne ick", "Ubuntu", 0.3));
+    assert!((e.place.center - d.place.center).length() < 1e-6 && (e.place.angle_deg - 25.0).abs() < 1e-6 && e.place.mirror, "{:?}", e.place);
+    assert_eq!(s.lay_drawing(&e).unwrap(), id);
+    assert!(apart(&first, s.cam_engine.feature(id).unwrap()) < 1e-6);
+
+    // Made larger, then stretched in the view: the window shows it so.
+    for (scale, stretch) in [(DVec2::splat(1.2), 1.0), (DVec2::new(1.0, 0.7), 0.7)] {
+        let f = s.cam_engine.feature(id).unwrap().clone();
+        let new = changed(&f, &Sheet::of(&f).unwrap(), &Change { anchor: DVec2::new(3.0, 1.0), scale, by: DVec2::new(1.0, 2.0) });
+        *s.cam_engine.feature_mut(id).unwrap() = new;
+        let (lo, hi) = frame_of(&s, id);
+        let e = edit(&mut s, id);
+        assert!((e.place.stretch - stretch).abs() < 1e-9 && (e.text.as_ref().unwrap().letters.height - 12.0).abs() < 1e-6, "{:?}", e.place);
+        s.lay_drawing(&e).unwrap();
+        let (a, b) = frame_of(&s, id);
+        assert!((a - lo).length() < 0.02 && (b - hi).length() < 0.02, "{a} {b} {lo} {hi}");
+    }
+
+    // Another text, deeper: the same feature and operation, a new path.
+    let op = s.cam_engine.operations[0].clone();
+    let before = s.cam_engine.feature(id).unwrap().clone();
+    let mut e = edit(&mut s, id);
+    e.text.as_mut().unwrap().letters.text = "Neu".into();
+    e.write_text().unwrap();
+    e.depth = 0.2;
+    s.lay_drawing(&e).unwrap();
+    let f = s.cam_engine.feature(id).unwrap().clone();
+    assert!(f.name.contains("Neu (") && f.stable_key == before.stable_key && s.cam_engine.features.iter().filter(|f| crate::cam::engrave_template::is_template(f)).count() == 1, "{}", f.name);
+    let now = s.cam_engine.operations[0].clone();
+    assert_eq!((s.cam_engine.operations.len(), now.id, now.tool_id, now.depth), (1, op.id, op.tool_id, 0.2));
+    s.check_path_inputs();
+    assert!(s.cam.toolpaths.is_empty());
+    run(&mut s, "plan.toolpaths");
+    assert_eq!(s.cam.toolpaths.len(), 1, "{}", s.status);
+    // The depth of the operation is the one shown.
+    s.cam_engine.operations[0].depth = 0.15;
+    assert_eq!(edit(&mut s, id).depth, 0.15);
+    s.cam_engine.operations[0].depth = 0.2;
+    assert!(s.undo());
+    let f = s.cam_engine.feature(id).unwrap();
+    assert!(f.name == before.name && apart(&before, f) < 1e-12);
+    assert_eq!(edit(&mut s, id).text.unwrap().letters.text, "Hier\nwohne ick");
+
+    // Single lines have no areas for the V-carving.
+    s.edit_drawing(id).unwrap();
+    single_line(&mut s, "EMS Tech");
+    let e = s.template_dialog.take().unwrap();
+    assert_eq!(s.lay_drawing(&e).unwrap_err(), t!("template.v_needs_areas"));
+    s.delete_features(&[id]);
+    assert_eq!(s.lay_drawing(&e).unwrap_err(), t!("template.gone"));
+}
+
+/// The same for a drawing from a file, one laid on by an older version, and
+/// round a tube lying along X or Y.
+#[test]
+fn a_drawing_laid_on_is_edited() {
+    use crate::cad::shapes::ShapeKind;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, svg) = plate(dir.path(), MachineProcess::Milling, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    s.open_drawing(&svg, DrawingUse::Engrave).unwrap();
+    let mut d = s.template_dialog.take().unwrap();
+    d.place.angle_deg = 40.0;
+    d.place.width *= 0.5;
+    let id = s.lay_drawing(&d).unwrap();
+    let first = s.cam_engine.feature(id).unwrap().clone();
+    let e = edit(&mut s, id);
+    assert!((e.place.width - d.place.width).abs() < 1e-6 && (e.template.size() - d.template.size()).length() < 1e-6 && e.name == d.name, "{:?}", e.place);
+    s.lay_drawing(&e).unwrap();
+    assert!(apart(&first, s.cam_engine.feature(id).unwrap()) < 1e-6);
+    s.cam_engine.feature_mut(id).unwrap().drawn = None;
+    let mut e = edit(&mut s, id);
+    assert!(e.name == d.name && e.text.is_none() && e.place.angle_deg == 0.0, "{}", e.name);
+    s.lay_drawing(&e).unwrap();
+    assert!(apart(&first, s.cam_engine.feature(id).unwrap()) < 1e-6);
+    e.place.center.x += 5.0;
+    s.lay_drawing(&e).unwrap();
+    assert!((apart(&first, s.cam_engine.feature(id).unwrap()) - 5.0).abs() < 1e-6);
+    // The window says what it does, and offers no other use.
+    s.edit_drawing(id).unwrap();
+    let ctx = eframe::egui::Context::default();
+    let mut seen = String::new();
+    for _ in 0..3 {
+        let out = ctx.run(Default::default(), |ctx| {
+            crate::ui::template_window::show(ctx, &mut s, false);
+        });
+        seen = out.shapes.iter().filter_map(|c| if let eframe::egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
+    }
+    assert!(seen.contains(t!("template.title_edit")) && !seen.contains(DrawingUse::Pocket.label()), "{seen}");
+
+    for turn in [0.0, std::f64::consts::FRAC_PI_2] {
+        let step = shapes::make(&ShapeSpec { kind: ShapeKind::Tube, diameter: 50.0, tube_wall: 5.0, length: 150.0, ..Default::default() }, dir.path()).unwrap();
+        let mut s = AppState::new();
+        import(&mut s, &step, (turn != 0.0).then(|| DMat4::from_rotation_z(turn)));
+        s.stock_spec = crate::cam::stock_spec::StockSpec { form: crate::cam::stock_spec::StockForm::Round, radial: 0.0, ..Default::default() };
+        commands::create_stock_from_spec(&mut s).unwrap();
+        write(&mut s, "Rohr 7", DrawingUse::Engrave);
+        let mut d = s.template_dialog.take().unwrap();
+        d.place.angle_deg = 15.0;
+        d.place.center += DVec2::new(3.0, 5.0);
+        let id = s.lay_drawing(&d).unwrap();
+        let first = s.cam_engine.feature(id).unwrap().clone();
+        assert!(first.wrap.is_some());
+        let e = edit(&mut s, id);
+        assert!(e.wind && (e.place.center - d.place.center).length() < 1e-6, "{:?} {:?}", e.place, d.place);
+        s.lay_drawing(&e).unwrap();
+        assert!(apart(&first, s.cam_engine.feature(id).unwrap()) < 1e-6);
+        // Stretched along X of the view, whichever way the tube lies.
+        use crate::cam::engrave_template::{Change, Sheet, changed};
+        let along = if turn == 0.0 { DVec2::new(1.3, 1.0) } else { DVec2::new(1.0, 1.3) };
+        let new = changed(&first, &Sheet::of(&first).unwrap(), &Change { scale: along, ..Default::default() });
+        *s.cam_engine.feature_mut(id).unwrap() = new.clone();
+        let e = edit(&mut s, id);
+        assert!((e.place.stretch - 1.0 / 1.3).abs() < 1e-9, "{:?}", e.place);
+        s.lay_drawing(&e).unwrap();
+        let (a, b) = (new.bounds.unwrap(), s.cam_engine.feature(id).unwrap().bounds.unwrap());
+        assert!((a.min - b.min).length() < 0.05 && (a.max - b.max).length() < 0.05, "{a:?} {b:?}");
+    }
+}

@@ -1619,6 +1619,7 @@ fn make_pocket_feature(
 ) -> CamFeature {
     CamFeature {
         inner_contour: false,
+        drawn: None,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,
@@ -1673,6 +1674,7 @@ fn make_face_feature(
 ) -> CamFeature {
     CamFeature {
         inner_contour: false,
+        drawn: None,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,
@@ -1730,6 +1732,7 @@ fn make_adaptive_feature(
 ) -> CamFeature {
     CamFeature {
         inner_contour: false,
+        drawn: None,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,
@@ -1792,6 +1795,7 @@ fn make_contour_feature(
 ) -> CamFeature {
     CamFeature {
         inner_contour: false,
+        drawn: None,
         step_thread: None,
         round_bottom_radius: None,
         flat_floor: false,

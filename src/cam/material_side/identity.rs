@@ -119,6 +119,8 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
         flat_floor,
         wrap,
         inner_contour,
+        // How the outlines hashed above were drawn.
+        drawn: _,
     } = f;
     id.0.hash(h);
     body_id.0.hash(h);
