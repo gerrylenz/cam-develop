@@ -59,7 +59,7 @@ liegt bei einigen Versionen ein portables ZIP dabei: entpacken und
 `cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.41](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.41) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.70](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.70) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
