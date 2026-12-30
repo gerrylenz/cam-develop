@@ -1,4 +1,4 @@
-// cam-develop post processor: QtPlasmaC (LinuxCNC plasma).
+// CAMbene post processor: QtPlasmaC (LinuxCNC plasma).
 //
 // Plates without Z (QtPlasmaC controls the height), small holes and slow
 // places with reduced velocity (M67 E3) and the height control off (M62 P2),

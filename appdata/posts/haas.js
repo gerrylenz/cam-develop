@@ -1,4 +1,4 @@
-// cam-develop post processor: Haas mills (DM, VF, Mini Mill, Office Mill;
+// CAMbene post processor: Haas mills (DM, VF, Mini Mill, Office Mill;
 // classic control before the Next Generation Control, and that one too).
 //
 // What it writes is set in Setup -> Machine below the control (`properties`).
@@ -7,7 +7,7 @@
 // - positions with 3 decimals in mm, always with their decimal point;
 // - comments in capitals, ASCII only, lines of at most 80 characters;
 // - rapids: a Haas may run G0 with each axis on its own (first diagonal, then
-//   along one axis), not on the straight line cam-develop checked. Unless
+//   along one axis), not on the straight line CAMbene checked. Unless
 //   "G0 for every rapid" is on, G0 is only written for one axis alone and
 //   for X/Y above stock and fixtures; any other rapid is a G1 with
 //   RAPID_FEED, which is straight;
@@ -15,14 +15,14 @@
 // - rigid tapping as G84 without M29; the spindle on again after it;
 // - 4-axis simultaneous in inverse time (G93);
 // - no G64 P: how the control rounds corners is set by G187 or the machine;
-// - the clamp codes of the 4th axis are those of the machine in cam-develop
+// - the clamp codes of the 4th axis are those of the machine in CAMbene
 //   (Haas: M10 clamps, M11 releases).
 // The unit of the program must be the one of the control (setting 9).
 // See linuxcnc.js for the events.
 
 var description = "Haas";
 
-// Feed of a rapid that must be straight [mm/min]; cam-develop recognises
+// Feed of a rapid that must be straight [mm/min]; CAMbene recognises
 // such a move by it (`rapidFeed` below).
 var RAPID_FEED = 5000;
 
@@ -53,7 +53,7 @@ var properties = {
   spaces: { title: { de: "Leerzeichen zwischen den Worten", en: "Spaces between words" }, type: "boolean", value: true },
   toolList: { title: { de: "Werkzeugliste im Kopf", en: "Tool list in the header" }, type: "boolean", value: true },
   notes: { title: { de: "Technische Hinweise als Kommentar", en: "Technical notes as comments" }, type: "boolean", value: true,
-    description: { de: "Datei, Datum und Prüfhinweise von cam-develop. Die Namen der Operationen stehen immer im Programm.", en: "File, date and check notes of cam-develop. The names of the operations are always written." } },
+    description: { de: "Datei, Datum und Prüfhinweise von CAMbene. Die Namen der Operationen stehen immer im Programm.", en: "File, date and check notes of CAMbene. The names of the operations are always written." } },
   optionalStop: { title: { de: "M1 vor jedem Werkzeugwechsel", en: "M1 before every tool change" }, type: "boolean", value: true },
   preloadTool: { title: { de: "Nächstes Werkzeug vorwählen", en: "Preload the next tool" }, type: "boolean", value: true,
     description: { de: "Schreibt nach dem Wechsel die T-Nummer des nächsten Werkzeugs, damit das Magazin schon dreht.", en: "Writes the T number of the next tool after a change, so the carousel turns ahead." } },
@@ -189,7 +189,7 @@ function onClose(p) { flushStart(); writeln("%"); }
 
 function onComment(e) {
   if (!property("notes")) return;
-  if (e.text.indexOf("cam-develop program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
+  if (e.text.indexOf("cam-develop program:") === 0 || e.text.indexOf("CAMbene program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
   else note(" " + e.text.replace("path blending limited by G64 P", "no path blending word") + " ");
 }
 function onSection(e) { flushStart(); sections++; changedHere = false; note(e.raw.slice(1, -1)); }

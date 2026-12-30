@@ -1,4 +1,4 @@
-// cam-develop post processor: Grbl 1.1 (3-axis milling).
+// CAMbene post processor: Grbl 1.1 (3-axis milling).
 //
 // Grbl 1.1 has no tool table and no M6 (a tool change is a stop, M0), no
 // canned cycles (holes are written as G0/G1), no G64 and no rotary axis,
@@ -29,7 +29,7 @@ function note(text) {
 }
 
 function onComment(e) {
-  if (e.text.indexOf("cam-develop program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
+  if (e.text.indexOf("cam-develop program:") === 0 || e.text.indexOf("CAMbene program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
   else note(" " + e.text.replace("path blending limited by G64 P", "no path blending word") + " ");
 }
 function onSection(e) { note(e.raw.slice(1, -1)); }

@@ -1,11 +1,11 @@
-// cam-develop post processor: LinuxCNC (milling).
+// CAMbene post processor: LinuxCNC (milling).
 //
 // The export hands every post script the checked program as events, in
 // order; each event carries `raw`, the line(s) of the checked program. That
 // program already is LinuxCNC, so this script writes each event as it is.
 // It is also the reference for own scripts: every event type is listed.
 //
-// The output is read back by cam-develop and compared with the checked
+// The output is read back by CAMbene and compared with the checked
 // program (moves, cycles, taps, dwells, stops, tool changes, retracts,
 // work offset, tool, spindle, coolant, feed). If it does not do the same,
 // the export is refused.

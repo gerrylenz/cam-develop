@@ -1,4 +1,4 @@
-// cam-develop post processor: grblHAL (3-axis milling).
+// CAMbene post processor: grblHAL (3-axis milling).
 //
 // grblHAL changes tools with T.. M6 (the length is measured by the control
 // or its tool-change macro, so no G43 H) and has the drilling cycles G81 /
@@ -29,7 +29,7 @@ function note(text) {
 }
 
 function onComment(e) {
-  if (e.text.indexOf("cam-develop program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
+  if (e.text.indexOf("cam-develop program:") === 0 || e.text.indexOf("CAMbene program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
   else note(" " + e.text.replace("path blending limited by G64 P", "no path blending word") + " ");
 }
 function onSection(e) { note(e.raw.slice(1, -1)); }

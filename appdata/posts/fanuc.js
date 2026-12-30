@@ -1,16 +1,16 @@
-// cam-develop post processor: Fanuc (0i, 30i and the like; milling).
+// CAMbene post processor: Fanuc (0i, 30i and the like; milling).
 //
 // What it writes is set in Setup -> Machine below the control (`properties`);
 // as shipped it is a plain program without numbers and extras.
 // The checked program is ISO G-code already; for a Fanuc control:
 // - `%`, a program number with four digits, and `M30`, `%` at the end;
 // - every length with its decimal point (`X10.` — without it many Fanuc
-//   controls read thousandths, 0.01 mm); cam-develop refuses any output
+//   controls read thousandths, 0.01 mm); CAMbene refuses any output
 //   where one is missing (`decimalPoint`);
 // - comments in capitals, ASCII only; no (MSG, ..): a tool change by hand is
 //   a comment and M0;
 // - rapids: with parameter 1401 bit 1 (LRP) = 0 a Fanuc runs G0 with each
-//   axis on its own, not on the straight line cam-develop checked. Unless
+//   axis on its own, not on the straight line CAMbene checked. Unless
 //   the setting says that G0 runs straight, G0 is only written for one axis
 //   alone and for X/Y above stock and fixtures; any other rapid is a G1
 //   with RAPID_FEED, which is straight;
@@ -27,7 +27,7 @@
 
 var description = "Fanuc";
 
-// Feed of a rapid that must be straight [mm/min]; cam-develop recognises
+// Feed of a rapid that must be straight [mm/min]; CAMbene recognises
 // such a move by it (`rapidFeed` below).
 var RAPID_FEED = 5000;
 
@@ -60,7 +60,7 @@ var properties = {
     description: { de: "Steuerungen mit 0,001 mm Auflösung brauchen nur 3. In Zoll sind es immer 5.", en: "Controls with a resolution of 0.001 mm need 3 only. In inches it is always 5." } },
   toolList: { title: { de: "Werkzeugliste im Kopf", en: "Tool list in the header" }, type: "boolean", value: false },
   notes: { title: { de: "Technische Hinweise als Kommentar", en: "Technical notes as comments" }, type: "boolean", value: true,
-    description: { de: "Datei, Datum und Prüfhinweise von cam-develop. Die Namen der Operationen stehen immer im Programm.", en: "File, date and check notes of cam-develop. The names of the operations are always written." } },
+    description: { de: "Datei, Datum und Prüfhinweise von CAMbene. Die Namen der Operationen stehen immer im Programm.", en: "File, date and check notes of CAMbene. The names of the operations are always written." } },
   optionalStop: { title: { de: "M1 vor jedem Werkzeugwechsel", en: "M1 before every tool change" }, type: "boolean", value: false },
   preloadTool: { title: { de: "Nächstes Werkzeug vorwählen", en: "Preload the next tool" }, type: "boolean", value: false,
     description: { de: "Schreibt nach dem Wechsel die T-Nummer des nächsten Werkzeugs. Nur für Wechsler mit Doppelgreifer.", en: "Writes the T number of the next tool after a change. Only for changers with a double arm." } },
@@ -184,7 +184,7 @@ function onClose(p) { writeln("%"); }
 
 function onComment(e) {
   if (!option("notes")) return;
-  if (e.text.indexOf("cam-develop program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
+  if (e.text.indexOf("cam-develop program:") === 0 || e.text.indexOf("CAMbene program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
   else note(" " + e.text.replace("path blending limited by G64 P", "no path blending word") + " ");
 }
 function onSection(e) { sections++; changedHere = false; note(e.raw.slice(1, -1)); }

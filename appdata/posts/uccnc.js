@@ -1,4 +1,4 @@
-// cam-develop post processor: UCCNC (CNC Drive; Stepcraft and others;
+// CAMbene post processor: UCCNC (CNC Drive; Stepcraft and others;
 // milling).
 //
 // UCCNC reads RS274 G-code close to LinuxCNC; what differs:
@@ -45,7 +45,7 @@ function apart(e) {
 }
 
 function onComment(e) {
-  if (e.text.indexOf("cam-develop program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
+  if (e.text.indexOf("cam-develop program:") === 0 || e.text.indexOf("CAMbene program:") === 0) note(" " + e.text.replace("LinuxCNC", description) + " ");
   else note(" " + e.text.replace("path blending limited by G64 P", "G64 from the UCCNC settings") + " ");
 }
 function onSection(e) { note(e.raw.slice(1, -1)); }

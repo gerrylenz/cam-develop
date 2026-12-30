@@ -1,7 +1,7 @@
-// cam-develop post processor: Heidenhain TNC in Klartext (iTNC 530,
+// CAMbene post processor: Heidenhain TNC in Klartext (iTNC 530,
 // TNC 320 / 620 / 640, TNC 7; milling with three axes).
 //
-// Klartext is no G-code: cam-develop reads the output back with a reader of
+// Klartext is no G-code: CAMbene reads the output back with a reader of
 // its own (`dialect: "heidenhain"`), which refuses every block not named here.
 // - `BEGIN PGM .. MM`, numbered blocks, `END PGM`; always in millimetres (an
 //   inch program would count its feeds in 1/10 inch/min; every TNC runs a
@@ -39,12 +39,12 @@ var capabilities = {
 
 var properties = {
   notes: { title: { de: "Technische Hinweise als Kommentar", en: "Technical notes as comments" }, type: "boolean", value: true,
-    description: { de: "Datei, Datum und Prüfhinweise von cam-develop. Die Namen der Operationen stehen immer im Programm.", en: "File, date and check notes of cam-develop. The names of the operations are always written." } },
+    description: { de: "Datei, Datum und Prüfhinweise von CAMbene. Die Namen der Operationen stehen immer im Programm.", en: "File, date and check notes of CAMbene. The names of the operations are always written." } },
   toolList: { title: { de: "Werkzeugliste im Kopf", en: "Tool list in the header" }, type: "boolean", value: false },
   optionalStop: { title: { de: "M1 vor jedem Werkzeugwechsel", en: "M1 before every tool change" }, type: "boolean", value: false },
   preloadTool: { title: { de: "Nächstes Werkzeug vorwählen (TOOL DEF)", en: "Preload the next tool (TOOL DEF)" }, type: "boolean", value: false },
   tolerance: { title: { de: "Bahntoleranz mit Zyklus 32", en: "Path tolerance with cycle 32" }, type: "boolean", value: false,
-    description: { de: "Schreibt die Toleranz, mit der cam-develop geprüft hat. Aus: Es gilt die Einstellung der Maschine.", en: "Writes the tolerance cam-develop checked with. Off: the machine's own setting counts." } },
+    description: { de: "Schreibt die Toleranz, mit der CAMbene geprüft hat. Aus: Es gilt die Einstellung der Maschine.", en: "Writes the tolerance CAMbene checked with. Off: the machine's own setting counts." } },
 };
 
 // Set-up clearance of the cycles [mm].

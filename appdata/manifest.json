@@ -77,58 +77,58 @@
     },
     {
       "path": "posts/fanuc.js",
-      "sha256": "b3188ab1164dfea21e5f35b0fb2a2dc9e09d73f9ab65351a6d11c190be807661",
-      "size": 17762
+      "sha256": "e75dcbbd45651b36cfece4f0dbb24889fbb4afe6a52789789a77b2afa092446f",
+      "size": 17782
     },
     {
       "path": "posts/fluidnc.js",
-      "sha256": "09fc74ca1f930b9ecff6e9f15c3aace6c40e60d7fee1908d4404de155de4e14f",
-      "size": 2751
+      "sha256": "f031f9366e551458e43d7eb4d0801cfe56fc8a32afe531e414b901aba60371eb",
+      "size": 2791
     },
     {
       "path": "posts/grbl.js",
-      "sha256": "ba409b69b8b24e3bca4652b6b1d1b01ec427e504ebc3c36c29ac84a843b66c92",
-      "size": 2771
+      "sha256": "ec70060c42b752fe7eed1931ec1ff3fdc59ca7796b4d20d10ea08210a896f8ef",
+      "size": 2811
     },
     {
       "path": "posts/grblhal.js",
-      "sha256": "3e867216d9f69a887a490739f26df57072948fcbf8f68c2c4f07d46298e33717",
-      "size": 2734
+      "sha256": "c2e9e843f94774168ffa607e7055199df10f9fc72f2b469b762100bf57cd263f",
+      "size": 2774
     },
     {
       "path": "posts/haas.js",
-      "sha256": "9f0d5cbd412559a593e952e8a566fa61e05daf806b56fd18ae0dba0ea900f3ce",
-      "size": 19942
+      "sha256": "1443ecd84592cfa8f0ae3fe0551ed9adbcd90eead0ab7dce6076861be9ad4d47",
+      "size": 19962
     },
     {
       "path": "posts/heidenhain.js",
-      "sha256": "3f33d51aa9c6e7e233e4b2b639c82e979542f15e86b638c472aa024d1ae57d53",
-      "size": 12741
+      "sha256": "64ae5ac3a21ceba6df0eddeeabe67a8baafecf3096e1da5782c548b5aff0c2da",
+      "size": 12717
     },
     {
       "path": "posts/linuxcnc.js",
-      "sha256": "f814313ff81daac980ae3b28dc512eb04724578d29b6d4e3cf421c4fe6b575e7",
-      "size": 3732
+      "sha256": "ffab16aa49e95e397c9c508b5ea334ad25343ae765ff5a4e3b66187e8c2b0d94",
+      "size": 3724
     },
     {
       "path": "posts/mach3.js",
-      "sha256": "e66547118f24aa78f0e1cbc6df18134ac7bfd211fb0572b4596c94c4db31c4a7",
-      "size": 2788
+      "sha256": "7d40efb1cacfab34f4a6e3830affdb1878d48518a589c05b514066d824e3689c",
+      "size": 2828
     },
     {
       "path": "posts/mach4.js",
-      "sha256": "e8aedb0f6b1b0fe5cece87424e90feee51797a43844f87d2d99e0b3cf908587e",
-      "size": 2715
+      "sha256": "beb75adf6ba2853a0668735efb3a0b98a01d592bf096578b2c31ddcf191ecc18",
+      "size": 2755
     },
     {
       "path": "posts/qtplasmac.js",
-      "sha256": "ee382d3024461c05f3eb91ad78c3b8aeb703c3a92ababf2d298e9525ef4b4903",
-      "size": 1886
+      "sha256": "f0c5963c28d0d415bdf498c8a0bd8949ce8d7cf1ea20fa0c2b690810c60b5194",
+      "size": 1882
     },
     {
       "path": "posts/uccnc.js",
-      "sha256": "bab77235b721ff402979ea8e21d0f48ae079b89e2b6e7ff491e6d96b23d00a5c",
-      "size": 3392
+      "sha256": "12be326c835c000482eec5c3c5858615671d91a114b6cd19d5fe5d93617362e1",
+      "size": 3432
     },
     {
       "path": "standard/cam_tools.json",
