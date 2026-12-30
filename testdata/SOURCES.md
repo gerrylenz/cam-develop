@@ -24,6 +24,11 @@ trägt (`Milling-test.step`: ST-Developer; `bar_cross_holes.step`,
 - `wrap_cylinder.step` — Welle entlang X mit einer Ringnut, einer Tasche und
   einer schmalen Nut auf dem Mantel, Testteil für das Abwickeln. Erzeugt von
   `scripts/gen_wrap_cylinder_step.rs`.
+- `stl/rund_45.step` — dünnes Rohr Ø50 × 0,5 entlang Y, 130 lang, ohne
+  Ausschnitte, ein Ende unter 45° abgeschnitten. Beispielteil für den
+  Plasmaschnitt am Rohr. Gezeichnet in SolidCraft.
+- `stl/rund_45x2.step` — dasselbe Rohr, das Ende rund ausgeschnitten, passend
+  auf ein quer liegendes Rohr Ø50. Gezeichnet in SolidCraft.
 
 Weitere Testmodelle unter `testdata/models/` liegen nur lokal und gehören
 nicht ins Repository.
