@@ -801,6 +801,9 @@ anlegen.
   ist eine weitere Sprache, fehlende Texte auf Englisch. Gelesen werden sie
   beim Start und bei jedem Sprachwechsel; Setup → Sprache zeigt, was jede
   Datei beigetragen hat, und speichert die eingebauten Dateien als Vorlage.
+- **Schrift der Oberfläche:** wie in den Programmen des Systems: Segoe UI unter
+  Windows, Noto Sans unter Linux. Fehlt sie (und unter macOS), gilt die
+  eingebaute Schrift.
 - **Dezimaltrennzeichen:** Zahlenfelder nehmen Komma oder Punkt (`12,5` oder
   `12.5`), getippt oder eingefügt; angezeigt wird der Punkt.
 - **Maßeinheit:** Millimeter oder Zoll (Setup → Sprache → Maßeinheit). Felder

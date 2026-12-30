@@ -758,6 +758,8 @@ be edited, excluded or added by hand in the browser.
   missing texts in English. They are read at start and at every language
   switch; Setup → Language shows what each file gave and saves the built-in
   files as templates.
+- **Interface font:** the one of the system's programs: Segoe UI on Windows,
+  Noto Sans on Linux. Without it (and on macOS) the built-in font is used.
 - **Decimal separator:** number fields take a comma or a point (`12,5` or
   `12.5`), typed or pasted; they show the point.
 - **Unit:** millimetres or inches (Setup → Language → Unit). Fields and

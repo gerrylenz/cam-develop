@@ -33,7 +33,7 @@ pub mod metrics {
     pub const SHELL_GAP: f32 = 8.0;
     /// Minimum content height for browser / properties cards.
     pub const CARD_MIN_HEIGHT: f32 = 120.0;
-    pub const FONT_CAPTION: f32 = 11.5;
+    pub const FONT_CAPTION: f32 = 11.0;
     pub const FONT_BODY: f32 = 12.0;
     pub const FONT_BUTTON: f32 = 13.0;
     pub const FONT_HEADING: f32 = 14.0;
@@ -139,32 +139,49 @@ const SYMBOL_FALLBACK_FONTS: [&str; 4] = [
     "C:/Windows/Fonts/seguisym.ttf",
 ];
 
-/// Append a symbol fallback font to both families (keeps the default faces first).
-fn install_symbol_fallback(ctx: &egui::Context) {
-    let Some(bytes) = SYMBOL_FALLBACK_FONTS
-        .iter()
-        .find_map(|p| std::fs::read(p).ok())
-    else {
-        return;
-    };
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "symbol_fallback".into(),
-        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+/// The interface font, as the programs of the system have it: Segoe UI on
+/// Windows, Noto Sans on Linux (the first one found). Read at runtime, not
+/// bundled; without one egui's own font stays.
+fn ui_font() -> Option<Vec<u8>> {
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    if cfg!(windows) {
+        let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into());
+        files.push(std::path::Path::new(&windows).join("Fonts/segoeui.ttf"));
+    }
+    files.extend(
+        [
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
+            "/usr/share/fonts/truetype/NotoSans-Regular.ttf",
+        ]
+        .map(Into::into),
     );
-    for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        fonts
-            .families
-            .entry(fam)
-            .or_default()
-            .push("symbol_fallback".into());
+    // egui panics on a file that is no font.
+    files.iter().filter_map(|p| std::fs::read(p).ok()).find(|b| ttf_parser::Face::parse(b, 0).is_ok())
+}
+
+/// The interface font first, egui's own ones after it (they have the icons),
+/// the symbol font last.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    if let Some(bytes) = ui_font() {
+        fonts.font_data.insert("ui".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "ui".into());
+    }
+    if let Some(bytes) = SYMBOL_FALLBACK_FONTS.iter().find_map(|p| std::fs::read(p).ok()) {
+        fonts.font_data.insert("symbol_fallback".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.entry(fam).or_default().push("symbol_fallback".into());
+        }
     }
     ctx.set_fonts(fonts);
 }
 
 /// egui Visuals + Spacing im Compact-Stil setzen.
 pub fn apply(ctx: &egui::Context) {
-    install_symbol_fallback(ctx);
+    install_fonts(ctx);
     // egui keeps a style for light and one for dark and follows the system
     // (macOS, Windows): what is set below would not hold on a light one.
     ctx.set_theme(egui::Theme::Dark);
