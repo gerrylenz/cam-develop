@@ -1,5 +1,9 @@
 //! Compile-time build identity (set by `build.rs` / `scripts/build.sh`).
 
+/// Name shown to the user. The binary, the data folder and the repository
+/// still go by `cam-develop`.
+pub const APP_NAME: &str = "CAMbene";
+
 /// Major and minor version from `Cargo.toml`.
 pub const VERSION_MAJOR: &str = env!("CARGO_PKG_VERSION_MAJOR");
 pub const VERSION_MINOR: &str = env!("CARGO_PKG_VERSION_MINOR");

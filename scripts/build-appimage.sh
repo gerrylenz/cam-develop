@@ -99,7 +99,7 @@ ln -s cam-develop.png "$APPDIR/.DirIcon"
 cat >"$APPDIR/cam-develop.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=cam-develop
+Name=CAMbene
 Comment=CAM for milling machines (STEP → LinuxCNC)
 Comment[de]=CAM für Fräsmaschinen (STEP → LinuxCNC)
 Exec=cam-develop %f

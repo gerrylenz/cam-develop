@@ -355,7 +355,7 @@ fn run_gui(
         .with_app_id("cam-develop")
         .with_inner_size([1440.0, 900.0])
         .with_maximized(true)
-        .with_title("cam-develop")
+        .with_title(app::build_info::APP_NAME)
         // The app bar is the title bar (client-side decoration, `ui::title_bar`).
         .with_decorations(!ui::title_bar::client_side_decorations());
     if let Some(icon) = ui::svg_icons::app_icon() {

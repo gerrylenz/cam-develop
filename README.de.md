@@ -1,17 +1,20 @@
-# cam-develop
+# CAMbene
 
 **Deutsch** · [English](README.md)
 
 > [!WARNING]
-> **Benutzung auf eigene Gefahr.** cam-develop ist in Entwicklung. Jedes
+> **Benutzung auf eigene Gefahr.** CAMbene ist in Entwicklung. Jedes
 > erzeugte NC-Programm muss vor dem Einsatz an einer echten Maschine geprüft
 > werden: in der Simulation, mit einem Probelauf über dem Werkstück und mit
 > reduziertem Vorschub. Für Schäden an Maschine, Werkzeug, Werkstück oder
 > Personen wird keine Haftung übernommen (Abschnitte 7 und 8 der
 > [Lizenz](LICENSE)).
 
+Das Programm hieß bis Version 0.7.96 cam-develop. Repository, Downloads und
+Datenordner tragen den alten Namen noch.
+
 *Am schönsten finde ich den Moment, wenn aus einer Idee etwas entsteht. So
-entstand auch cam-develop: ein CAM-Programm für CNC-Maschinen, das dabei
+entstand auch CAMbene: ein CAM-Programm für CNC-Maschinen, das dabei
 hilft, Ideen Wirklichkeit werden zu lassen. Frei für alle, besonders für die,
 denen gewisse andere Programme einfach zu teuer sind. Beste Grüße an
 Autodesk ;)*
@@ -105,7 +108,7 @@ stehen bei den [Releases](https://github.com/gerrylenz/cam-develop/releases).
 - **Mehrere verschiedene Teile auf dem Tisch:** anordnen, mit der Maus
   verschieben und in einem Durchgang fräsen, nach Werkzeug oder Teil für Teil.
 - **Geändertes Modell neu laden:** Die Operationen gehen auf das neue Teil
-  über. Ab 0.6.50 schickt das CAD ein Teil direkt an cam-develop, zum
+  über. Ab 0.6.50 schickt das CAD ein Teil direkt an CAMbene, zum
   Beispiel SolidCraft mit „An App senden“; das offene Fenster fragt dann, ob
   es neu laden soll.
 - **3D-Fräsen für Reliefs und Freiformen:** Restschlichten, Kehlen nachfahren
@@ -121,7 +124,7 @@ stehen bei den [Releases](https://github.com/gerrylenz/cam-develop/releases).
 - **Schneller:** Auto-Plan und Bahnen großer Teile rechnen auf mehreren
   Kernen (ab 0.6.50).
 
-⭐ **Gefällt dir cam-develop?** Ein Stern oben rechts auf dieser Seite hilft
+⭐ **Gefällt dir CAMbene?** Ein Stern oben rechts auf dieser Seite hilft
 anderen, das Projekt zu finden, und zeigt mir, dass sich die Weiterentwicklung
 lohnt.
 

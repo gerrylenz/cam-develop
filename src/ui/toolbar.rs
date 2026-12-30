@@ -117,7 +117,7 @@ pub fn show(
             let brand_rect = ui.painter().text(
                 Pos2::new(bar.left() + 12.0, bar.center().y),
                 Align2::LEFT_CENTER,
-                "cam-develop",
+                crate::app::build_info::APP_NAME,
                 FontId::proportional(metrics::FONT_HEADING),
                 tokens.accent,
             );
@@ -1334,7 +1334,7 @@ fn show_about_window(ctx: &egui::Context) {
                     crate::ui::svg_icons::row_icon(ui, crate::ui::svg_icons::APP_LOGO, 72.0, 1.0);
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
-                        ui.heading("cam-develop");
+                        ui.heading(crate::app::build_info::APP_NAME);
                         ui.label(format!("Version {}", crate::app::build_info::version()));
                         ui.label(format!("Build {}", crate::app::build_info::build_label()));
                     });

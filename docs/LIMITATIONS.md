@@ -1,4 +1,4 @@
-# Limitations of cam-develop in detail
+# Limitations of CAMbene in detail
 
 [Deutsch](GRENZEN.md) · **English**
 

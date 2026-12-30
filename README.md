@@ -1,16 +1,19 @@
-# cam-develop
+# CAMbene
 
 [Deutsch](README.de.md) · **English**
 
 > [!WARNING]
-> **Use at your own risk.** cam-develop is under development. Every NC
+> **Use at your own risk.** CAMbene is under development. Every NC
 > program it produces must be checked before it runs on a real machine: in
 > the simulation, with a dry run above the workpiece and with reduced feed.
 > No liability is accepted for damage to machine, tool, workpiece or persons
 > (sections 7 and 8 of the [license](LICENSE)).
 
+Up to version 0.7.96 the program was called cam-develop. The repository, the
+downloads and the data folder still have the old name.
+
 *The moment I love most is when an idea turns into something real. That's how
-cam-develop came about: a CAM program for CNC machines that helps bring ideas
+CAMbene came about: a CAM program for CNC machines that helps bring ideas
 to life. Free for everyone, especially for those who find certain other
 programs simply too expensive. Greetings to Autodesk ;)*
 
@@ -102,7 +105,7 @@ listed under [Releases](https://github.com/gerrylenz/cam-develop/releases).
 - **Several different parts on the table:** arrange them, move them with the
   mouse and mill them in one run, by tool or part by part.
 - **Reload a changed model:** the operations go over to the new part. From
-  0.6.50 on the CAD sends a part straight to cam-develop, for example
+  0.6.50 on the CAD sends a part straight to CAMbene, for example
   SolidCraft with "Send to App"; the open window then asks whether to reload.
 - **3D milling of reliefs and free forms:** rest finishing, pencil finishing,
   rows in a direction you choose, three levels for the surface, and a
@@ -117,7 +120,7 @@ listed under [Releases](https://github.com/gerrylenz/cam-develop/releases).
 - **Faster:** Auto-Plan and toolpaths of large parts are calculated on several
   cores (from 0.6.50 on).
 
-⭐ **Like cam-develop?** A star at the top right of this page helps others
+⭐ **Like CAMbene?** A star at the top right of this page helps others
 find the project and tells me the work on it is worth continuing.
 
 ---

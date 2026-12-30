@@ -98,7 +98,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>cam-develop</string>
+  <key>CFBundleName</key><string>CAMbene</string>
   <key>CFBundleIdentifier</key><string>io.github.gerrylenz.cam-develop</string>
   <key>CFBundleExecutable</key><string>cam-develop</string>
   <key>CFBundleIconFile</key><string>cam-develop</string>

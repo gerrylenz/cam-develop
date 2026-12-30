@@ -1,4 +1,4 @@
-# cam-develop – Anleitung
+# CAMbene – Anleitung
 
 Diese Anleitung erklärt zuerst alle Einstellungen im Setup. Danach führt sie
 vom Start des Programms bis zum fertigen NC-Programm.
@@ -579,7 +579,9 @@ Diese Seite zeigt Befunde. Du stellst hier nichts ein.
 
 ## 2. Was das Programm macht
 
-cam-develop ist ein CAM-Programm für Fräsmaschinen und Plasmaschneider.
+CAMbene ist ein CAM-Programm für Fräsmaschinen und Plasmaschneider.
+Bis Version 0.7.96 hieß es cam-develop; Dateien und Ordner tragen den alten
+Namen noch.
 Diese Anleitung behandelt das Fräsen.
 
 Der Ablauf ist immer gleich:
@@ -1834,13 +1836,13 @@ Gut zu wissen:
 
 ### Das Teil direkt aus dem CAD schicken
 
-Kann dein CAD ein Teil an ein anderes Programm senden, trage dort cam-develop
+Kann dein CAD ein Teil an ein anderes Programm senden, trage dort CAMbene
 ein, als Argument nur den Platzhalter für die Datei und als Format STEP. In
 SolidCraft (ab 0.75) geht das im Register **Einfügen**, Gruppe **Dateien**,
 mit **An App senden → Neue App…**; der Platzhalter heißt `{file}`. Nimm nicht
 **An Slicer senden**: Von dort kommt meist ein Netz (STL oder 3MF) statt STEP.
 
-- Beim ersten Senden öffnet sich cam-develop mit dem Teil.
+- Beim ersten Senden öffnet sich CAMbene mit dem Teil.
 - Sendest du dasselbe Teil nach einer Änderung wieder, kommt das Fenster nach
   vorn, das es schon offen hat, und fragt, ob es das Modell neu laden soll.
   Läuft dort gerade eine Berechnung oder ist ein Dialog offen, kommt die
@@ -1853,7 +1855,7 @@ Als „dasselbe Teil“ gilt dieselbe Datei am selben Ort. SolidCraft legt eine
 andere Datei an, sobald du andere Körper mitschickst; meist ist dann **Als
 geänderten Stand laden** richtig. Sind mehrere Fenster offen, fragt das mit
 demselben Design, sonst das, in dem zuletzt ein Teil geladen wurde. Die
-gleiche Frage kommt, wenn du eine STEP-Datei im Dateimanager mit cam-develop
+gleiche Frage kommt, wenn du eine STEP-Datei im Dateimanager mit CAMbene
 öffnest.
 
 SolidCraft löscht gesendete Dateien nach sieben Tagen aus seinem eigenen

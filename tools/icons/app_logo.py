@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""App logo of cam-develop: an end mill clearing a pocket in an isometric
+"""App logo of CAMbene: an end mill clearing a pocket in an isometric
 block, its toolpath glowing in the app's accent colour.
 
 Writes assets/icons/app_logo.svg:
@@ -40,7 +40,7 @@ end=iso(4,-4,-D)
 tp="M"+" L".join(f"{p[0]:.1f} {p[1]:.1f}" for p in loops)+f" L{end[0]:.1f} {end[1]:.1f}"
 tx,ty=end
 R=14
-out=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}"><title>cam-develop</title>']
+out=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {S} {S}"><title>CAMbene</title>']
 out.append('<rect x="8" y="8" width="240" height="240" rx="54" fill="#232832"/>')
 out.append('<rect x="10" y="10" width="236" height="236" rx="52" fill="none" stroke="#e8a33d" stroke-width="4"/>')
 st='stroke="#0f1114" stroke-width="3" stroke-linejoin="round"'
