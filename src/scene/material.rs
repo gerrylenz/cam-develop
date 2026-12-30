@@ -102,7 +102,8 @@ impl Material {
             name: t!("scene.material_table").into(),
             // Hellblau — matches `appdata/fixtures/tisch.step` COLOUR_RGB.
             albedo: [0.55, 0.72, 0.88, 1.0],
-            metallic: 0.15,
+            // A little gleam; more and the table outshines the part.
+            metallic: 0.28,
             roughness: 0.50,
         }
     }
@@ -112,7 +113,7 @@ impl Material {
             id,
             name: "Fixture".into(),
             albedo: [0.45, 0.55, 0.62, 1.0],
-            metallic: 0.25,
+            metallic: 0.35,
             roughness: 0.45,
         }
     }

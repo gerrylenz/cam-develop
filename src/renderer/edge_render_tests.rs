@@ -161,7 +161,9 @@ fn m39_edges_render_as_wide_lines() {
         .chunks_exact(4)
         .filter(|p| p[0] < 250 || p[1] < 250 || p[2] < 250)
         .count();
-    assert!(non_bg > 300 && non_bg < d2 * 2, "wireframe lines only: {non_bg}");
+    // (d2 counts line pixels that stand out from the shading: a few less with
+    // the metal light of 2026-12-30; a filled face would be several times d2.)
+    assert!(non_bg > 300 && non_bg < d2 * 9 / 4, "wireframe lines only: {non_bg}");
     // M39c: MSAA (4×) leaves partially covered pixels between line and background;
     // without it every wireframe pixel is either background or the line colour.
     let line_px = wire

@@ -73,8 +73,48 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let spec_color = mix(vec3<f32>(1.0), albedo, metallic);
 
     let spec = pow(max(dot(n, h), 0.0), shininess);
-    let color = albedo * (ambient + diffuse * ndotl) + spec_color * (specular * spec);
+    let plain = albedo * (ambient + diffuse * ndotl) + spec_color * (specular * spec);
+
+    // Metal: what it mirrors makes it look like metal. Marked, coloured and
+    // non-metal bodies keep the plain light, their colours mean something.
+    let metal = smoothstep(0.2, 0.35, metallic);
+    let color = mix(plain, metal_light(n, v, albedo, roughness), metal);
     return vec4<f32>(color, u.albedo.a * in.color.a);
+}
+
+// ── Metal in a studio: soft light strips above the viewer's shoulder ──
+// The studio goes with the view (x right, y up, z towards the eye), so the
+// part gleams from every side.
+
+fn to_view(d: vec3<f32>) -> vec3<f32> {
+    let vp = u.view_proj;
+    let right = normalize(vec3<f32>(vp[0].x, vp[1].x, vp[2].x));
+    let up = normalize(vec3<f32>(vp[0].y, vp[1].y, vp[2].y));
+    return vec3<f32>(dot(d, right), dot(d, up), dot(d, cross(right, up)));
+}
+
+// A strip of light about `at`, `half` wide to each side, its rim `soft`.
+fn light_strip(x: f32, at: f32, half: f32, soft: f32) -> f32 {
+    return smoothstep(at - half - soft, at - half + soft, x) * (1.0 - smoothstep(at + half - soft, at + half + soft, x));
+}
+
+// Light that comes from the direction `d` (view frame).
+fn studio(d: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let soft = 0.10 + 0.35 * roughness;
+    let k = dot(d, normalize(vec3<f32>(-0.30, 0.88, 0.36)));
+    let room = mix(0.16, 0.62, smoothstep(-0.95, 0.9, k));
+    let lamps = 0.95 * light_strip(k, 0.80, 0.10, soft)
+        + 0.42 * light_strip(k, 0.18, 0.06, soft)
+        + 0.22 * light_strip(k, -0.48, 0.08, soft);
+    return room * vec3<f32>(0.96, 0.98, 1.03) + lamps * vec3<f32>(1.0, 0.995, 0.98);
+}
+
+fn metal_light(n: vec3<f32>, v: vec3<f32>, albedo: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let nv = max(dot(n, v), 0.0);
+    let mirrored = studio(to_view(reflect(-v, n)), roughness);
+    let around = studio(to_view(n), 1.0);
+    let rim = 0.5 * pow(1.0 - nv, 5.0);
+    return albedo * (0.26 * around + 0.56 * mirrored) + mirrored * (rim * 0.35);
 }
 
 @fragment

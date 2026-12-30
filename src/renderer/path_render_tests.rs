@@ -293,3 +293,51 @@ fn a_laid_on_engraving_is_seen_on_the_part() {
     assert_eq!(blue(&picture(&engine, true, false)), 0, "switched off");
     assert_eq!((et::depth_text(0.04), et::depth_text(1.0)), ("0.04".to_string(), "1.0".to_string()));
 }
+
+/// 2026-12-30: metal mirrors soft light strips: light and dark run along a
+/// round bar more than once from edge to edge, and it stays off pure white; a
+/// marked body keeps its plain orange.
+#[test]
+fn metal_gleams_and_a_marked_body_stays_orange() {
+    let Some(mut gpu) = try_gpu() else {
+        eprintln!("no GPU adapter, skipped");
+        return;
+    };
+    gpu.background = crate::renderer::gpu::VIEW_BACKGROUND;
+    let shape = Shape::cylinder(DVec3::ZERO, 10.0, DVec3::X, 60.0).into();
+    let mut scene = Scene::new();
+    scene.ensure_default_materials();
+    let mid = MeshId(10);
+    scene.render_meshes.insert(mid, mesh_shape(&shape, 0.02, mid, BodyId(2), None).unwrap());
+    let mut o = SceneObject::new(CadObjectId(1), "bar", ObjectKind::Workpiece).with_cad_body(BodyId(2)).with_mesh(mid);
+    o.material_id = Some(crate::scene::object_id::MaterialId(9));
+    scene.add(o).unwrap();
+    let mut c = Camera::default();
+    c.look_along_feature(DVec3::new(30.0, 0.0, 0.0), DVec3::new(0.0, -1.0, 0.6).normalize(), 40.0);
+    // The middle column of the picture: across the bar.
+    let column = |gpu: &mut CadGpuRenderer, scene: &Scene| -> Vec<[u8; 3]> {
+        gpu.sync_meshes(scene);
+        let px = gpu.render_offscreen_rgba(scene, &c, DisplayMode::Shaded, [320, 240]);
+        let at = |y: usize| 4 * (y * 320 + 160);
+        let bg = [px[0], px[1], px[2]];
+        (0..240).map(|y| [px[at(y)], px[at(y) + 1], px[at(y) + 2]]).filter(|p| *p != bg).collect()
+    };
+    let bar = column(&mut gpu, &scene);
+    assert!(bar.len() > 60, "{}", bar.len());
+    let g: Vec<i32> = bar[3..bar.len() - 3].iter().map(|p| p[1] as i32).collect();
+    let (lo, hi) = (*g.iter().min().unwrap(), *g.iter().max().unwrap());
+    assert!(hi - lo > 50 && hi < 250, "{lo}…{hi}");
+    // Turning points deeper than a few steps: more than one bright strip.
+    let (mut turns, mut from, mut up) = (0, g[0], true);
+    for v in &g {
+        if (up && *v > from) || (!up && *v < from) {
+            from = *v;
+        } else if (v - from).abs() > 4 {
+            (from, up, turns) = (*v, !up, turns + 1);
+        }
+    }
+    assert!(turns >= 3, "{turns} turns: {g:?}");
+    scene.objects[0].selected = true;
+    let marked = column(&mut gpu, &scene);
+    assert!(marked[5..marked.len() - 5].iter().all(|p| p[0] > p[2].saturating_add(30)), "{marked:?}");
+}

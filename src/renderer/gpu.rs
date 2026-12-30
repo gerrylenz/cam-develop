@@ -556,8 +556,7 @@ impl CadGpuRenderer {
             uploader,
             grid: None,
             target_format,
-            // Linear (sRGB ≈ 62/66/74): dark grey behind the grid.
-            background: [0.048, 0.054, 0.068, 1.0],
+            background: VIEW_BACKGROUND,
             line_scale: 1.0,
             grid_z: GRID_Z_UNDER_TABLE,
             mesh_wireframe: std::env::var("CAM_DEVELOP_MESH_WIREFRAME").is_ok_and(|v| v == "1"),
@@ -1063,7 +1062,7 @@ impl CadGpuRenderer {
                     model: mat4_f32(fixed_inv),
                     eye_pos: [eye.x as f32, eye.y as f32, eye.z as f32, 1.0],
                     light_dir: light,
-                    albedo: [0.55, 0.56, 0.60, 0.85],
+                    albedo: GRID_COLOR,
                     params: [0.0, 1.0, 0.0, 0.0],
                     extra: [0.0; 4],
                 };
@@ -1411,6 +1410,11 @@ pub fn edge_colors(wireframe: bool, albedo: [f32; 4]) -> ([f32; 4], [f32; 4]) {
 fn mat4_f32(m: DMat4) -> [[f32; 4]; 4] {
     m.as_mat4().to_cols_array_2d()
 }
+
+/// Behind the 3D view: dark slate blue, sRGB 46/52/64 (linear here).
+pub const VIEW_BACKGROUND: [f32; 4] = [0.0273, 0.0343, 0.0513, 1.0];
+/// Ground grid, sRGB 72/80/96: there, but quieter than the part.
+const GRID_COLOR: [f32; 4] = [0.0648, 0.0802, 0.1170, 1.0];
 
 /// Grid height with the machine table shown: just below its underside (Z 0),
 /// so table, workpiece and tool sit above it and occlude it.
