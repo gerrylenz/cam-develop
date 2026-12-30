@@ -365,7 +365,10 @@ Hier trägst du ein, wie weit die Maschine fahren kann.
   `G53`). Gemessen wird von der vorderen linken Tischecke, Z von der
   Tischunterseite. Ein Beispiel: Die Werkzeugspitze steht genau an dieser
   Ecke. Die Maschine zeigt dort X = a. Dann trägst du −a ein. Ohne Eintrag
-  gilt die Ecke selbst.
+  gilt die Ecke selbst. Bei Plasma gilt für X und Y dasselbe, mit Länge
+  und Breite des Tisches aus dem Fräsen. Eine Tischhöhe gibt es dort nicht:
+  Z zählt ab der Auflage der Platte. Ohne Eintrag gilt bei Plasma die
+  Tischmitte.
 - **X von / bis, Y von / bis:** Der kleinste und der größte Weg der
   Werkzeugspitze, so wie die Steuerung ihn anzeigt.
 - **Z bis:** Die größte Höhe der Werkzeugspitze über dem Maschinenboden.

@@ -283,9 +283,24 @@ impl CamSession {
     /// in Setup, else the origin: the table's corner on the machine floor.
     pub fn machine_zero_in_scene(&self) -> DVec3 {
         match self.tool_library.machine.machine_zero {
-            Some(z) => DVec3::from(z),
+            Some(z) => self.table_corner() + DVec3::from(z),
             None if self.table_at_zero => DVec3::ZERO,
             None => DVec3::new(0.0, 0.0, -self.shown_table_height()),
+        }
+    }
+
+    /// The table's front left corner on its underside (scene), which the
+    /// machine zero is measured from. The scene's origin; under plasma, where
+    /// no table is shown, that is the middle of the table's top (plates are
+    /// laid and the chuck is measured there). The table's height only takes
+    /// itself out of the entered Z again: the setup window shows Z from where
+    /// the plate lies.
+    pub fn table_corner(&self) -> DVec3 {
+        if self.is_plasma() {
+            let s = self.table_size();
+            -DVec3::new(0.5 * s.x, 0.5 * s.y, s.z)
+        } else {
+            DVec3::ZERO
         }
     }
 

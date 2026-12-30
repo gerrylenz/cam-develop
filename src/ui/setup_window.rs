@@ -1650,15 +1650,29 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
         ui.horizontal(|ui| {
             if ui.checkbox(&mut zero_entered, t!("setup.entered")).changed() {
                 // Start where it was assumed so far.
-                let z = state.cam.machine_zero_in_scene().to_array();
+                let z = (state.cam.machine_zero_in_scene() - state.cam.table_corner()).to_array();
                 state.cam.tool_library.machine.machine_zero = zero_entered.then_some(z);
             }
         });
         ui.end_row();
+        // Plasma has no table height: Z counts from where the plate lies. The
+        // value is kept from the milling table's underside, for both.
+        let plasma = state.cam.is_plasma();
+        let lift = -state.cam.table_corner().z;
         if let Some(z) = state.cam.tool_library.machine.machine_zero.as_mut() {
             for (i, a) in ["X", "Y", "Z"].into_iter().enumerate() {
-                ui.label(a).on_hover_text(t!("setup.machine_zero_axis_tip", axis = a));
-                field(ui, &mut z[i]);
+                if plasma && i == 2 {
+                    ui.label(a).on_hover_text(t!("setup.machine_zero_z_plasma_tip"));
+                    let was = z[i] - lift;
+                    let mut v = was;
+                    field(ui, &mut v);
+                    if v != was {
+                        z[i] = v + lift;
+                    }
+                } else {
+                    ui.label(a).on_hover_text(t!("setup.machine_zero_axis_tip", axis = a));
+                    field(ui, &mut z[i]);
+                }
                 ui.end_row();
             }
         }

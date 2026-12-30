@@ -5128,6 +5128,43 @@ fn a_mitre_on_a_tube_without_openings_is_cut() {
     }
 }
 
+/// 2026-12-30: the machine zero is entered from the table's corner, the
+/// plasma cutter's scene starts in the table's middle: the envelope lies
+/// about the middle, the rotary axis inside it and not on its edge. A travel
+/// that ends short of the cut is still a finding.
+#[test]
+fn the_plasma_envelope_is_measured_from_the_table_corner() {
+    use crate::cam::tool_library::WorkEnvelope;
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = clamped_for_plasma(round_tube_with_openings(), dir.path(), None);
+    let m = &mut s.cam.tool_library.machine;
+    m.table_size = [600.0, 900.0, 20.0];
+    m.machine_zero = Some([300.0, 450.0, 20.0]);
+    m.work_envelope = Some(WorkEnvelope { x_min: -300.0, x_max: 300.0, y_min: -450.0, y_max: 450.0, z_min: 0.0, z_max: 300.0 });
+    s.cam.work_envelope_enabled = true;
+    s.cam.sync_work_envelope();
+    let env = s.cam.work_envelope.unwrap();
+    assert!((env.min - DVec3::new(-300.0, -450.0, 0.0)).length() < 1e-9 && (env.max - DVec3::new(300.0, 450.0, 300.0)).length() < 1e-9, "{env:?}");
+    run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+    let outside = |s: &mut AppState| {
+        let mut n = 0;
+        for op in s.cam_engine.operations.clone() {
+            s.cam.active_toolpath = Some(op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes)));
+            let r = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+            n += r.hits.iter().filter(|h| h.kind == crate::cam::CollisionKind::TipOutsideWorkEnvelope).count();
+        }
+        n
+    };
+    assert_eq!(outside(&mut s), 0);
+    // The axis outside the travel.
+    s.cam.tool_library.machine.work_envelope.as_mut().unwrap().y_min = 20.0;
+    s.cam.sync_work_envelope();
+    assert!(outside(&mut s) > 0);
+    // Milling: the scene starts in the corner itself.
+    s.cam.tool_library.machine.process = crate::cam::plasma::MachineProcess::Milling;
+    assert_eq!(s.cam.machine_zero_in_scene(), DVec3::new(300.0, 450.0, 20.0));
+}
+
 /// 2026-12-20: a rectangular tube cut to length. 200 × 40 × 30, wall 3, Ø10
 /// on top, the free end mitred at 45° (X 150…190), the stock its box and
 /// 30 mm longer at the chuck: the hole, then the mitre, the straight end at
