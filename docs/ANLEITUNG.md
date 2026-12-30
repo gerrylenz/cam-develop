@@ -1436,6 +1436,22 @@ jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
   fräst das Gravieren nur eine Rille in das Rohmaterial.
 - Der Auto-Plan legt diese Operation für Schrift im Modell nicht von selbst an.
 
+**Das Ende eines runden Rohrs fräsen:**
+
+1. Spanne das Rohr unter VORBEREITEN mit **4. Achse**. Das Ende, das du fräsen
+   willst, zeigt vom Futter weg.
+2. Stell das Rohteil auf **rund**, mit dem Durchmesser des Rohrs, und auf der
+   freien Seite länger als das Teil, zum Beispiel um 30 mm.
+3. Ein schräges oder geformtes Ende plant **Auto-Plan** von selbst. Für ein
+   gerades Ende klicke auf PLANEN → 4. Achse → **Rohrende**.
+4. Lies die Hinweise an der Operation. Dort steht, wie viel am Rand stehen
+   bleibt, weil der Fräser immer zur Rohrmitte zeigt.
+5. Das Reststück fällt am Schluss ab. Stütze es. Eine dünne Wand schwingt und
+   kann einreißen; ein Stopfen im Rohr hilft.
+
+Das Programm rechnet ein rundes Rohteil als volle Stange. In der Simulation
+bleibt deshalb innen ein Kern stehen, den es bei einem Rohr nicht gibt.
+
 **Eine Zeichnung um ein Rohr oder eine Welle wickeln:**
 
 1. Klicke unter FORMEN auf **Vorlage** und wähle eine DXF- oder SVG-Datei. Das
@@ -1812,8 +1828,8 @@ Gut zu wissen:
   unsicher bist.
 - Bei mehreren Einspannungen bleibt nur die erste. Das Rohteil der späteren
   hängt vom alten Teil ab.
-- Mantel abtragen, Profil drehfräsen und Rundum 3D fallen weg und werden mit
-  ihrer Kachel oder dem Auto-Plan neu angelegt.
+- Mantel abtragen, Profil drehfräsen, Rundum 3D und Rohrende fräsen fallen weg
+  und werden mit ihrer Kachel oder dem Auto-Plan neu angelegt.
 - Eine geänderte STL- oder DXF-Datei öffnest du wie bisher neu.
 
 ### Das Teil direkt aus dem CAD schicken

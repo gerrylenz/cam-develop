@@ -48,6 +48,7 @@ pub(super) fn profile_turning(job: &ToolpathJobSpec, id: crate::scene::object_id
             WrapError::OtherAxis => t!("wrap.other_axis").to_string(),
             WrapError::ToolTooWide => t!("turning.too_wide").to_string(),
             WrapError::AxisTravel(_) => t!("turning.axis_travel").to_string(),
+            WrapError::InJaws => t!("tube_end.in_jaws").to_string(),
             WrapError::InvalidGeometry => t!("strategy.turning.no_profile").to_string(),
         })
     };

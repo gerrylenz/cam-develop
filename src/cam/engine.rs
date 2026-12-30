@@ -1350,6 +1350,61 @@ impl CamEngine {
                     created += 1;
                 }
             }
+        } else if strategy == OperationKind::TubeEnd {
+            // Rohrende fräsen: the widest end mill up to Ø8 and a quarter of
+            // the tube whose flutes go through the wall and that leaves no
+            // more at the end than the finest one; none so thin: the smallest.
+            let setup = self.selected_setup;
+            let up = self.wcs.frame(crate::cam::wcs::WcsSlot::G54).orientation * DVec3::Z;
+            for &fid in features {
+                let Some(feat) = self.feature(fid) else { continue };
+                let job = crate::cam::planning::automatic_planner::scoped_base_kind(feat.kind, strategy).and_then(|_| {
+                    let d = crate::cam::strategy::evaluate_strategy(feat, strategy, up);
+                    if matches!(d.verdict, crate::cam::strategy::StrategyVerdict::Unsuitable) {
+                        return Err(d.messages.join(" · "));
+                    }
+                    self.wrap_job(feat, stock)
+                });
+                let job = match job {
+                    Ok(j) => j,
+                    Err(e) => {
+                        refused.push(Refusal::new(&feat.name, e));
+                        continue;
+                    }
+                };
+                let span = stock.map(|s| stock_along(s, &job.axis));
+                let room = crate::cam::holder_room::Obstacles::new(&job, self.chuck_outline.as_ref(), span, crate::cam::holder_room::outline_span(&job));
+                let depth = feat.dimensions.depth;
+                /// More than the finest cutter leaves that counts as the same [mm].
+                const SAME_MM: f64 = 0.1;
+                let fits: Vec<(&CuttingToolSpec, bool, f64)> = tools
+                    .iter()
+                    .filter(|t| t.kind.normalize(t.corner_radius) == crate::cam::tool::ToolKind::EndMill && t.reach_depth() + 1e-6 >= depth)
+                    .filter_map(|t| {
+                        let p = crate::cam::tube_end::TubePlan::new(&job, (0.5 * t.diameter).max(0.1)).ok()?;
+                        Some((t, room.cleared_by(t, &p.tips()), p.left.0.max(p.left.1)))
+                    })
+                    .collect();
+                let widest = 8.0f64.min(0.5 * job.geom.outer_radius);
+                let least = fits.iter().filter(|f| f.0.diameter <= widest + 1e-6).map(|f| f.2).fold(f64::INFINITY, f64::min);
+                let tool = fits
+                    .iter()
+                    .filter(|f| f.0.diameter <= widest + 1e-6 && f.2 <= least + SAME_MM)
+                    .max_by(|a, b| a.1.cmp(&b.1).then(a.0.diameter.total_cmp(&b.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0)))
+                    .or_else(|| fits.iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.diameter.total_cmp(&a.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0))));
+                let Some(&(tool, held, _)) = tool else {
+                    refused.push(Refusal::new(&feat.name, t!("tube_end.no_tool", depth = format!("{depth:.1}"))).advise(t!("wrap.add_mill")));
+                    continue;
+                };
+                let tight = (!held).then(|| t!("wrap.holder_tight", tool = tool.name));
+                let tid = tool.id;
+                let oid = self.add_operation(fid, strategy, Some(tid), setup);
+                if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                    op.approach = up.normalize();
+                    op.strategy_notes.extend(tight);
+                }
+                created += 1;
+            }
         } else if strategy == OperationKind::RotaryMesh {
             // Rundum 3D: roughing with the largest end mill up to Ø16 (and
             // 40 % of the part's diameter) whose flutes reach from the stock
@@ -1741,7 +1796,7 @@ impl CamEngine {
                 !o.feature_bound_region && !matches!(f.kind, FeatureKind::Pocket | FeatureKind::Slot | FeatureKind::Hole)
             }
             OperationKind::ThreeDRoughing => !o.rough_region.is_feature_only(f.kind),
-            OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh => true,
+            OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh | OperationKind::TubeEnd => true,
             _ => false,
         };
         (!whole).then_some(f.body_id)
@@ -2315,7 +2370,11 @@ impl CamEngine {
         let own = self.operations.iter().find(|o| o.enabled && o.feature_id == feature.id)?.id;
         let end = self.operation_order.iter().position(|id| *id == own)?;
         let range = |g: &crate::cam::feature::WrapGeom, o: &crate::cam::feature::WrapGeom| {
-            g.rings.iter().flatten().map(|p| (g.axis_point + g.axis_dir * p.0 - o.axis_point).dot(o.axis_dir)).fold(
+            // A tube's end: up to the part's end; over the scrap beyond the
+            // mantle's passes run on.
+            let ends = g.tube_end.iter().flat_map(|e| &e.points);
+            let rings = g.rings.iter().flatten().filter(|_| g.tube_end.is_empty());
+            rings.chain(ends).map(|p| (g.axis_point + g.axis_dir * p.0 - o.axis_point).dot(o.axis_dir)).fold(
                 (f64::INFINITY, f64::NEG_INFINITY),
                 |a, u| (a.0.min(u), a.1.max(u)),
             )
@@ -2379,6 +2438,7 @@ impl CamEngine {
                 profile: None,
                 flanks: false,
                 flank_deg: None,
+                tube_end: Vec::new(),
             };
             let at = |u: f64| axis.point + axis.dir * u;
             let (a, b) = (at(s.from), at(s.to));
@@ -2465,6 +2525,7 @@ impl CamEngine {
             profile: Some(profile.clone()),
             flanks: false,
             flank_deg: None,
+            tube_end: Vec::new(),
         };
         let at = |u: f64| axis.point + axis.dir * u;
         let (a, b) = (at(band.0), at(band.1));
@@ -2507,7 +2568,11 @@ impl CamEngine {
 
     /// Take out Rundum 3D: its feature and operations.
     pub fn drop_round_mesh(&mut self) {
-        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == FeatureKind::RoundMesh).map(|f| f.id).collect();
+        self.drop_features_of(FeatureKind::RoundMesh);
+    }
+
+    fn drop_features_of(&mut self, kind: FeatureKind) {
+        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == kind).map(|f| f.id).collect();
         let gone: Vec<OperationId> = self.operations.iter().filter(|o| old.contains(&o.feature_id)).map(|o| o.id).collect();
         self.operations.retain(|o| !gone.contains(&o.id));
         for s in &mut self.setups {
@@ -2515,6 +2580,81 @@ impl CamEngine {
         }
         self.features.retain(|f| !old.contains(&f.id));
         self.recompute_order();
+    }
+
+    /// Take out Rohrende fräsen: its feature and operations.
+    pub fn drop_tube_end(&mut self) {
+        self.drop_features_of(FeatureKind::TubeEnd);
+    }
+
+    /// Rohrende fräsen: the free end of a round tube, its `edges` from the
+    /// inner to the outer wall about `axis` (which starts at the jaws, the end
+    /// away from them), planned on one feature; one planned before is
+    /// replaced.
+    pub fn plan_tube_end(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        stock: &StockBox,
+        axis: &crate::cam::wrap::WrapAxis,
+        edges: Vec<crate::cam::tube_end::TubeEdge>,
+        body: crate::scene::object_id::BodyId,
+        face: FaceId,
+    ) -> Result<String, String> {
+        self.drop_tube_end();
+        let tau = std::f64::consts::TAU;
+        let (Some(inner), Some(outer)) = (edges.first().map(|e| e.radius), edges.last().map(|e| e.radius)) else {
+            return Err(t!("tube_end.no_end").into());
+        };
+        let (lo, hi) = edges.iter().flat_map(|e| &e.points).fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        // Over the scrap too: the levels start at the stock there.
+        let far = stock_along(stock, axis).1.max(hi + 1.0);
+        let geom = crate::cam::feature::WrapGeom {
+            axis_point: axis.point,
+            axis_dir: axis.dir,
+            e1: axis.e1,
+            floor_radius: inner - crate::cam::tube_end::THROUGH_MM,
+            outer_radius: outer,
+            full_round: true,
+            rings: vec![vec![(lo, 0.0), (far, 0.0), (far, tau), (lo, tau)]],
+            mantle: Some((false, true)),
+            profile: None,
+            flanks: false,
+            flank_deg: None,
+            tube_end: edges,
+        };
+        let at = |u: f64| axis.point + axis.dir * u;
+        let (a, b) = (at(lo), at(hi));
+        let side = DVec3::new(
+            (1.0 - axis.dir.x * axis.dir.x).max(0.0).sqrt(),
+            (1.0 - axis.dir.y * axis.dir.y).max(0.0).sqrt(),
+            (1.0 - axis.dir.z * axis.dir.z).max(0.0).sqrt(),
+        ) * outer;
+        let bounds = crate::geometry::bounding_box::Aabb { min: a.min(b) - side, max: a.max(b) + side };
+        let depth = outer - geom.floor_radius;
+        let mut f = CamFeature::pocket(
+            FeatureId(self.ids.next()),
+            t!("tube_end.name", d = format!("{:.1}", 2.0 * outer), wall = format!("{:.1}", outer - inner)),
+            body,
+            face,
+            at(0.5 * (lo + hi)) + axis.up * outer,
+            axis.up,
+            far - lo,
+            tau * outer,
+            depth,
+            Some(bounds),
+            1.0,
+        );
+        f.kind = FeatureKind::TubeEnd;
+        f.wrap = Some(geom);
+        f.dimensions = crate::cam::feature::FeatureDimensions { primary: far - lo, secondary: tau * outer, depth };
+        let fid = f.id;
+        self.features.push(f);
+        let msg = self.run_scoped_plan_ex(tools, DVec3::ZERO, Some(stock), &[fid], OperationKind::TubeEnd, None);
+        if !self.operations.iter().any(|o| o.feature_id == fid) {
+            self.features.retain(|f| f.id != fid);
+            return Err(msg);
+        }
+        Ok(msg)
     }
 
     /// Rundum 3D: one feature for the part all round about `axis` (u from
@@ -2548,6 +2688,7 @@ impl CamEngine {
             profile: None,
             flanks: false,
             flank_deg: None,
+            tube_end: Vec::new(),
         };
         let at = |u: f64| axis.point + axis.dir * u;
         let (a, b) = (at(band.0), at(band.1));
@@ -2663,7 +2804,7 @@ impl CamEngine {
             }
             if matches!(
                 op.kind,
-                OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving
+                OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::ProfileTurning | OperationKind::RotaryMesh | OperationKind::TubeEnd | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving
             ) {
                 job.wrap = self.wrap_job(feature, stock).ok();
             }

@@ -66,6 +66,7 @@ pub fn check_geometry_with_body(
         | (FeatureKind::PlanarFace, OperationKind::ThreeDFinishing)
         | (FeatureKind::Wrapped, OperationKind::Wrapping | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving)
         | (FeatureKind::Mantle, OperationKind::MantleClearing)
+        | (FeatureKind::TubeEnd, OperationKind::TubeEnd)
         | (FeatureKind::Pocket, OperationKind::AdaptiveClearing)
         | (FeatureKind::Contour | FeatureKind::Boss, OperationKind::ContourMilling)
         | (FeatureKind::Freeform, OperationKind::ThreeDRoughing | OperationKind::ThreeDFinishing)

@@ -59,7 +59,7 @@ liegt bei einigen Versionen ein portables ZIP dabei: entpacken und
 `cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.70](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.70) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.82](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.82) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
@@ -301,8 +301,8 @@ anlegen.
   Adaptives Räumen (trochoidal), Taschenfräsen, Konturfräsen, Nutfräsen,
   Zentrieren, Bohren, Reiben, Gewindefräsen, Gewindebohren, Fasen, Gravieren, V-Carving,
   3D-Schruppen,
-  3D-Schlichten, Mantel abtragen, Profil drehfräsen, Rundum 3D und Abwickeln
-  (4-Achs-simultan).
+  3D-Schlichten, Mantel abtragen, Profil drehfräsen, Rundum 3D, Rohrende
+  fräsen und Abwickeln (4-Achs-simultan).
 - **Nutfräsen:** nimmt den nächstkleineren Fräser und fräst die Nut in jeder
   Lage von der Mitte bis an beide Wände (maßhaltige Breite, kein Vollschnitt);
   einen Fräser so breit wie die Nut nur, wenn kein kleinerer da ist.
@@ -480,6 +480,14 @@ anlegen.
   bleibt. Nach dem Import bietet das Programm für ein langes, etwa so dickes wie breites Netz das
   Einspannen auf der 4. Achse an; der Auto-Plan fräst ein eingespanntes Netz
   dann rundum statt von oben, sonst über die Kachel „Rundum“.
+- **Rohrende fräsen (4-Achs-simultan):** trennt das freie Ende eines runden
+  Rohrs auf der 4. Achse ab, gerade, auf Gehrung oder geformt. Das Rohr dreht
+  sich, der Schaftfräser folgt der Kante in mehreren Tiefen, bis das Reststück
+  ab ist. Der Fräser steht immer zur Rohrmitte: Wo das Ende schräg durch die
+  Wand läuft, bleibt etwas stehen, und das Programm sagt, wie viel. Kürzer als
+  gezeichnet wird das Rohr nirgends. Das Rohteil muss über das Ende
+  hinausstehen. Der Auto-Plan nimmt es für geformte Enden, ein gerades Ende
+  geht über die Kachel „Rohrende“.
 - **Abwickeln (4-Achs-simultan):** Nuten, Taschen und Ringnuten auf dem Mantel
   einer Welle. Die Drehachse dreht beim Schneiden mit, der Schaftfräser steht
   immer senkrecht auf dem Mantel. Lage für Lage mit Pendelrampe, innerhalb der

@@ -229,7 +229,7 @@ pub fn check_tool(
         // end mill (or bull nose) whose reach covers it.
         // Abwickeln: an end mill whose flutes reach the depth into the mantle
         // (the width is checked by the path: no chain → too wide).
-        OperationKind::Wrapping | OperationKind::MantleClearing => match tool.kind.normalize(tool.corner_radius) {
+        OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::TubeEnd => match tool.kind.normalize(tool.corner_radius) {
             ToolKind::EndMill => {
                 let depth = feature.dimensions.depth;
                 if depth > 1e-6 && tool.reach_depth() + 1e-6 < depth {

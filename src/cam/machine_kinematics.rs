@@ -380,6 +380,7 @@ impl OperationKind {
             | OperationKind::MantleClearing
             | OperationKind::ProfileTurning
             | OperationKind::RotaryMesh
+            | OperationKind::TubeEnd
             | OperationKind::WrappedVCarving
             | OperationKind::WrappedEngraving => AxisRequirement::WRAPPED,
         }

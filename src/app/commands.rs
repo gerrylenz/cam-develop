@@ -1510,6 +1510,16 @@ fn auto_plan_take(
     if let Some(m) = plan_wrapped_features(s, tools, turned.as_ref(), parts) {
         msg = format!("{msg} · {m}");
     }
+    // A round tube's shaped end; a straight one only by its tile.
+    if parts.is_empty() {
+        s.cam_engine.drop_tube_end();
+        if crate::app::part_pose::shaped_tube_end(s) {
+            msg = match crate::app::part_pose::plan_tube_end(s, tools) {
+                Ok(m) => format!("{msg} · {m}"),
+                Err(e) => format!("{msg} · {}: {e}", crate::cam::OperationKind::TubeEnd.label()),
+            };
+        }
+    }
     if lettering_only {
         let eng = &s.cam_engine;
         let planned = |f: &crate::cam::feature::CamFeature| eng.operations.iter().any(|o| o.enabled && o.feature_id == f.id);
@@ -1865,6 +1875,31 @@ fn r_strat_round_mesh(s: &mut AppState, _: &mut CommandCtx) {
         }
         Err(e) => {
             let name = crate::cam::OperationKind::RotaryMesh.label();
+            s.show_refused(name, &e);
+            s.status = format!("{name}: {e}");
+        }
+    }
+}
+/// Rohrende fräsen: the free end of a round tube on the rotary axis; needs no
+/// marked feature.
+fn r_strat_tube_end(s: &mut AppState, _: &mut CommandCtx) {
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        s.status = t!("commands.tool_table_error", e = e);
+        return;
+    }
+    s.meshes_dirty = true;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let before = op_ids(s);
+    s.cam_engine.last_refusals.clear();
+    match crate::app::part_pose::plan_tube_end(s, &tools) {
+        Ok(msg) => {
+            apply_formula_cuts_to_new(s, &before);
+            let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+            s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+            s.status = t!("commands.strategy_planned", msg = msg);
+        }
+        Err(e) => {
+            let name = crate::cam::OperationKind::TubeEnd.label();
             s.show_refused(name, &e);
             s.status = format!("{name}: {e}");
         }
@@ -3022,6 +3057,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.mantle", StratSlot, None, has_stock, r_strat_mantle),
     cmd!("strat.turning", Strat3D, None, has_stock, r_strat_turning),
     cmd!("strat.round_mesh", Strat3D, None, has_stock, r_strat_round_mesh),
+    cmd!("strat.tube_end", StratSlot, None, has_stock, r_strat_tube_end),
     cmd!(
         "op.add",
         Tool,
@@ -3900,9 +3936,13 @@ fn resolve_simultaneous_export(
             prep.world_toolpath(),
         )
     } else {
+        let floor = match crate::cam::toolpath_gen::wrapped_floor_for(op.kind, op.depth, &job, tool, prep.world_toolpath()) {
+            Ok(f) => f,
+            Err(why) => return Err(t!("session.export_blocked", why = why)),
+        };
         crate::cam::wrap::check_wrapped_path(
             prep.world_toolpath(),
-            crate::cam::toolpath_gen::wrapped_floor(op.kind, op.depth, &job),
+            floor,
             job.layer_top((tool.diameter * 0.5).max(0.1)),
             job.rapid_radius(op.kind, (tool.diameter * 0.5).max(0.1)),
             stepdown,

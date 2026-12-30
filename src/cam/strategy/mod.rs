@@ -379,6 +379,17 @@ pub fn evaluate_strategy_with(
             }
             _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.mantle.wrong_feature", kind = feature.kind.label())),
         },
+        // Rohrende fräsen: the free end of a tube on the rotary axis.
+        OperationKind::TubeEnd => match feature.wrap.as_ref() {
+            Some(w) if feature.kind == FeatureKind::TubeEnd => {
+                if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
+                    d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.axis"));
+                } else {
+                    d.push(StrategyVerdict::Suitable, t!("strategy.tube_end.ok"));
+                }
+            }
+            _ => d.push(StrategyVerdict::Unsuitable, t!("strategy.tube_end.wrong_feature", kind = feature.kind.label())),
+        },
         // Plasma: the plate seen from above.
         OperationKind::PlasmaCutting => {
             if align.abs() < tol.axis_align_soft {

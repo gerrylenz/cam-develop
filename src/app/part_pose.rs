@@ -799,6 +799,7 @@ fn lettering_feature(
         profile: None,
         flanks: g.flanks,
         flank_deg: g.flank_deg,
+        tube_end: Vec::new(),
     });
     f
 }
@@ -846,6 +847,76 @@ pub fn plan_round_mesh(state: &mut AppState, tools: &[crate::cam::tool::CuttingT
     let part = round_mesh_part(state)?;
     state.cam_engine.chuck_outline = state.cam.chuck_outline(&state.scene);
     state.cam_engine.plan_round_mesh(tools, &stock, &part.axis, part.band, part.free, part.radii, part.body, part.face)
+}
+
+/// The free end of the round tube on the rotary axis, as Rohrende fräsen
+/// takes it.
+pub struct TubeEndPart {
+    /// From the jaws on towards the free end.
+    pub axis: crate::cam::wrap::WrapAxis,
+    pub edges: Vec<crate::cam::tube_end::TubeEdge>,
+    pub body: crate::scene::object_id::BodyId,
+    pub face: crate::scene::object_id::FaceId,
+}
+
+/// The one round tube clamped on the rotary axis, raw tube beyond its free
+/// end; `Err`: why there is none.
+pub fn tube_end_part(state: &AppState) -> Result<TubeEndPart, String> {
+    /// The end is read this near to the walls' surfaces [mm].
+    const SKIN: f64 = 0.0005;
+    /// Radii through the wall.
+    const N: usize = 5;
+    /// Raw tube beyond the shortest place of the end, at least [mm].
+    const BEYOND: f64 = 0.1;
+    let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+    // (That the part stands on the axis and the axis is known.)
+    rotary_axis(state)?;
+    if state.cam.rotary_mount.is_none() {
+        return Err(t!("tube_end.not_clamped").into());
+    }
+    let tube = state.cam.plasma_tube(&state.scene, doc).ok_or(t!("tube_end.no_tube"))?;
+    let round = tube.round.ok_or(t!("tube_end.no_tube"))?;
+    let [body] = &doc.bodies[..] else { return Err(t!("tube_end.one_body").into()) };
+    let breps = crate::cam::session::body_breps(Some(doc), &state.scene);
+    let brep = breps.map.get(&body.id).ok_or(t!("tube_end.no_brep"))?;
+    let skin = SKIN.min(0.05 * round.wall);
+    let (r0, r1) = (round.outer - round.wall, round.outer);
+    let radii: Vec<f64> = (0..N).map(|k| r0 + skin + (r1 - r0 - 2.0 * skin) * k as f64 / (N - 1) as f64).collect();
+    let mut edges = crate::cam::plasma::free_end_edges(brep, &tube.axis, &radii)?;
+    if let Some(e) = edges.first_mut() {
+        e.radius = r0;
+    }
+    if let Some(e) = edges.last_mut() {
+        e.radius = r1;
+    }
+    let shortest = edges.iter().flat_map(|e| &e.points).map(|p| p.0).fold(f64::INFINITY, f64::min);
+    if !tube.stock_span.is_some_and(|s| s.1 > shortest + BEYOND) {
+        return Err(t!("tube_end.no_scrap").into());
+    }
+    let w = world_of_body(state, body.id);
+    let out = |f: &crate::cad::geometry::CadFace| (w.transform_point3(f.center) - tube.axis.point).dot(tube.axis.dir);
+    let face = body.faces.iter().filter(|f| f.cylinder_radius.is_none()).max_by(|a, b| out(a).total_cmp(&out(b))).or(body.faces.first()).ok_or(t!("tube_end.no_end"))?.id;
+    Ok(TubeEndPart { axis: tube.axis, edges, body: body.id, face })
+}
+
+/// The free end is no plain straight cut (then the auto-plan mills it).
+pub fn shaped_tube_end(state: &AppState) -> bool {
+    /// From here on along the axis [mm].
+    const SHAPED: f64 = 0.1;
+    let range = |e: &crate::cam::tube_end::TubeEdge| {
+        let (a, b) = e.points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+        b - a
+    };
+    state.cam.rotary_mount.is_some() && tube_end_part(state).is_ok_and(|p| p.edges.iter().any(|e| range(e) > SHAPED))
+}
+
+/// Rohrende fräsen: the free end of the round tube on the rotary axis (an
+/// operation planned before for it is replaced).
+pub fn plan_tube_end(state: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Result<String, String> {
+    let stock = state.cam.stock.clone().ok_or(t!("commands.why.no_stock"))?;
+    let part = tube_end_part(state)?;
+    state.cam_engine.chuck_outline = state.cam.chuck_outline(&state.scene);
+    state.cam_engine.plan_tube_end(tools, &stock, &part.axis, part.edges, part.body, part.face)
 }
 
 /// Profil drehfräsen: the outside of the part on the rotary axis, roughed

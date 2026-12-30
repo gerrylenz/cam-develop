@@ -61,7 +61,7 @@ versions come with a portable ZIP for Windows: unpack it and
 start `cam-develop.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.70](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.70) has a ZIP for Macs with an
+**macOS (experimental):** [v0.7.82](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.82) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
@@ -283,8 +283,8 @@ be edited, excluded or added by hand in the browser.
 - **Strategies** (applied to selected features): facing, stock clearing,
   adaptive clearing (trochoidal), pocketing, contouring, slotting, centre
   drilling, drilling, reaming, thread milling, tapping, chamfering, engraving, V-carving, 3D roughing,
-  3D finishing, mantle clearing, profile turning, all-round 3D and wrapping
-  (simultaneous 4-axis).
+  3D finishing, mantle clearing, profile turning, all-round 3D, tube end
+  milling and wrapping (simultaneous 4-axis).
 - **Slotting:** takes the next smaller cutter and widens the slot on every
   layer from the middle out to both walls (true width, no full-width cut);
   a cutter as wide as the slot only when there is no smaller one.
@@ -452,6 +452,13 @@ be edited, excluded or added by hand in the browser.
   offers to clamp a long mesh, about as thick as it is wide, on the rotary axis; the auto plan then mills a
   clamped mesh all round instead of from above, otherwise use the "All round"
   tile.
+- **Tube end milling (simultaneous 4-axis):** parts off the free end of a
+  round tube on the 4th axis, straight, mitred or shaped. The tube turns, the
+  end mill follows the edge in several depths until the scrap is off. The
+  cutter always points at the middle of the tube: where the end slants through
+  the wall a little stays, and the program says how much. The tube is nowhere
+  shorter than drawn. The stock must stand out beyond the end. The auto-plan
+  takes it for shaped ends, a straight end goes by the tile “Tube end”.
 - **Wrapping (simultaneous 4-axis):** slots, pockets and ring grooves on the
   surface of a shaft. The rotary axis turns while cutting, the end mill always
   stands perpendicular to the surface. Level by level with a zigzag ramp,

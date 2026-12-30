@@ -1690,6 +1690,10 @@ short = "Profil"
 label = "Rundum 3D: ein beliebig geformtes Teil (STL-Netz, Figur, Schrift auf einem Stab) auf der 4. Achse rundum — das Teil dreht sich, der Fräser steht radial und folgt der Form; erst radiale Ebenen mit dem Schaftfräser, dann Schlichten mit dem Kugelfräser in Ringen"
 short = "Rundum"
 
+[cmd."strat.tube_end"]
+label = "Rohrende fräsen: das freie Ende eines runden Rohrs auf der 4. Achse abtrennen — gerade, auf Gehrung oder geformt. Das Rohr dreht sich, der Schaftfräser folgt der Kante in mehreren Tiefen, bis das Reststück ab ist. Das Rohteil muss über das Ende hinausstehen"
+short = "Rohrende"
+
 [cmd."strat.engrave"]
 label = "Gravieren (Gravur-Feature: Mittellinie, Schaft-/Kegelfräser oder Stichel)"
 short = "Gravieren"
@@ -3288,6 +3292,7 @@ through = "Durchgang"
 blind = "Sackloch"
 
 [feature.kind]
+tube_end = "Rohrende"
 turned = "Drehprofil"
 round_mesh = "Rundum"
 planar_face = "Planfläche"
@@ -3374,6 +3379,7 @@ wrap = "Pendelrampe entlang der Bahn"
 wrap_detail = "Eilgang radial außerhalb des Rohteils, dann je Ebene hin und her entlang der abgewickelten Bahn (≤ Rampenwinkel des Werkzeugs) bis auf die Ebene — nie radial ins Volle."
 
 [operations.kind]
+tube_end = "Rohrende fräsen"
 center = "Zentrieren"
 wrap_vcarve = "V-Carving abgewickelt"
 wrap_engrave = "Gravieren abgewickelt"
@@ -3532,6 +3538,7 @@ last = "Ganz zum Schluss (nach allem außer den Fasen)"
 free = "Frei (nach der Art: nach Taschen, vor dem Bohren)"
 
 [planning.fits]
+tube_end = "Rohrende fräsen"
 turned = "Profil drehfräsen"
 round_mesh = "Rundum 3D"
 face = "Planfräsen, Stock-Räumen, Adaptives Räumen, Seitenplanen"
@@ -3548,6 +3555,7 @@ mantle = "Mantel abtragen"
 other = "keine Strategie-Kachel"
 
 [planning.tile]
+tube_end = "Rohrende fräsen"
 turning = "Profil drehfräsen"
 round_mesh = "Rundum 3D"
 face_tiles = "Planfräsen, Räumen oder Adaptiv"
@@ -3673,6 +3681,28 @@ no_profile = "Profil drehfräsen: Profil des Teils um die Drehachse fehlt"
 ok = "Rundum 3D: Werkzeug radial, das Teil dreht sich, der Fräser folgt der Form rundum"
 wrong_feature = "Rundum 3D nur an einem Teil auf der Drehachse (Rundum) — Feature ist {kind}"
 no_stretch = "Rundum 3D: Bereich entlang der Drehachse fehlt"
+
+[strategy.tube_end]
+ok = "Rohrende fräsen: Werkzeug radial, das Rohr dreht sich, der Fräser folgt der Kante des Rohrendes und trennt das Reststück ab"
+wrong_feature = "Rohrende fräsen nur am freien Ende eines runden Rohrs auf der Drehachse — Feature ist {kind}"
+no_edge = "Rohrende fräsen: die Kante des Rohrendes fehlt"
+
+[tube_end]
+name = "Rohrende Ø{d} × {wall}"
+note = "Rohrende fräsen: {levels} Ebenen, zusammen {depth} mm tief, einmal rundum je Ebene"
+stock_over = "Im Rohteil stehen über dem Rohr noch {over} mm, die der Fräser mit abträgt. Ist dein Rohteil ein Rohr, stell es auf rund mit dem Durchmesser des Rohrs: Dann fallen diese Ebenen weg"
+stays = "Der Fräser steht immer zur Rohrmitte. Wo das Ende schräg durch die Wand läuft, bleibt deshalb etwas stehen: außen bis {outside} mm, innen bis {inside} mm. Kürzer als gezeichnet wird das Rohr nirgends"
+scrap = "Das Reststück fällt am Schluss ab. Stütze es, damit es nicht am Fräser hängen bleibt"
+thin = "Die Wand ist nur {wall} mm dick. Sie kann schwingen und einreißen: scharfer Fräser, kleine Zustellung, am besten ein Stopfen im Rohr"
+no_tool = "kein Schaftfräser, der {depth} mm tief schneidet und am Rohrende Platz hat"
+no_end = "Das freie Ende des Rohrs ist nicht eindeutig: Es muss an jeder Stelle der Wand einmal rundum laufen"
+not_clamped = "Das Rohr ist nicht auf der Drehachse gespannt"
+no_tube = "Das Teil ist kein rundes Rohr um die Drehachse"
+one_body = "Es geht nur mit genau einem Rohr im Modell"
+no_brep = "Vom Rohr liegt kein CAD-Modell vor (STEP-Datei)"
+no_scrap = "Über das Rohrende steht kein Rohmaterial hinaus. Mach das Rohteil auf dieser Seite länger als das Teil"
+in_jaws = "Der Fräser käme zu nah an die Spannbacken. Spanne das Rohr weiter außen oder nimm einen dünneren Fräser"
+check_part = "Der Fräser würde bei {at} in das fertige Rohr schneiden"
 
 [round_mesh]
 only_lettering = "Rundum 3D weggelassen: kein Rohmaterial über dem Mantel, und alle Vertiefungen gehören zur Schrift, die eine eigene Operation hat"

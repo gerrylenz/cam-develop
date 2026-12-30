@@ -670,6 +670,7 @@ fn wound_rings(id: FeatureId, body: BodyId, name: &str, key: &str, rings: Vec<Ve
         profile: None,
         flanks: false,
         flank_deg: None,
+        tube_end: Vec::new(),
     });
     draw_outlines(&mut f);
     Ok(f)

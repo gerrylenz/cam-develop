@@ -539,6 +539,7 @@ fn assemble(body: &CadBody, by_id: &HashMap<FaceId, &CadFace>, w: Wrapped, ids: 
         profile: None,
         flanks: flanks.is_some(),
         flank_deg: flanks,
+        tube_end: Vec::new(),
     });
     f
 }

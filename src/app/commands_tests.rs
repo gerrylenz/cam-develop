@@ -505,7 +505,7 @@ fn m54_strategy_tiles_create_operations() {
         .iter()
         .flat_map(|(_, ids)| ids.iter().copied())
         // These find what they cut themselves (no marked feature).
-        .filter(|id| id.starts_with("strat.") && !["strat.mantle", "strat.turning", "strat.round_mesh", "strat.rough3d_part"].contains(id))
+        .filter(|id| id.starts_with("strat.") && !["strat.mantle", "strat.turning", "strat.round_mesh", "strat.tube_end", "strat.rough3d_part"].contains(id))
         // (Beside the operations a feature has: its own test.)
         .filter(|id| *id != "strat.pencil")
         .collect();

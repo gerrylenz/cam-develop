@@ -175,7 +175,7 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
         }
     });
     hash_opt(h, wrap, |h, w| {
-        let WrapGeom { axis_point, axis_dir, e1, floor_radius, outer_radius, full_round, rings, mantle, profile, flanks, flank_deg } = w;
+        let WrapGeom { axis_point, axis_dir, e1, floor_radius, outer_radius, full_round, rings, mantle, profile, flanks, flank_deg, tube_end } = w;
         hash_vec3(h, *axis_point);
         hash_vec3(h, *axis_dir);
         hash_vec3(h, *e1);
@@ -189,6 +189,14 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
             hash_all(h, pts, hash_pair);
             hash_all(h, round, hash_pair);
         });
+        // Only where there is one: the identity of all others stays.
+        if !tube_end.is_empty() {
+            hash_all(h, tube_end, |h, e| {
+                let crate::cam::tube_end::TubeEdge { radius, points } = e;
+                hash_f64(h, *radius);
+                hash_all(h, points, hash_pair);
+            });
+        }
     });
 }
 
@@ -482,6 +490,7 @@ mod tests {
             profile: Some(TurnProfile { pts: vec![(0.0, 5.0), (9.0, 6.0)], round: vec![(1.0, 2.0)] }),
             flanks: true,
             flank_deg: Some(60.0),
+            tube_end: vec![crate::cam::tube_end::TubeEdge { radius: 9.0, points: vec![(1.0, 0.5), (2.0, 3.0)] }],
         });
         f.inner_contour = true;
         f

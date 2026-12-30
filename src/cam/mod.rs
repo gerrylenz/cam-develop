@@ -314,6 +314,7 @@ pub mod touching_bodies;
 pub mod relief_grooves;
 pub mod rotary_mesh;
 pub mod turning;
+pub mod tube_end;
 pub mod holder_room;
 pub mod wrap;
 pub mod linuxcnc_post;

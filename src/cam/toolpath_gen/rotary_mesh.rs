@@ -93,6 +93,7 @@ pub(super) fn rotary_mesh(job: &ToolpathJobSpec, id: crate::scene::object_id::To
             WrapError::OtherAxis => t!("wrap.other_axis").to_string(),
             WrapError::ToolTooWide => t!("round_mesh.too_wide").to_string(),
             WrapError::AxisTravel(_) => t!("round_mesh.axis_travel").to_string(),
+            WrapError::InJaws => t!("tube_end.in_jaws").to_string(),
             WrapError::InvalidGeometry => t!("strategy.round_mesh.no_stretch").to_string(),
         })
     };

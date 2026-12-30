@@ -89,6 +89,8 @@ fn priority(op: &CamOperation) -> u32 {
         OperationKind::MantleClearing => 0,
         // The turned profile first: everything else is cut into it.
         OperationKind::ProfileTurning | OperationKind::RotaryMesh => 0,
+        // Last of all: the scrap falls off, the free end loses its hold.
+        OperationKind::TubeEnd => 8,
         // One operation cuts the whole plate.
         OperationKind::PlasmaCutting => 3,
         // In the finished mantle, as engraving.

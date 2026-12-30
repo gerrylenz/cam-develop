@@ -537,8 +537,34 @@ fn turns_into(limits: Option<(f64, f64)>, lo: f64, hi: f64) -> Result<f64, Strin
 /// of A 0; and the ends of the tube (unrolled the same way, once round: the
 /// last point is the first a turn on).
 fn round_openings(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis, t: &RoundTube) -> Result<(Vec<PlateContour>, Vec<Vec<DVec2>>), String> {
+    round_section(brep, ax, t.mid())
+}
+
+/// The free end of a round tube (away from the jaws, where `ax` starts) at
+/// `radii` through its wall: once round, unrolled as (u, φ), the last point
+/// the first a turn on. `Err`: at some radius the tube has not just two ends.
+pub(crate) fn free_end_edges(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis, radii: &[f64]) -> Result<Vec<crate::cam::tube_end::TubeEdge>, String> {
+    let mid = |e: &Vec<DVec2>| {
+        let (a, b) = bounds(e);
+        0.5 * (a.x + b.x)
+    };
+    radii
+        .iter()
+        .map(|&radius| {
+            let (_, mut ends) = round_section(brep, ax, radius)?;
+            if ends.len() != 2 {
+                return Err(t!("tube_end.no_end").into());
+            }
+            ends.sort_by(|a, b| mid(a).total_cmp(&mid(b)));
+            let points = ends[1].iter().map(|p| (p.x, -p.y / radius)).collect();
+            Ok(crate::cam::tube_end::TubeEdge { radius, points })
+        })
+        .collect()
+}
+
+/// [`round_openings`] at the distance `r` from the axis.
+fn round_section(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis, r: f64) -> Result<(Vec<PlateContour>, Vec<Vec<DVec2>>), String> {
     use std::f64::consts::{PI, TAU};
-    let r = t.mid();
     let polys = crate::cad::occt_cyl::brep_cylinder_section(brep, ax.point, ax.dir, r, 0.01).map_err(|e| format!("{e:?}"))?;
     let polys: Vec<Vec<DVec3>> = polys.into_iter().map(|p| p.points).collect();
     let mut openings = Vec::new();

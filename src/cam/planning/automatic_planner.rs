@@ -68,6 +68,7 @@ fn scoped_hint(kind: FeatureKind) -> String {
         FeatureKind::Mantle => t!("planning.tile.mantle"),
         FeatureKind::Turned => t!("planning.tile.turning"),
         FeatureKind::RoundMesh => t!("planning.tile.round_mesh"),
+        FeatureKind::TubeEnd => t!("planning.tile.tube_end"),
         FeatureKind::Other => return t!("planning.no_tile_for_feature").into(),
     };
     t!("planning.choose_tile", tile = tile)
@@ -93,6 +94,7 @@ pub fn scoped_base_kind(
         (FeatureKind::Mantle, K::MantleClearing) => Some(K::MantleClearing),
         (FeatureKind::Turned, K::ProfileTurning) => Some(K::ProfileTurning),
         (FeatureKind::RoundMesh, K::RotaryMesh) => Some(K::RotaryMesh),
+        (FeatureKind::TubeEnd, K::TubeEnd) => Some(K::TubeEnd),
         (FeatureKind::Pocket, K::PocketMilling) => Some(K::PocketMilling),
         (FeatureKind::Contour | FeatureKind::Boss, K::ContourMilling) => Some(K::ContourMilling),
         (FeatureKind::Slot, K::SlotMilling) => Some(K::SlotMilling),
@@ -122,6 +124,7 @@ pub fn scoped_base_kind(
             FeatureKind::Mantle => t!("planning.fits.mantle"),
             FeatureKind::Turned => t!("planning.fits.turned"),
             FeatureKind::RoundMesh => t!("planning.fits.round_mesh"),
+            FeatureKind::TubeEnd => t!("planning.fits.tube_end"),
             FeatureKind::Other => t!("planning.fits.other"),
         };
         t!(
@@ -173,6 +176,7 @@ pub fn switchable_kinds(feature_kind: FeatureKind) -> Vec<OperationKind> {
         K::MantleClearing,
         K::ProfileTurning,
         K::RotaryMesh,
+        K::TubeEnd,
     ]
     .into_iter()
     .filter(|k| {
@@ -1824,7 +1828,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             FeatureKind::Engraving => OperationKind::Engraving,
             // 3D roughing here, the 3D finishing is added after it.
             FeatureKind::Freeform => OperationKind::ThreeDRoughing,
-            FeatureKind::Wrapped | FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh | FeatureKind::Other => continue,
+            FeatureKind::Wrapped | FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh | FeatureKind::TubeEnd | FeatureKind::Other => continue,
             },
         };
         let finding = |reason: String, alternatives: Vec<String>, blocked: bool| {

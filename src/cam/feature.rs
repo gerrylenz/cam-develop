@@ -41,6 +41,10 @@ pub enum FeatureKind {
     /// (made by the auto-plan or the tile, not by the recognition); the
     /// stretch to machine in [`CamFeature::wrap`].
     RoundMesh,
+    /// The free end of a round tube on the rotary axis (made by the auto-plan
+    /// or the tile Rohrende fräsen, not by the recognition); its edge in
+    /// [`WrapGeom::tube_end`].
+    TubeEnd,
     Other,
 }
 
@@ -79,6 +83,7 @@ impl FeatureKind {
             Self::Mantle => t!("feature.kind.mantle"),
             Self::Turned => t!("feature.kind.turned"),
             Self::RoundMesh => t!("feature.kind.round_mesh"),
+            Self::TubeEnd => t!("feature.kind.tube_end"),
             Self::Other => t!("feature.kind.other"),
         }
     }
@@ -306,6 +311,11 @@ pub struct WrapGeom {
     /// angle cuts them as they are); `None`: unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flank_deg: Option<f64>,
+    /// [`FeatureKind::TubeEnd`]: the edge of the tube's free end from the
+    /// inner to the outer wall (u away from the jaws, `axis_point` where
+    /// they end).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tube_end: Vec<crate::cam::tube_end::TubeEdge>,
 }
 
 /// A thread read from the STEP file and assigned to this hole / boss.

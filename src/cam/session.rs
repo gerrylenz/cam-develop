@@ -1549,6 +1549,7 @@ impl CamSession {
                 OperationKind::WrappedVCarving => 22,
                 OperationKind::CenterDrilling => 23,
                 OperationKind::WrappedEngraving => 24,
+                OperationKind::TubeEnd => 25,
             }
         };
         engine

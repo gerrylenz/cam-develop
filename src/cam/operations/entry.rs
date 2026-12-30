@@ -139,7 +139,7 @@ pub fn entry_options(kind: OperationKind, tool: Option<&CuttingToolSpec>) -> Vec
             t!("operations.entry.tap"),
             t!("operations.entry.tap_detail"),
         ),
-        K::Wrapping | K::MantleClearing | K::ProfileTurning | K::RotaryMesh => one(
+        K::Wrapping | K::MantleClearing | K::ProfileTurning | K::RotaryMesh | K::TubeEnd => one(
             t!("operations.entry.wrap"),
             t!("operations.entry.wrap_detail"),
         ),

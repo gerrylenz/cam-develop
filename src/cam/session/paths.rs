@@ -1170,9 +1170,9 @@ impl CamSession {
                             None => Some(t!("wrap.no_axis").to_string()),
                         },
                         _ if tp.is_simultaneous() => match job.wrap.as_ref() {
-                            Some(w) => crate::cam::wrap::check_wrapped_path(
+                            Some(w) => crate::cam::toolpath_gen::wrapped_floor_for(job.operation_kind, job.depth, w, &job.tool, &tp).map_or_else(Some, |floor| crate::cam::wrap::check_wrapped_path(
                                 &tp,
-                                crate::cam::toolpath_gen::wrapped_floor(job.operation_kind, job.depth, w),
+                                floor,
                                 w.layer_top(crate::cam::toolpath_gen::tool_radius(job)),
                                 w.rapid_radius(job.operation_kind, crate::cam::toolpath_gen::tool_radius(job)),
                                 crate::cam::toolpath_gen::stepdown(job),
@@ -1182,7 +1182,7 @@ impl CamSession {
                                 } else {
                                     crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0
                                 },
-                            ),
+                            )),
                             None => Some(t!("wrap.no_axis").to_string()),
                         },
                         None => Some(

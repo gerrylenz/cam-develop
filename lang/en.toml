@@ -1690,6 +1690,10 @@ short = "Profile"
 label = "All-round 3D: a part of any shape (STL mesh, figure, text on a bar) all round on the 4th axis — the part turns, the cutter stands radial and follows the shape; radial levels with an end mill first, then finishing with a ball mill in rings"
 short = "All round"
 
+[cmd."strat.tube_end"]
+label = "Tube end milling: part off the free end of a round tube on the 4th axis — straight, mitred or shaped. The tube turns, the end mill follows the edge in several depths until the scrap is off. The stock must stand out beyond the end"
+short = "Tube end"
+
 [cmd."strat.engrave"]
 label = "Engrave (engraving feature: centreline, end mill / taper mill or V-bit)"
 short = "Engrave"
@@ -3288,6 +3292,7 @@ through = "through"
 blind = "blind"
 
 [feature.kind]
+tube_end = "Tube end"
 turned = "Turned profile"
 round_mesh = "All round"
 planar_face = "Planar face"
@@ -3374,6 +3379,7 @@ wrap = "Pendulum ramp along the path"
 wrap_detail = "Rapid radially outside the stock, then per level back and forth along the wrapped path (≤ the tool's ramp angle) down to the level — never radially into solid material."
 
 [operations.kind]
+tube_end = "Tube end milling"
 center = "Centre drilling"
 wrap_vcarve = "Wrapped V-carving"
 wrap_engrave = "Wrapped engraving"
@@ -3532,6 +3538,7 @@ last = "At the very end (after everything but the chamfers)"
 free = "Free (by kind: after pockets, before drilling)"
 
 [planning.fits]
+tube_end = "Tube end milling"
 turned = "Profile turning"
 round_mesh = "All-round 3D"
 face = "Facing, Stock clearing, Adaptive clearing, Side facing"
@@ -3548,6 +3555,7 @@ mantle = "Mantle clearing"
 other = "no strategy tile"
 
 [planning.tile]
+tube_end = "Tube end milling"
 turning = "Profile turning"
 round_mesh = "All-round 3D"
 face_tiles = "Facing, Clearing or Adaptive"
@@ -3673,6 +3681,28 @@ no_profile = "Profile turning: the part's profile about the rotary axis is missi
 ok = "All-round 3D: tool radial, the part turns, the cutter follows the shape all round"
 wrong_feature = "All-round 3D only on a part on the rotary axis (all round) — the feature is {kind}"
 no_stretch = "All-round 3D: the stretch along the rotary axis is missing"
+
+[strategy.tube_end]
+ok = "Tube end milling: tool radial, the tube turns, the cutter follows the edge of the tube's end and parts the scrap off"
+wrong_feature = "Tube end milling only at the free end of a round tube on the rotary axis — the feature is {kind}"
+no_edge = "Tube end milling: the edge of the tube's end is missing"
+
+[tube_end]
+name = "Tube end Ø{d} × {wall}"
+note = "Tube end milling: {levels} levels, {depth} mm deep in all, once round on each level"
+stock_over = "In the stock {over} mm still stand over the tube, which the cutter takes off too. If your stock is a tube, set it to round with the tube's diameter: then these levels are not needed"
+stays = "The cutter always points at the middle of the tube. Where the end slants through the wall a little stays for that reason: up to {outside} mm outside, up to {inside} mm inside. The tube is nowhere shorter than drawn"
+scrap = "The scrap falls off at the end. Support it so that it does not catch on the cutter"
+thin = "The wall is only {wall} mm thick. It can vibrate and tear: sharp cutter, small stepdown, best with a plug in the tube"
+no_tool = "no end mill that cuts {depth} mm deep and has room at the tube's end"
+no_end = "The free end of the tube is not clear: it must go once round at every place of the wall"
+not_clamped = "The tube is not clamped on the rotary axis"
+no_tube = "The part is no round tube about the rotary axis"
+one_body = "This works only with exactly one tube in the model"
+no_brep = "There is no CAD model of the tube (STEP file)"
+no_scrap = "No raw material stands out beyond the tube's end. Make the stock longer than the part on this side"
+in_jaws = "The cutter would come too near to the jaws. Clamp the tube further out or take a thinner cutter"
+check_part = "The cutter would cut into the finished tube at {at}"
 
 [round_mesh]
 only_lettering = "All-round 3D left out: no stock over the mantle, and all recesses belong to the lettering, which has an operation of its own"

@@ -1020,6 +1020,7 @@ mod tests {
                 profile: Some(p),
                 flanks: false,
                 flank_deg: None,
+                tube_end: Vec::new(),
             },
             axis: WrapAxis::new(DVec3::new(0.0, 0.0, 80.0), DVec3::X, DVec3::Z).unwrap(),
             stock_radius: 22.0,

@@ -72,6 +72,11 @@ pub fn evaluate_geometry_for_operation(
                 uncertain.push(t!("strategy.turning.no_profile").into());
             }
         }
+        OperationKind::TubeEnd => {
+            if feature.wrap.as_ref().is_none_or(|w| w.tube_end.len() < 2) {
+                uncertain.push(t!("strategy.tube_end.no_edge").into());
+            }
+        }
         // Plasma: the contours come from the plate's B-Rep at path time.
         OperationKind::PlasmaCutting => {}
         // Rundum 3D: the triangles come with the job at path time.

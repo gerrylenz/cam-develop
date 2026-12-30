@@ -185,7 +185,7 @@ pub fn recognize_features(
         FeatureKind::Chamfer => 6,
         FeatureKind::Engraving => 7,
         FeatureKind::Freeform => 8,
-        FeatureKind::Wrapped | FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh => 9,
+        FeatureKind::Wrapped | FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh | FeatureKind::TubeEnd => 9,
         FeatureKind::Other => 10,
     });
 

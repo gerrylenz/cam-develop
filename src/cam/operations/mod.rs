@@ -49,6 +49,7 @@ pub fn defaults_for_feature(
         FeatureKind::Mantle => OperationKind::MantleClearing,
         FeatureKind::Turned => OperationKind::ProfileTurning,
         FeatureKind::RoundMesh => OperationKind::RotaryMesh,
+        FeatureKind::TubeEnd => OperationKind::TubeEnd,
         FeatureKind::Boss | FeatureKind::Other => OperationKind::ContourMilling,
     };
     defaults_for_feature_as(id, feature, kind, tool_id, setup_id)
@@ -104,6 +105,7 @@ pub fn defaults_for_kind(
         OperationKind::WrappedVCarving => wrapped_vcarving_defaults(id, feature_id),
         OperationKind::WrappedEngraving => wrapped_engraving_defaults(id, feature_id),
         OperationKind::MantleClearing => mantle_defaults(id, feature_id),
+        OperationKind::TubeEnd => tube_end_defaults(id, feature_id),
         OperationKind::ProfileTurning => turning_defaults(id, feature_id, RoughFinish::Rough),
         OperationKind::RotaryMesh => round_mesh_defaults(id, feature_id, RoughFinish::Rough),
         OperationKind::PlasmaCutting => plasma_defaults(id, feature_id, None),
@@ -129,6 +131,15 @@ pub fn mantle_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
     let mut op = wrapping_defaults(id, feature_id);
     op.kind = OperationKind::MantleClearing;
     op.name = OperationKind::MantleClearing.label().into();
+    op
+}
+
+/// Rohrende fräsen: levels of 0.5 mm through the wall, a full slot along the
+/// edge.
+pub fn tube_end_defaults(id: OperationId, feature_id: FeatureId) -> CamOperation {
+    let mut op = wrapping_defaults(id, feature_id);
+    op.kind = OperationKind::TubeEnd;
+    op.name = OperationKind::TubeEnd.label().into();
     op
 }
 

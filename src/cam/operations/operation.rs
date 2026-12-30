@@ -93,6 +93,10 @@ pub enum OperationKind {
     /// drill), rapid out. Its own operation, or planned for every drilled
     /// hole at once before the drilling (Setup → Machining).
     CenterDrilling,
+    /// Rohrende fräsen (4-axis simultaneous, 2026-12-30): the free end of a
+    /// round tube cut off the raw tube with a radial end mill along its edge,
+    /// the rotary axis turning. See [`crate::cam::tube_end`].
+    TubeEnd,
 }
 
 impl OperationKind {
@@ -123,6 +127,7 @@ impl OperationKind {
             Self::WrappedVCarving => t!("operations.kind.wrap_vcarve"),
             Self::WrappedEngraving => t!("operations.kind.wrap_engrave"),
             Self::CenterDrilling => t!("operations.kind.center"),
+            Self::TubeEnd => t!("operations.kind.tube_end"),
         }
     }
 }

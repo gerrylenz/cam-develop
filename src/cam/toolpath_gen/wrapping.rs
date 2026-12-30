@@ -13,23 +13,7 @@ const CHORD_TOL_MM: f64 = 0.002;
 
 pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::ToolpathId) -> Result<Toolpath, ToolpathGenError> {
     let w = job.wrap.as_ref().ok_or_else(|| ToolpathGenError::InvalidContour(t!("wrap.no_axis").into()))?;
-    let r = tool_radius(job);
-    // Layers from the stock over the feature down (a round bar or a block
-    // may stand over the part), rapids outside the whole stock.
-    let safe = clearance(job);
-    let cut = WrapCut {
-        top_radius: w.layer_top(r),
-        clear_radius: w.clear_radius(),
-        tool_radius: r,
-        stepover: stepover(job).min(1.6 * r),
-        stepdown: stepdown(job),
-        safe,
-        feed: job.feed_rate.max(1.0),
-        plunge_feed: job.feed_rate.max(1.0),
-        ramp_slope: crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0,
-        chord_tol: CHORD_TOL_MM,
-        phi_window: crate::cam::wrap::phi_window_of_limits(w.limits_deg),
-    };
+    let cut = wrap_cut(job, w);
     let mantle = job.operation_kind == crate::cam::operations::OperationKind::MantleClearing;
     if mantle && cut.top_radius <= w.geom.floor_radius + 1e-6 {
         return Err(ToolpathGenError::InvalidContour(t!("mantle.no_stock").into()));
@@ -64,24 +48,91 @@ pub(super) fn wrapping(job: &ToolpathJobSpec, id: crate::scene::object_id::Toolp
     Ok(tp)
 }
 
+/// The cutting data of the job about its axis.
+fn wrap_cut(job: &ToolpathJobSpec, w: &crate::cam::wrap::WrapJob) -> WrapCut {
+    let r = tool_radius(job);
+    // Layers from the stock over the feature down (a round bar or a block
+    // may stand over the part), rapids outside the whole stock.
+    let safe = clearance(job);
+    WrapCut {
+        top_radius: w.layer_top(r),
+        clear_radius: w.clear_radius(),
+        tool_radius: r,
+        stepover: stepover(job).min(1.6 * r),
+        stepdown: stepdown(job),
+        safe,
+        feed: job.feed_rate.max(1.0),
+        plunge_feed: job.feed_rate.max(1.0),
+        ramp_slope: crate::cam::entry_calc::effective_entry_slope(job.entry.slope, &job.tool).0,
+        chord_tol: CHORD_TOL_MM,
+        phi_window: crate::cam::wrap::phi_window_of_limits(w.limits_deg),
+    }
+}
+
 fn wrap_error(e: WrapError) -> ToolpathGenError {
     ToolpathGenError::InvalidContour(match e {
         WrapError::OtherAxis => t!("wrap.other_axis").to_string(),
         WrapError::ToolTooWide => t!("wrap.tool_too_wide").to_string(),
         WrapError::AxisTravel(deg) => t!("wrap.axis_travel", need = format!("{deg:.0}")),
+        WrapError::InJaws => t!("tube_end.in_jaws").to_string(),
         WrapError::InvalidGeometry => t!("toolpath_gen.err.invalid_geometry").to_string(),
     })
 }
 
 /// Radius of the lowest cut an operation of `kind`, `depth` deep, may make on
 /// the wrapped feature `w`: its floor, for an engraving wanted deeper that.
-pub(crate) fn wrapped_floor(kind: crate::cam::operations::OperationKind, depth: f64, w: &crate::cam::wrap::WrapJob) -> f64 {
+fn wrapped_floor(kind: crate::cam::operations::OperationKind, depth: f64, w: &crate::cam::wrap::WrapJob) -> f64 {
     use crate::cam::operations::OperationKind as K;
     let (outer, floor) = (w.geom.outer_radius, w.geom.floor_radius);
     match kind {
         K::WrappedEngraving | K::WrappedVCarving => floor.min(outer - crate::cam::tool_anyway::vcarve_wanted(depth, outer - floor)),
         _ => floor,
     }
+}
+
+/// [`wrapped_floor`] for the path `tp` of `tool`; Rohrende fräsen: below the
+/// inner wall as far as the cutter asks, its flank checked against the part
+/// first (`Err`: it takes the part).
+pub(crate) fn wrapped_floor_for(
+    kind: crate::cam::operations::OperationKind,
+    depth: f64,
+    w: &crate::cam::wrap::WrapJob,
+    tool: &crate::cam::tool::CuttingToolSpec,
+    tp: &Toolpath,
+) -> Result<f64, String> {
+    if kind != crate::cam::operations::OperationKind::TubeEnd {
+        return Ok(wrapped_floor(kind, depth, w));
+    }
+    let plan = crate::cam::tube_end::TubePlan::new(w, (tool.diameter * 0.5).max(0.1)).map_err(|e| wrap_error(e).to_string())?;
+    match crate::cam::tube_end::check_tube_end(tp, w, &plan) {
+        Some(why) => Err(why),
+        None => Ok(plan.floor),
+    }
+}
+
+/// Rohrende fräsen: [`crate::cam::tube_end`].
+pub(super) fn tube_end(job: &ToolpathJobSpec, id: crate::scene::object_id::ToolpathId) -> Result<Toolpath, ToolpathGenError> {
+    use crate::cam::tube_end as te;
+    let w = job.wrap.as_ref().ok_or_else(|| ToolpathGenError::InvalidContour(t!("wrap.no_axis").into()))?;
+    let cut = wrap_cut(job, w);
+    let plan = te::TubePlan::new(w, cut.tool_radius).map_err(wrap_error)?;
+    let pts = te::tube_end_toolpath(w, &cut, &plan).map_err(wrap_error)?;
+    let mut tp = finish(job, id, w, pts)?;
+    let top = cut.top_radius.max(w.geom.outer_radius);
+    tp.notes.push(t!("tube_end.note", levels = te::levels(top, w.geom.outer_radius, plan.floor, cut.stepdown).len() - 1, depth = format!("{:.2}", top - plan.floor)));
+    let over = top - w.geom.outer_radius;
+    if over > 0.5 {
+        tp.notes.push(t!("tube_end.stock_over", over = format!("{over:.1}")));
+    }
+    if plan.left.0.max(plan.left.1) > 0.02 {
+        tp.notes.push(t!("tube_end.stays", outside = format!("{:.2}", plan.left.0), inside = format!("{:.2}", plan.left.1)));
+    }
+    tp.notes.push(t!("tube_end.scrap").into());
+    let wall = w.geom.tube_end.last().map_or(0.0, |e| e.radius) - w.geom.tube_end.first().map_or(0.0, |e| e.radius);
+    if wall < te::THIN_WALL_MM {
+        tp.notes.push(t!("tube_end.thin", wall = format!("{wall:.1}")));
+    }
+    Ok(tp)
 }
 
 /// The depth wanted of an engraving round a bar and how much of it is below

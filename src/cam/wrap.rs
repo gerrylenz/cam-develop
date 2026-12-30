@@ -373,6 +373,8 @@ pub enum WrapError {
     ToolTooWide,
     /// A chain needs more turn [deg] than the rotary axis travels.
     AxisTravel(f64),
+    /// Rohrende fräsen: the cutter would come too near to the jaws.
+    InJaws,
     InvalidGeometry,
 }
 
@@ -403,7 +405,7 @@ fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<V
 /// The feature's unrolled rings in the rotary axis' (u, φ): same line, the
 /// axis direction possibly reversed (u and φ both change sign: half a turn
 /// in the plane, the rings keep their orientation).
-fn rings_on_axis(geom: &crate::cam::feature::WrapGeom, w: &WrapAxis) -> Result<Vec<Vec<P>>, WrapError> {
+pub(crate) fn rings_on_axis(geom: &crate::cam::feature::WrapGeom, w: &WrapAxis) -> Result<Vec<Vec<P>>, WrapError> {
     let s = geom.axis_dir.dot(w.dir);
     let off = geom.axis_point - w.point;
     if (s.abs() - 1.0).abs() > 1e-6 || (off - w.dir * off.dot(w.dir)).length() > 1e-3 {
@@ -1051,7 +1053,7 @@ fn vcarve_link(ch: &[Vec<P>], cone: crate::cam::toolpath_gen::vcarve::VCone, a: 
 /// `one_way` (an endless axis): the chains run as given (v rising), start
 /// the turn after the current angle and are entered by a helix down before
 /// their start — the axis never turns back.
-fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, safe_r: f64, one_way: bool) -> Result<(), WrapError> {
+pub(crate) fn cut_layer(e: &mut Emit, mut chains: Vec<Vec<P>>, rho: f64, rho_prev: f64, safe_r: f64, one_way: bool) -> Result<(), WrapError> {
     use crate::cam::toolpath::MoveRole;
     let tau = std::f64::consts::TAU;
     let cut = e.cut;
@@ -1431,6 +1433,7 @@ mod tests {
             profile: None,
             flanks: false,
             flank_deg: None,
+            tube_end: Vec::new(),
         }
     }
 

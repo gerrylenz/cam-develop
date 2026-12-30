@@ -67,7 +67,7 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "strat.rough3d" => "strat_rough_feature",
         "strat.rough3d_part" => "strat_rough_part",
         "strat.steps" => "strat_steps",
-        "strat.wrap" | "strat.mantle" | "strat.turning" | "strat.round_mesh" => "strat_wrap",
+        "strat.wrap" | "strat.mantle" | "strat.turning" | "strat.round_mesh" | "strat.tube_end" => "strat_wrap",
         "op.add" => "op_add",
         "op.remove" => "op_remove",
         "plan.toolpaths" => "paths",
@@ -174,7 +174,7 @@ pub fn for_feature(kind: crate::cam::feature::FeatureKind) -> &'static str {
         K::Chamfer => "feat_chamfer",
         K::Engraving => "feat_slot",
         K::Freeform => "strat_3d",
-        K::Wrapped | K::Mantle => "feat_slot",
+        K::Wrapped | K::Mantle | K::TubeEnd => "feat_slot",
         K::Turned | K::RoundMesh => "strat_3d",
         K::Other => "feat_other",
     }
@@ -201,7 +201,7 @@ pub fn for_operation(kind: crate::cam::OperationKind) -> &'static str {
         K::ThreeDRoughing => "strat_3d",
         K::StepMilling => "strat_steps",
         K::SideFacing => "strat_face",
-        K::Wrapping | K::MantleClearing => "strat_slot",
+        K::Wrapping | K::MantleClearing | K::TubeEnd => "strat_slot",
         K::ProfileTurning | K::RotaryMesh => "strat_3d",
         K::PlasmaCutting => "strat_contour",
     }

@@ -18,7 +18,7 @@ pub(crate) mod side_facing;
 pub(crate) mod vcarve;
 mod detour;
 mod wrapping;
-pub(crate) use wrapping::wrapped_floor;
+pub(crate) use wrapping::wrapped_floor_for;
 pub mod profile_turning;
 pub mod rotary_mesh;
 mod strategies;
@@ -1398,6 +1398,7 @@ fn generate_with_rest_ex_mode(
         OperationKind::Wrapping | OperationKind::MantleClearing | OperationKind::WrappedVCarving | OperationKind::WrappedEngraving => return wrapping::wrapping(job, id),
         OperationKind::ProfileTurning => return profile_turning::profile_turning(job, id),
         OperationKind::RotaryMesh => return rotary_mesh::rotary_mesh(job, id),
+        OperationKind::TubeEnd => return wrapping::tube_end(job, id),
         OperationKind::PlasmaCutting => {
             return crate::cam::plasma::job_toolpath(job, id).map_err(ToolpathGenError::InvalidContour);
         }

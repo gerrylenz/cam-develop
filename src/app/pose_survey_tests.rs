@@ -5128,6 +5128,151 @@ fn a_mitre_on_a_tube_without_openings_is_cut() {
     }
 }
 
+/// `step` clamped in the chuck for milling (axis B along −Y as on a router,
+/// or `limits`), 30 mm of raw tube beyond its free end; `round`: the stock a
+/// round bar so much larger than the tube all round, else its box.
+fn tube_clamped_for_milling(step: &Path, limits: Option<(f64, f64)>, round: Option<f64>) -> AppState {
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+    let mut s = load_with(step, None, |s| {
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::B,
+            axis_machine: -DVec3::Y,
+            limits_deg: limits,
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(chuck),
+        });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+    })
+    .unwrap();
+    // The straight end into the jaws.
+    let flat = |f: &&crate::cad::geometry::CadFace| f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane;
+    let body = &s.document.as_ref().unwrap().bodies[0];
+    let along = body.faces.iter().find_map(|f| f.cylinder_axis).unwrap();
+    s.cam_engine.selected_face_ids = body.faces.iter().filter(flat).filter(|f| f.normal.dot(along).abs() > 0.99).map(|f| f.id).take(1).collect();
+    let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+    assert!(s.request_repose(change, |_| true));
+    s.pending_mount = Some(mount);
+    let (path, pose, _) = s.pending_reimport.take().unwrap();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import_posed(&path, 0.2, Some(pose)).unwrap();
+    s.apply_import(doc, scene, Some(pose));
+    raw_tube_beyond(&mut s, 30.0, round);
+    s
+}
+
+fn raw_tube_beyond(s: &mut AppState, beyond: f64, round: Option<f64>) {
+    let away = s.cam.rotary_mount.unwrap().axis;
+    let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+    let stock = Aabb { min: part.min + (away * beyond).min(DVec3::ZERO), max: part.max + (away * beyond).max(DVec3::ZERO) };
+    if let Some(over) = round {
+        let c = 0.5 * (stock.min + stock.max);
+        let d = stock.max.z - stock.min.z + 2.0 * over;
+        s.cam.stock = Some(crate::cam::stock::StockBox::cylinder_along(c, away, d, (stock.max - stock.min).dot(away.abs())));
+    } else {
+        s.cam.set_stock_from_aabb(&mut s.scene, stock, 0.0).unwrap();
+    }
+    let _ = s.after_stock_change(None);
+}
+
+/// 2026-12-30: a round tube with one or two mitres at its free end got no
+/// milling operation on the rotary axis. Now the auto-plan mills the end:
+/// the path passes every check, nothing of the tube is cut, the program is
+/// written; stock over the tube comes off first.
+#[test]
+fn the_shaped_end_of_a_round_tube_is_milled() {
+    shaped_ends_are_milled(&[("rund_45", None, Some(0.0)), ("rund_45x2", None, Some(0.0)), ("rund_45x2", Some((-190.0, 190.0)), Some(0.0))]);
+}
+
+/// The same with stock over the tube: a thicker bar, a block.
+#[test]
+fn a_shaped_tube_end_is_milled_out_of_thicker_stock() {
+    shaped_ends_are_milled(&[("rund_45", None, Some(3.0)), ("rund_45", None, None)]);
+}
+
+fn shaped_ends_are_milled(cases: &[(&str, Option<(f64, f64)>, Option<f64>)]) {
+    use crate::cam::OperationKind as K;
+    for &(name, limits, round) in cases {
+        let step = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("testdata/stl/{name}.step"));
+        let mut s = tube_clamped_for_milling(&step, limits, round);
+        let what = format!("{name} {limits:?} {round:?}");
+        run_commands(&mut s, &["plan.auto", "plan.toolpaths"]);
+        let ops = s.cam_engine.operations.clone();
+        for o in &ops {
+            let tp = o.toolpath_id.and_then(|id| s.cam.toolpaths.get(&id));
+            eprintln!("{what}: {} {:?} T{:?} {:?} pts {:?} {:?}", o.name, o.feasibility, o.tool_id.map(|t| s.cam.tools[&t].diameter), tp.map(|t| t.points.len()), tp.map(|t| t.notes.clone()), o.strategy_notes);
+        }
+        let end: Vec<_> = ops.iter().filter(|o| o.kind == K::TubeEnd).collect();
+        assert_eq!(end.len(), 1, "{what}: {}", s.status);
+        assert_eq!(ops.iter().any(|o| o.kind == K::MantleClearing), round == Some(3.0), "{what}");
+        // The mantle cut before: the end starts there.
+        let over = |n: &String| n.starts_with(t!("tube_end.stock_over", over = "§").split('§').next().unwrap());
+        assert_eq!(end[0].strategy_notes.iter().any(over), round.is_none(), "{what}: {:?}", end[0].strategy_notes);
+        assert_eq!(s.cam_engine.operation_order.last(), Some(&end[0].id), "{what}: the end is cut last");
+        for o in &ops {
+            s.cam.active_toolpath = Some(o.toolpath_id.unwrap_or_else(|| panic!("{what} {}: {:?}", o.name, o.strategy_notes)));
+            let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+            assert!(report.hits.is_empty(), "{what} {}: {} {:?}", o.name, report.summary(), report.hits);
+        }
+        let prog = export_program(&mut s).unwrap_or_else(|| panic!("{what}: export refused: {}", s.status));
+        eprintln!("{what}: {} lines", prog.lines().count());
+        // Planned once more: still one.
+        run_commands(&mut s, &["strat.tube_end"]);
+        assert_eq!(s.cam_engine.operations.iter().filter(|o| o.kind == K::TubeEnd).count(), 1, "{what}");
+    }
+}
+
+/// A straight end is cut only by the tile, with the tool the user picks as
+/// with any other; without raw tube beyond it, on a solid bar or on a part
+/// that is not clamped the tile says why there is nothing to do.
+#[test]
+fn a_straight_tube_end_is_milled_by_its_tile() {
+    use crate::cam::OperationKind as K;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("rohr.step");
+    let bar = || Shape::cylinder(DVec3::ZERO, 25.0, DVec3::X, 130.0);
+    let tube: Shape = bar().subtract(&Shape::cylinder(DVec3::new(-1.0, 0.0, 0.0), 22.0, DVec3::X, 132.0)).into();
+    Shape::write_all_step(&[tube], &step).unwrap();
+    let ends = |s: &AppState| s.cam_engine.operations.iter().filter(|o| o.kind == K::TubeEnd).count();
+    let mut s = tube_clamped_for_milling(&step, None, Some(0.0));
+    run_commands(&mut s, &["plan.auto"]);
+    assert_eq!(ends(&s), 0, "{}", s.status);
+    run_commands(&mut s, &["strat.tube_end", "plan.toolpaths"]);
+    assert_eq!(ends(&s), 1, "{}", s.status);
+    let op = s.cam_engine.operations.iter().find(|o| o.kind == K::TubeEnd).unwrap().clone();
+    let first = s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{:?}", op.strategy_notes))].clone();
+    // The cutter's flank along the drawn end, all round at the last level.
+    let r = 0.5 * s.cam.tools[&op.tool_id.unwrap()].diameter;
+    let end = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap().min.y;
+    let cuts: Vec<f64> = first.points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed).map(|p| p.position.y + r - end).collect();
+    assert!(!cuts.is_empty() && cuts.iter().all(|d| d.abs() < 0.01), "{cuts:?}");
+    assert!(export_program(&mut s).is_some(), "{}", s.status);
+    // Another cutter by hand.
+    let other = s.cam.tools.values().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill && t.diameter > 2.0 * r + 0.5 && t.reach_depth() > 4.0).unwrap().clone();
+    let o = s.cam_engine.operation_mut(op.id).unwrap();
+    (o.tool_id, o.toolpath_id) = (Some(other.id), None);
+    run_commands(&mut s, &["plan.toolpaths"]);
+    let o = s.cam_engine.operation(op.id).unwrap();
+    assert!(o.tool_id == Some(other.id) && o.toolpath_id.is_some(), "Ø{}: {:?}", other.diameter, o.strategy_notes);
+
+    let refused = |s: &mut AppState, why: String| {
+        run_commands(s, &["strat.tube_end"]);
+        assert!(s.status.contains(&why), "{} · {why}", s.status);
+        assert_eq!(ends(s), 0);
+    };
+    let mut s = tube_clamped_for_milling(&step, None, Some(0.0));
+    raw_tube_beyond(&mut s, 0.0, Some(0.0));
+    refused(&mut s, t!("tube_end.no_scrap").to_string());
+    Shape::write_all_step(&[bar()], &step).unwrap();
+    let mut s = tube_clamped_for_milling(&step, None, Some(0.0));
+    refused(&mut s, t!("tube_end.no_tube").to_string());
+    let mut s = load(&step, None).unwrap();
+    run_commands(&mut s, &["stock.from_model"]);
+    refused(&mut s, K::TubeEnd.label().to_string());
+}
+
 /// 2026-12-30: the machine zero is entered from the table's corner, the
 /// plasma cutter's scene starts in the table's middle: the envelope lies
 /// about the middle, the rotary axis inside it and not on its edge. A travel
