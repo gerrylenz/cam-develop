@@ -55,11 +55,12 @@ Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Ältere Versionen und Prüfsummen stehen unter
 [Releases](https://github.com/gerrylenz/cam-develop/releases). Für Windows
-liegt bei einigen Versionen ein portables ZIP dabei: entpacken und
+liegt bei einigen Versionen ein portables ZIP dabei, zuletzt bei
+[v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96): entpacken und
 `cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.82](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.82) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
@@ -81,6 +82,8 @@ Start bis zum fertigen NC-Programm.
   eine Zeichnung auflegen.
 - **Um Rohr und Welle wickeln:** Die Zeichnung wird mit der 4. Achse graviert.
   Einmal ganz herum rasten Anfang und Ende aufeinander ein.
+- **Rohrenden:** Gerade, schräge und geformte Enden runder Rohre werden auf der
+  Drehachse abgetrennt, mit dem Fräser oder dem Plasmaschneider.
 - **Gravieren:** genau den Linien nach und so tief, wie es in der Operation
   steht. Ragt eine Zeichnung über das Teil hinaus, endet die Gravur am
   Teilerand.

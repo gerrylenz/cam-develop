@@ -57,11 +57,12 @@ Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Older versions and checksums are under
 [Releases](https://github.com/gerrylenz/cam-develop/releases). Some
-versions come with a portable ZIP for Windows: unpack it and
+versions come with a portable ZIP for Windows, most recently
+[v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96): unpack it and
 start `cam-develop.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.82](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.82) has a ZIP for Macs with an
+**macOS (experimental):** [v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
@@ -79,6 +80,8 @@ are checked automatically.
   like a drawing.
 - **Wind round a tube or shaft:** the drawing is engraved with the 4th axis.
   Once all the way round, its start and end snap together.
+- **Tube ends:** straight, mitred and shaped ends of round tubes are parted off
+  on the rotary axis, with an end mill or the plasma cutter.
 - **Engraving:** exactly along the lines and as deep as the operation says.
   Where a drawing reaches beyond the part, the engraving ends at the part's
   edge.
