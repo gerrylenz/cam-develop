@@ -6,7 +6,7 @@
 # numbers only, so a release from a machine that lags behind would look older
 # than one already published. The tags on GitHub are the common reference.
 # Needs git only (public repository, no login).
-RELEASE_REPO="gerrylenz/cam-develop"
+RELEASE_REPO="gerrylenz/cambene"
 # CAM_RELEASE_REMOTE: another repository to look at (for trying this out).
 RELEASE_REMOTE="${CAM_RELEASE_REMOTE:-https://github.com/$RELEASE_REPO.git}"
 

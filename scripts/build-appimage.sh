@@ -129,7 +129,7 @@ chmod +x "$APPDIR/AppRun"
 OUT="$DIST/CAMbene-$VERSION-x86_64.AppImage"
 rm -f "$OUT" "$OUT.zsync" "$OUT.sha256"
 # latest-all: the newest release, pre-releases included (AppImageUpdate).
-UPDATE_INFO="gh-releases-zsync|gerrylenz|cam-develop|latest-all|CAMbene-*-x86_64.AppImage.zsync"
+UPDATE_INFO="gh-releases-zsync|gerrylenz|cambene|latest-all|CAMbene-*-x86_64.AppImage.zsync"
 ( cd "$DIST" && ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$TOOL" --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$OUT" )
 [[ -f "$OUT.zsync" ]] || echo "Warnung: keine .zsync-Datei erzeugt ($OUT.zsync)" >&2
 ( cd "$DIST" && sha256sum "$(basename "$OUT")" >"$OUT.sha256" )

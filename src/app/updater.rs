@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// GitHub repository the releases come from.
-pub const REPO: &str = "gerrylenz/cam-develop";
+pub const REPO: &str = "gerrylenz/cambene";
 
 /// The AppImage of version `v` in a release. A release also has it under the
 /// earlier name, for the programs up to 0.7.96 that look for that one only.

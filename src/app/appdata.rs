@@ -531,7 +531,7 @@ mod tests {
         store(dir.path(), &e, &e.sha256, &bytes).unwrap();
         let again = check_in(dir.path(), &[], std::slice::from_ref(&e));
         assert!(again.missing.is_empty() && again.updates.is_empty());
-        assert_eq!(raw_url("tools/a b.json"), "https://raw.githubusercontent.com/gerrylenz/cam-develop/main/appdata/tools/a%20b.json");
+        assert_eq!(raw_url("tools/a b.json"), "https://raw.githubusercontent.com/gerrylenz/cambene/main/appdata/tools/a%20b.json");
     }
 
     /// A newer version replaces a file only while it is as installed

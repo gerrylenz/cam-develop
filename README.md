@@ -9,8 +9,8 @@
 > No liability is accepted for damage to machine, tool, workpiece or persons
 > (sections 7 and 8 of the [license](LICENSE)).
 
-Up to version 0.7.96 the program was called cam-develop; its downloads and the
-repository still are. CAMbene takes tools and settings over at its first
+Up to version 0.7.96 the program was called cam-develop; its downloads still are.
+CAMbene takes tools and settings over at its first
 start.
 
 *The moment I love most is when an idea turns into something real. That's how
@@ -56,17 +56,17 @@ One principle runs through the whole program: if a check cannot say for
 certain that a toolpath is fine, the toolpath is blocked. The program then
 states the reason instead of silently choosing a fallback.
 
-**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cam-develop/releases/latest/download/cam-develop-x86_64.AppImage) – the newest version for
+**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cambene/releases/latest/download/cam-develop-x86_64.AppImage) – the newest version for
 Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Older versions and checksums are under
-[Releases](https://github.com/gerrylenz/cam-develop/releases). Some
+[Releases](https://github.com/gerrylenz/cambene/releases). Some
 versions come with a portable ZIP for Windows, most recently
-[v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96): unpack it and
+[v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96): unpack it and
 start `cam-develop.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96) has a ZIP for Macs with an
+**macOS (experimental):** [v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
@@ -99,7 +99,7 @@ first on the machine.
 **Coming from 0.6 or older:** click **Toolpaths** once in existing projects,
 saved toolpaths do not change by themselves. Before that, check the safe
 height and, for engravings, the depth under **Heights**. All changes are
-listed under [Releases](https://github.com/gerrylenz/cam-develop/releases).
+listed under [Releases](https://github.com/gerrylenz/cambene/releases).
 
 ### New in version 0.6 (since 0.5)
 

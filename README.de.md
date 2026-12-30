@@ -11,7 +11,7 @@
 > [Lizenz](LICENSE)).
 
 Das Programm hieß bis Version 0.7.96 cam-develop; so heißen auch noch dessen
-Downloads und das Repository. Werkzeuge und Einstellungen übernimmt CAMbene
+Downloads. Werkzeuge und Einstellungen übernimmt CAMbene
 beim ersten Start.
 
 *Am schönsten finde ich den Moment, wenn aus einer Idee etwas entsteht. So
@@ -54,17 +54,17 @@ Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
 
-**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cam-develop/releases/latest/download/cam-develop-x86_64.AppImage) – die neueste Version für
+**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cambene/releases/latest/download/cam-develop-x86_64.AppImage) – die neueste Version für
 Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 `chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
 Ältere Versionen und Prüfsummen stehen unter
-[Releases](https://github.com/gerrylenz/cam-develop/releases). Für Windows
+[Releases](https://github.com/gerrylenz/cambene/releases). Für Windows
 liegt bei einigen Versionen ein portables ZIP dabei, zuletzt bei
-[v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96): entpacken und
+[v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96): entpacken und
 `cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.96](https://github.com/gerrylenz/cam-develop/releases/tag/v0.7.96) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
@@ -102,7 +102,7 @@ Maschine zuerst in der Luft.
 **Umstieg von 0.6 oder älter:** Klicke in bestehenden Projekten einmal auf
 **Bahnen**, gespeicherte Bahnen ändern sich nicht von selbst. Prüfe vorher die
 Sicherheitshöhe und bei Gravuren die Tiefe unter **Höhen**. Alle Änderungen
-stehen bei den [Releases](https://github.com/gerrylenz/cam-develop/releases).
+stehen bei den [Releases](https://github.com/gerrylenz/cambene/releases).
 
 ### Neu in Version 0.6 (gegenüber 0.5)
 

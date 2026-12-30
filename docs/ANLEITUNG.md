@@ -606,7 +606,7 @@ Bahn in Ordnung ist, sperrt es sie. Es nennt dann den Grund.
 
 Das Programm läuft unter Linux (x86_64). Lade die Datei
 `cam-develop-x86_64.AppImage` von der
-[Release-Seite](https://github.com/gerrylenz/cam-develop/releases/latest).
+[Release-Seite](https://github.com/gerrylenz/cambene/releases/latest).
 
 Mach die Datei ausführbar und starte sie:
 
