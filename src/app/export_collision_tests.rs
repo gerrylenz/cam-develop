@@ -3136,7 +3136,7 @@ fn overrun_is_a_note_and_the_card_does_not_overlap() {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     // Tall enough for every setup page one below the other.
-                    egui::vec2(width.max(400.0) + 100.0, 6000.0),
+                    egui::vec2(width.max(400.0) + 100.0, 12_000.0),
                 )),
                 ..Default::default()
             };
