@@ -302,6 +302,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     };
     let mut create = false;
     let mut cancel = false;
+    let mut edit_own = false;
     let clamped = state.cam.rotary_mount.map(|m| m.axis);
     dlg.follow_tube(clamped);
     let least = dlg.least_wall(clamped);
@@ -320,7 +321,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             },
         );
         ui.separator();
-        material_picker(ui, &mut dlg.material);
+        edit_own = material_picker(ui, &mut dlg.material);
         ui.separator();
         let spec = &mut dlg.spec;
         if dlg.parts > 1 {
@@ -461,6 +462,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             }
         });
     });
+    if edit_own {
+        crate::ui::own_materials::open(state, crate::ui::own_materials::For::Stock, dlg.material);
+    }
     if modal.should_close() {
         cancel = true;
     }
@@ -520,6 +524,13 @@ pub(crate) fn accept(state: &mut AppState, dlg: &StockDialog) -> Result<usize, S
 /// code) and material group, as selectable rows. True when one was picked.
 pub(crate) fn material_list(ui: &mut egui::Ui, material: &mut Material) -> bool {
     let mut picked = false;
+    let own = crate::cam::work_material::own_materials();
+    if !own.is_empty() {
+        ui.label(egui::RichText::new(t!("tool_table.own")).strong().small());
+        for o in &own {
+            picked |= ui.selectable_value(material, Material::Own(o.id), format!("     {}", o.name)).clicked();
+        }
+    }
     for iso in crate::cam::work_material::IsoGroup::ALL {
         let [r, g, b] = iso.rgb();
         ui.horizontal(|ui| {
@@ -544,7 +555,8 @@ pub(crate) fn material_list(ui: &mut egui::Ui, material: &mut Material) -> bool 
 
 /// Workpiece material, grouped; below it the source of the values and the
 /// hints (safety, assumptions).
-fn material_picker(ui: &mut egui::Ui, material: &mut Material) {
+fn material_picker(ui: &mut egui::Ui, material: &mut Material) -> bool {
+    let mut edit_own = false;
     ui.horizontal(|ui| {
         ui.label(t!("stock_dialog.material"));
         egui::ComboBox::from_id_salt("stock_material")
@@ -556,6 +568,7 @@ fn material_picker(ui: &mut egui::Ui, material: &mut Material) {
             })
             .response
             .on_hover_text(t!("stock_dialog.material_hint"));
+        edit_own = ui.button(t!("own_material.open")).on_hover_text(t!("own_material.open_hint")).clicked();
     });
     let d = material.data();
     let kc = d.kc.map_or_else(
@@ -579,8 +592,9 @@ fn material_picker(ui: &mut egui::Ui, material: &mut Material) {
             .size(crate::ui::theme::metrics::FONT_BODY)
             .weak(),
     );
-    for h in d.hints {
-        ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(*h).small());
+    for h in material.hints() {
+        ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(h).small());
     }
+    edit_own
 }
 

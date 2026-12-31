@@ -239,6 +239,121 @@ pub enum Material {
     Inconel718,
     /// Hardened steel around 50 HRC (tool steel, hardened and tempered).
     Hardened50,
+    /// One the user made ([`OwnMaterial`], by its id).
+    Own(u64),
+}
+
+/// A work material the user made from one of the catalogue: its group, hints
+/// and what no value is entered for (thread milling, course of fz over Ø) are
+/// those of `like`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnMaterial {
+    pub id: u64,
+    pub name: String,
+    pub like: Material,
+    /// Milling: cutting speed [m/min], feed per tooth at Ø6 [mm].
+    pub vc: f64,
+    pub fz6: f64,
+    /// Drilling on this machine: cutting speed [m/min], feed per turn [mm].
+    pub vc_drill: f64,
+    pub f_rev: f64,
+    /// Specific cutting force [N/mm²] and its exponent; 0: none (wood,
+    /// plastics, composites).
+    #[serde(default)]
+    pub kc1: f64,
+    #[serde(default)]
+    pub mc: f64,
+}
+
+/// Share of an industrial drilling speed on a gantry machine.
+pub const HOBBY_DRILL_SHARE: f64 = 0.75;
+
+impl OwnMaterial {
+    /// A new one, without a name, with the values of `m` as they apply on this
+    /// machine.
+    pub fn like(m: Material, hobby: bool) -> Self {
+        let (d, m) = (m.data(), m.base());
+        let (kc1, mc) = d.kc.map_or((0.0, 0.0), |k| (k.0, k.1));
+        let share = if d.drill_industrial && hobby { HOBBY_DRILL_SHARE } else { 1.0 };
+        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64);
+        Self { id, name: String::new(), like: m, vc: d.vc, fz6: d.fz6, vc_drill: d.vc_drill * share, f_rev: d.f_rev, kc1, mc }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.name.trim().is_empty() || self.name.chars().count() > 60 {
+            return Err(t!("own_material.bad_name").into());
+        }
+        let metal = matches!(self.like, Material::Own(_)) || self.like.iso() != IsoGroup::O;
+        let values = (1.0..=2000.0).contains(&self.vc)
+            && (0.001..=1.0).contains(&self.fz6)
+            && (1.0..=1000.0).contains(&self.vc_drill)
+            && (0.005..=2.0).contains(&self.f_rev);
+        let force = (100.0..=10_000.0).contains(&self.kc1) && (0.0..=0.6).contains(&self.mc);
+        if matches!(self.like, Material::Own(_)) || !values {
+            return Err(t!("own_material.bad_values").into());
+        }
+        if metal && !force {
+            return Err(t!("own_material.bad_kc").into());
+        }
+        Ok(())
+    }
+}
+
+/// An own material known in this session.
+struct Known {
+    own: OwnMaterial,
+    data: MaterialData,
+    /// In the lists (else deleted, but the undo steps may still name it).
+    listed: bool,
+}
+
+static OWN: std::sync::RwLock<std::collections::BTreeMap<u64, Known>> = std::sync::RwLock::new(std::collections::BTreeMap::new());
+
+/// Makes `own` known (again): from now on it cuts with these values.
+pub fn know(own: &OwnMaterial) {
+    let Ok(mut map) = OWN.write() else { return };
+    if let Some(k) = map.get_mut(&own.id).filter(|k| k.own == *own) {
+        k.listed = true;
+        return;
+    }
+    let base = own.like.data();
+    // (Texts of the catalogue live as long as the program; so do these.)
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let data = MaterialData {
+        id: leak(format!("own:{}", own.id)),
+        label: leak(own.name.clone()),
+        group: base.group,
+        vc: own.vc,
+        fz6: own.fz6,
+        vc_drill: own.vc_drill,
+        f_rev: own.f_rev,
+        drill_industrial: false,
+        kc: (own.kc1 > 0.0).then_some((own.kc1, own.mc, "–")),
+        source: "",
+        hints: base.hints,
+    };
+    map.insert(own.id, Known { own: own.clone(), data, listed: true });
+}
+
+/// Is an own material of this id in the lists?
+pub fn is_listed(id: u64) -> bool {
+    OWN.read().is_ok_and(|m| m.get(&id).is_some_and(|k| k.listed))
+}
+
+/// Takes it out of the lists.
+pub fn unlist(id: u64) {
+    if let Ok(mut m) = OWN.write()
+        && let Some(k) = m.get_mut(&id)
+    {
+        k.listed = false;
+    }
+}
+
+/// The own materials, by name.
+pub fn own_materials() -> Vec<OwnMaterial> {
+    let mut v: Vec<OwnMaterial> = OWN.read().map(|m| m.values().filter(|k| k.listed).map(|k| k.own.clone()).collect()).unwrap_or_default();
+    v.sort_by_key(|o| o.name.to_lowercase());
+    v
 }
 
 /// Catalog values of one material.
@@ -460,6 +575,26 @@ impl Material {
                 "vc, fz: Harvey SF_824900 (45–55 HRC); kc: Sandvik Technical Guide Fräsen D26 (aus K)",
                 &["material.hint.hardened_tool", H_DRILL_INOX],
             ),
+            // One nobody knows has no values of its own: hardened steel, the
+            // slowest there is.
+            Self::Own(id) => OWN.read().ok().and_then(|m| m.get(&id).map(|k| k.data)).unwrap_or_else(|| Self::Hardened50.data()),
+        }
+    }
+
+    pub fn own_id(self) -> Option<u64> {
+        if let Self::Own(id) = self { Some(id) } else { None }
+    }
+
+    pub fn own(self) -> Option<OwnMaterial> {
+        let id = self.own_id()?;
+        OWN.read().ok()?.get(&id).map(|k| k.own.clone())
+    }
+
+    /// The material of the catalogue it is, or is like.
+    pub fn base(self) -> Self {
+        match self {
+            Self::Own(_) => self.own().map_or(Self::Hardened50, |o| o.like),
+            m => m,
         }
     }
 
@@ -484,6 +619,10 @@ impl Material {
     }
 
     pub fn label(self) -> &'static str {
+        // An own one is called as the user calls it.
+        if self.own_id().is_some_and(|_| self.own().is_some()) {
+            return self.data().label;
+        }
         crate::i18n::tr(self.data().label)
     }
 
@@ -499,7 +638,7 @@ impl Material {
             "aluminium" | "alu" => Some(Self::Aluminum),
             "aluminium_cast" | "cast_aluminum" | "alu_guss" => Some(Self::AluminumCast),
             "kunststoff" => Some(Self::Plastic),
-            _ => None,
+            _ => k.strip_prefix("own:").and_then(|id| id.parse().ok()).map(Self::Own),
         };
         alias.or_else(|| Self::ALL.into_iter().find(|m| m.as_str() == k))
     }

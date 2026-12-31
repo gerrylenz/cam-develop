@@ -91,7 +91,8 @@ impl CamSession {
             toolpaths: self.toolpaths.values().cloned().collect(),
             tools: self.tools.values().cloned().collect(),
             stock: self.stock.clone(),
-            material: Some(self.library_material),
+            material: Some(self.library_material.base()),
+            own_material: self.library_material.own(),
             active_toolpath: self.active_toolpath,
             active_tool: self.active_tool,
             playback: PlaybackSnapshot {
@@ -166,6 +167,13 @@ impl CamSession {
         self.clear_toolpaths(scene);
         self.clear_stock(scene);
         self.library_material = project.material.unwrap_or_default();
+        // The values here count where it is known already.
+        if let Some(own) = project.own_material.as_ref().filter(|o| o.validate().is_ok()) {
+            if !crate::cam::work_material::is_listed(own.id) {
+                crate::cam::work_material::know(own);
+            }
+            self.library_material = Material::Own(own.id);
+        }
         self.plate = project.machine.plate;
         self.tools.clear();
         self.tool_objects.clear();

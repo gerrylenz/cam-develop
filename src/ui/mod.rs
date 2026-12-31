@@ -20,6 +20,7 @@ pub mod shell;
 pub mod shortcuts;
 pub mod status_bar;
 pub mod stock_dialog;
+pub mod own_materials;
 pub mod font_names;
 pub mod template_window;
 pub mod surface_window;

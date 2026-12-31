@@ -952,6 +952,8 @@ pub enum ToolWork {
     Hardened,
     /// For several materials, or not known.
     Any,
+    /// A material the user made.
+    Own(u64),
 }
 
 impl ToolWork {
@@ -982,7 +984,14 @@ impl ToolWork {
             Self::Titanium => t!("tool_table.work_titanium"),
             Self::Hardened => t!("material.group.hardened"),
             Self::Any => t!("tool_table.work_any"),
+            Self::Own(id) => Material::Own(id).label(),
         }
+    }
+
+    /// All to choose from, the own ones first.
+    pub fn list() -> Vec<Self> {
+        let own = crate::cam::work_material::own_materials();
+        own.iter().map(|o| Self::Own(o.id)).chain(Self::ALL).collect()
     }
 
     /// The material named in `text`; several give [`Self::Any`], none `None`.
@@ -1068,6 +1077,8 @@ impl LibraryTool {
     /// The work material it is listed under.
     pub fn work_material(&self) -> ToolWork {
         self.work
+            // One that is gone: as its name says.
+            .filter(|w| !matches!(w, ToolWork::Own(id) if !crate::cam::work_material::is_listed(*id)))
             .or_else(|| ToolWork::named_in(&self.name))
             .or_else(|| ToolWork::named_in(&self.description))
             .unwrap_or(ToolWork::Any)
@@ -1181,6 +1192,9 @@ pub struct ToolLibrary {
     /// Holder of every tool without its own; empty = none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_holder: String,
+    /// Work materials the user made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_materials: Vec<crate::cam::work_material::OwnMaterial>,
 }
 
 fn default_version() -> u32 {
@@ -1196,6 +1210,7 @@ impl Default for ToolLibrary {
             tools: default_catalog(),
             holders: Vec::new(),
             default_holder: String::new(),
+            own_materials: Vec::new(),
         }
     }
 }
@@ -1442,6 +1457,37 @@ impl ToolLibrary {
         Ok(())
     }
 
+    /// Adds an own material or replaces the one of its id.
+    pub fn put_own_material(&mut self, own: crate::cam::work_material::OwnMaterial) -> Result<Material, String> {
+        own.validate()?;
+        let name = own.name.to_lowercase();
+        let taken = crate::cam::work_material::own_materials().iter().any(|o| o.id != own.id && o.name.to_lowercase() == name)
+            || Material::ALL.iter().any(|m| m.label().to_lowercase() == name);
+        if taken {
+            return Err(t!("own_material.name_taken", name = own.name));
+        }
+        crate::cam::work_material::know(&own);
+        let m = Material::Own(own.id);
+        match self.own_materials.iter_mut().find(|o| o.id == own.id) {
+            Some(o) => *o = own,
+            None => self.own_materials.push(own),
+        }
+        Ok(m)
+    }
+
+    /// Removes an own material; tools meant for it are listed by their names
+    /// again. Returns how many.
+    pub fn remove_own_material(&mut self, id: u64) -> usize {
+        self.own_materials.retain(|o| o.id != id);
+        crate::cam::work_material::unlist(id);
+        let mut n = 0;
+        for t in self.tools.iter_mut().filter(|t| t.work == Some(ToolWork::Own(id))) {
+            t.work = None;
+            n += 1;
+        }
+        n
+    }
+
     pub fn derive_cuts(&self, tool: &LibraryTool, material: Material) -> CutValues {
         let profile = self.machine.clone();
         if tool.kind == ToolKind::ThreadMill {
@@ -1515,6 +1561,8 @@ impl ToolLibrary {
             self.tools = default_catalog();
         }
         self.version = self.version.max(3);
+        self.own_materials.retain(|m| m.validate().is_ok());
+        self.own_materials.iter().for_each(crate::cam::work_material::know);
         self
     }
 
@@ -2253,7 +2301,7 @@ fn drill_cuts(
     // Horn start values are for industrial machines: − 25 % on a gantry
     // machine (hobby machine table: lower vc up to 25 % for roughing).
     let industrial = Material::parse(&mat.id).is_some_and(|m| m.data().drill_industrial);
-    let hobby = if industrial && machine.class() == MachineClass::Hobby { 0.75 } else { 1.0 };
+    let hobby = if industrial && machine.class() == MachineClass::Hobby { crate::cam::work_material::HOBBY_DRILL_SHARE } else { 1.0 };
     let vc = mat.vc_drill * hobby * if center { 0.85 } else { 1.0 };
     let mut rpm = rpm_from_vc(vc, d);
     rpm = fixed_rpm(tool).unwrap_or(rpm);

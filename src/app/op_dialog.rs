@@ -382,6 +382,12 @@ impl AppState {
             return 0;
         }
         self.cam.library_material = material;
+        self.recalc_for_material()
+    }
+
+    /// The operations with the values of the stock's material as they are now.
+    pub fn recalc_for_material(&mut self) -> usize {
+        let material = self.cam.library_material;
         self.tool_table.material = material;
         let _ = self.cam.sync_tools_from_library(&mut self.scene);
         let machine = self.cam.tool_library.machine.clone();

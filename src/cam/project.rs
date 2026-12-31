@@ -45,6 +45,10 @@ pub struct CamProjectFile {
     /// Workpiece material of the stock (`None`: earlier files — aluminium).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<crate::cam::tool_library::Material>,
+    /// The user's own material the stock is of ([`Self::material`]: the one of
+    /// the catalogue it is like).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_material: Option<crate::cam::work_material::OwnMaterial>,
     /// Prompt 8 CAM plan (features, setups, operations, WCS table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cam_plan: Option<CamEngineSnapshot>,

@@ -2884,6 +2884,8 @@ impl CamApplication {
             self.start_import(path);
         }
         crate::ui::stock_dialog::show(ctx, &mut self.state);
+        // Over the stock dialog, which opens it too.
+        crate::ui::own_materials::show(ctx, &mut self.state);
         if let Some(path) = crate::ui::template_window::show(ctx, &mut self.state, self.importing) {
             self.start_import(path);
         }

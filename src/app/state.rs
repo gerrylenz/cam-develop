@@ -282,6 +282,8 @@ pub struct AppState {
     /// Rohteil-Dialog: last values (kept over a restart) and the open dialog.
     pub stock_spec: crate::cam::stock_spec::StockSpec,
     pub stock_dialog: Option<crate::ui::stock_dialog::StockDialog>,
+    /// Window „Eigene Werkstoffe“.
+    pub own_materials: Option<crate::ui::own_materials::OwnMaterials>,
     /// How the current stock was made (`None`: not by a command, e.g. from a
     /// project file) — to make it again around the part in a new pose.
     pub stock_origin: Option<StockOrigin>,
@@ -405,6 +407,7 @@ impl AppState {
             history: Default::default(),
             stock_spec: crate::cam::stock_spec::StockSpec::default(),
             stock_dialog: None,
+            own_materials: None,
             stock_origin: None,
             removed_stock: None,
             removed_jaws: false,

@@ -461,7 +461,7 @@ pub fn site_of(kind: crate::cam::feature::FeatureKind, primary: f64, depth: f64,
 pub fn emuge_start(material: crate::cam::work_material::Material, d: f64) -> Option<(f64, f64)> {
     use crate::cam::work_material::{Material as M, MaterialGroup as G};
     // (vc, fz ≤4, fz ≤8, fz >8) per EMUGE row.
-    let row: (f64, f64, f64, f64) = match material {
+    let row: (f64, f64, f64, f64) = match material.base() {
         M::Bronze => (100.0, 0.024, 0.055, 0.10),
         M::Steel42CrMo4 | M::Steel1_2312 => (40.0, 0.0175, 0.04, 0.08),
         M::Gjs400 => (80.0, 0.055, 0.055, 0.10),

@@ -56,6 +56,13 @@ pub struct ToolTableState {
     pub edit_work: ToolWork,
     /// Open the tree down to the picked tool in the next frame.
     pub reveal: bool,
+    /// Numbers of the tools picked together (Ctrl / Shift); counts only with
+    /// the picked one in it ([`selection`]).
+    pub selected: std::collections::BTreeSet<u32>,
+    /// Words the tree is narrowed to.
+    pub search: String,
+    /// The typed values could not be taken over: the next click drops them.
+    pub drop_edits: bool,
     pub confirm_delete: bool,
     /// Open import selection.
     pub import: Option<ImportState>,
@@ -96,6 +103,9 @@ impl Default for ToolTableState {
             edit_available: true,
             edit_work: ToolWork::Any,
             reveal: true,
+            selected: Default::default(),
+            search: String::new(),
+            drop_edits: false,
             confirm_delete: false,
             import: None,
         }
@@ -416,6 +426,7 @@ impl ToolTableState {
             self.edit_thread_rows = t.thread_rows.max(1);
             (self.edit_own, self.edit_available, self.edit_work) = (t.own, t.available, t.work_material());
             self.confirm_delete = false;
+            self.drop_edits = false;
         } else {
             let section = Section::at(self.new_kind).unwrap_or(Section { kind: ToolKind::EndMill, engraving: false });
             let kind = section.kind;
@@ -450,6 +461,7 @@ impl ToolTableState {
                 (self.edit_flutes, self.edit_flute_len, self.edit_overall) = (1, 5.5, 38.0);
             }
             self.confirm_delete = false;
+            self.drop_edits = false;
         }
     }
 }
@@ -567,34 +579,31 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     ui.separator();
 
     let tree_w = (ui.available_width() * 0.26).clamp(160.0, 340.0);
-    let mut next_pick = state.tool_table.pick;
-    let mut next_kind = None::<usize>;
     let mut do_delete = false;
     let mut do_import = false;
-    let mut do_copy = None::<u32>;
-    let mut do_available = None::<(u32, bool)>;
+    let mut click = None::<TreeClick>;
     let mut do_apply = false;
     // „Speichern“ = übernehmen und in die Datei schreiben; „Übernehmen“ nur
     // in den Speicher (Sitzung).
     let mut do_save = false;
     let tools_snapshot = state.cam.tool_library.tools.clone();
+    let picked = selection(state);
 
     // All table actions in one row below the machine header.
     ui.horizontal(|ui| {
         if crate::ui::chrome::icon_button(ui, "op_add", t!("tool_table.add")).clicked() {
-            next_pick = tools_snapshot.len();
-            next_kind = Some(state.tool_table.new_kind.max(1));
+            click = Some(TreeClick::New(state.tool_table.edit_work, state.tool_table.new_kind.max(1)));
         }
-        let can_del = next_pick < tools_snapshot.len();
-        if crate::ui::chrome::icon_button_enabled(ui, can_del, "op_remove", t!("common.delete")).clicked() {
+        let label = if state.tool_table.confirm_delete { t!("tool_table.delete_really", n = picked.len()) } else { t!("common.delete").into() };
+        if crate::ui::chrome::icon_button_enabled(ui, !picked.is_empty(), "op_remove", &label).clicked() {
             do_delete = true;
         }
-        let copied = tools_snapshot.get(next_pick).filter(|t| t.kind != ToolKind::PlasmaTorch).map(|t| t.number);
-        if crate::ui::chrome::icon_button_enabled(ui, copied.is_some(), "duplicate", t!("tool_table.copy_to_own"))
+        let label = if picked.len() > 1 { t!("tool_table.copy_n_to_own", n = picked.len()) } else { t!("tool_table.copy_to_own").into() };
+        if crate::ui::chrome::icon_button_enabled(ui, !picked.is_empty(), "duplicate", &label)
             .on_hover_text(t!("tool_table.copy_hint"))
             .clicked()
         {
-            do_copy = copied;
+            click = Some(TreeClick::Copy(picked.clone()));
         }
         if crate::ui::chrome::icon_button(ui, "import", t!("tool_table.import_dots")).clicked() {
             do_import = true;
@@ -649,22 +658,34 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
             egui::vec2(tree_w, full_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.tool_table.search)
+                        .hint_text(t!("tool_table.search"))
+                        .desired_width(tree_w - 12.0),
+                )
+                .on_hover_text(t!("tool_table.search_hint"));
+                let note = if picked.len() > 1 { t!("tool_table.n_picked", n = picked.len()) } else { t!("tool_table.pick_hint").into() };
+                ui.add(egui::Label::new(egui::RichText::new(note).small().weak()).truncate()).on_hover_text(t!("tool_table.pick_hint_long"));
                 egui::ScrollArea::both()
                     .id_salt("tt_tree")
                     .auto_shrink([false, false])
-                    .max_height(full_h)
+                    .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        let reveal = std::mem::take(&mut state.tool_table.reveal);
-                        match paint_tree(ui, &tools_snapshot, next_pick, reveal) {
-                            Some(TreeClick::Pick(i)) => (next_pick, next_kind) = (i, None),
-                            Some(TreeClick::New(work, ki)) => {
-                                state.tool_table.edit_work = work;
-                                (next_pick, next_kind) = (tools_snapshot.len(), Some(ki));
-                            }
-                            Some(TreeClick::Copy(n)) => do_copy = Some(n),
-                            Some(TreeClick::Available(n, on)) => do_available = Some((n, on)),
-                            None => {}
+                        let mut tree = Tree {
+                            picked: &picked,
+                            shown: tools_snapshot.get(state.tool_table.pick),
+                            reveal: std::mem::take(&mut state.tool_table.reveal),
+                            searching: !state.tool_table.search.trim().is_empty(),
+                            order: Vec::new(),
+                            click: None,
+                        };
+                        let words: Vec<String> = state.tool_table.search.split_whitespace().map(str::to_lowercase).collect();
+                        let tools: Vec<&LibraryTool> = tools_snapshot.iter().filter(|t| is_found(t, &words)).collect();
+                        tree.paint(ui, &tools);
+                        if let Some(TreeClick::Range(to)) = tree.click {
+                            tree.click = Some(range_click(&tree.order, tree.shown.map(|t| t.number), to));
                         }
+                        click = tree.click.or(click.take());
                     });
             },
         );
@@ -683,14 +704,6 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .auto_shrink([false, false])
                     .max_height(full_h)
                     .show(ui, |ui| {
-                if next_pick != state.tool_table.pick || next_kind.is_some() {
-                    state.tool_table.pick = next_pick;
-                    if let Some(k) = next_kind {
-                        state.tool_table.new_kind = k;
-                    }
-                    reload_editor(state);
-                }
-
                 ui.horizontal(|ui| {
                     state.tool_table.material = state.cam.library_material;
                     ui.label(t!("tool_table.material")).on_hover_text(t!("tool_table.material_hint"));
@@ -732,23 +745,30 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                 })
                                 .response
                                 .on_hover_text(t!("tool_table.kind_hint"));
+                            if state.tool_table.edit_own {
+                                ui.checkbox(&mut state.tool_table.edit_available, t!("tool_table.available"))
+                                    .on_hover_text(t!("tool_table.available_hint"));
+                            } else {
+                                ui.label(egui::RichText::new(t!("tool_table.standard")).small().weak());
+                            }
                         });
                         ui.horizontal(|ui| {
                             ui.label(t!("tool_table.work")).on_hover_text(t!("tool_table.work_hint"));
                             egui::ComboBox::from_id_salt("tt_work")
                                 .selected_text(state.tool_table.edit_work.label())
                                 .show_ui(ui, |ui| {
-                                    for w in ToolWork::ALL {
+                                    for w in ToolWork::list() {
                                         ui.selectable_value(&mut state.tool_table.edit_work, w, w.label());
                                     }
                                 })
                                 .response
                                 .on_hover_text(t!("tool_table.work_hint"));
-                            if state.tool_table.edit_own {
-                                ui.checkbox(&mut state.tool_table.edit_available, t!("tool_table.available"))
-                                    .on_hover_text(t!("tool_table.available_hint"));
-                            } else {
-                                ui.label(egui::RichText::new(t!("tool_table.standard")).small().weak());
+                            if ui.button(t!("own_material.open")).on_hover_text(t!("own_material.open_hint")).clicked() {
+                                let now = match state.tool_table.edit_work {
+                                    ToolWork::Own(id) => Material::Own(id),
+                                    _ => state.cam.library_material.base(),
+                                };
+                                crate::ui::own_materials::open(state, crate::ui::own_materials::For::Tool, now);
                             }
                         });
                         ui.horizontal(|ui| {
@@ -1054,32 +1074,13 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     }
                 }
 
-                if state.tool_table.confirm_delete {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(220, 120, 40),
-                        t!("tool_table.confirm_delete"),
-                    );
-                }
-
                                 });
 },
         );
     });
 
-    if next_pick != state.tool_table.pick && next_kind.is_none() && !do_apply {
-        // tree selection without form rebuild handled above
-    }
-    state.tool_table.pick = next_pick;
-    if let Some(k) = next_kind {
-        state.tool_table.new_kind = k;
-        reload_editor(state);
-    }
-
-    if let Some(n) = do_copy {
-        copy_to_own(state, n);
-    }
-    if let Some((n, on)) = do_available {
-        set_available(state, n, on);
+    if let Some(c) = click {
+        take_click(state, c);
     }
 
     if do_import {
@@ -1101,17 +1102,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     if do_delete {
         if state.tool_table.confirm_delete {
-            if state.tool_table.pick < state.cam.tool_library.tools.len() {
-                let n = state.cam.tool_library.tools[state.tool_table.pick].number;
-                let _ = state.cam.tool_library.remove(n);
-                let _ = state.cam.save_tool_library();
-                sync_tools(state);
-                state.meshes_dirty = true;
-                state.tool_table.pick = 0;
-                reload_editor(state);
-                state.status = t!("tool_table.removed", n = n);
-            }
-            state.tool_table.confirm_delete = false;
+            delete_tools(state, &picked);
         } else {
             state.tool_table.confirm_delete = true;
         }
@@ -1305,135 +1296,406 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
     })
 }
 
-/// „Nach Eigene kopieren“: the copy is picked, the table saved.
-fn copy_to_own(state: &mut AppState, number: u32) {
-    match state.cam.tool_library.copy_to_own(number) {
-        Ok(n) => {
-            state.tool_table.pick = state.cam.tool_library.tools.iter().position(|t| t.number == n).unwrap_or(0);
-            state.tool_table.reveal = true;
-            let saved = state.cam.save_tool_library();
-            sync_tools(state);
-            state.meshes_dirty = true;
-            reload_editor(state);
-            state.status = match saved {
-                Ok(()) => t!("tool_table.copied", from = number, to = n),
-                Err(e) => t!("tool_table.not_saved", error = e),
-            };
-        }
-        Err(e) => state.status = t!("tool_table.tool_error", error = e),
+/// The tools picked in the tree, by number: several with Ctrl / Shift, else
+/// the one shown in the editor.
+fn selection(state: &AppState) -> Vec<u32> {
+    let tools = &state.cam.tool_library.tools;
+    let Some(shown) = tools.get(state.tool_table.pick) else { return Vec::new() };
+    let several = &state.tool_table.selected;
+    if !several.contains(&shown.number) {
+        return vec![shown.number];
+    }
+    tools.iter().map(|t| t.number).filter(|n| several.contains(n)).collect()
+}
+
+/// Shows tool `number` in the editor.
+fn show_tool(state: &mut AppState, number: u32) {
+    if let Some(i) = state.cam.tool_library.tools.iter().position(|t| t.number == number) {
+        state.tool_table.pick = i;
+        reload_editor(state);
     }
 }
 
-/// The tick of an own tool: whether it is there. Saved at once; what is being
+/// The editor holds values the table does not have yet.
+fn has_edits(state: &AppState) -> bool {
+    let (tt, lib) = (&state.tool_table, &state.cam.tool_library);
+    let mut fresh = tt.clone();
+    fresh.pick = match &tt.edit_base {
+        Some(b) => match lib.tools.iter().position(|t| t.number == b.number) {
+            Some(i) => i,
+            None => return false,
+        },
+        None if tt.pick >= lib.tools.len() => lib.tools.len(),
+        // Nothing was shown yet.
+        None => return false,
+    };
+    fresh.load_from_library(lib, tt.material);
+    build_preview_tool(tt).ok() != build_preview_tool(&fresh).ok()
+}
+
+/// Before another tool is shown: what was typed goes into the table. `false`:
+/// it does not fit — said, the tool stays; the next click drops it.
+fn keep_edits(state: &mut AppState) -> bool {
+    if !has_edits(state) || state.tool_table.drop_edits {
+        return true;
+    }
+    match apply_edits(state) {
+        Ok(msg) => {
+            state.cam.tool_library_unsaved = true;
+            sync_tools(state);
+            state.meshes_dirty = true;
+            reload_editor(state);
+            state.status = t!("tool_table.applied_unsaved", msg = msg);
+            true
+        }
+        Err(e) => {
+            state.tool_table.drop_edits = true;
+            state.status = t!("tool_table.edits_kept_back", error = e);
+            false
+        }
+    }
+}
+
+fn take_click(state: &mut AppState, click: TreeClick) {
+    let shown = state.cam.tool_library.tools.get(state.tool_table.pick).map(|t| t.number);
+    match click {
+        TreeClick::Pick(n) => {
+            if (shown == Some(n) && state.tool_table.selected.len() < 2) || !keep_edits(state) {
+                return;
+            }
+            state.tool_table.selected = [n].into();
+            show_tool(state, n);
+        }
+        TreeClick::Toggle(n) => {
+            let mut set: std::collections::BTreeSet<u32> = selection(state).into_iter().collect();
+            if !set.remove(&n) {
+                set.insert(n);
+            } else if set.is_empty() {
+                return;
+            }
+            let next = if set.contains(&n) { n } else { shown.filter(|s| set.contains(s)).or(set.first().copied()).unwrap_or(n) };
+            if shown != Some(next) {
+                if !keep_edits(state) {
+                    return;
+                }
+                show_tool(state, next);
+            }
+            state.tool_table.confirm_delete = false;
+            state.tool_table.selected = set;
+        }
+        TreeClick::Select(set) => {
+            let Some(first) = set.first().copied() else { return };
+            if !shown.is_some_and(|s| set.contains(&s)) {
+                if !keep_edits(state) {
+                    return;
+                }
+                show_tool(state, first);
+            }
+            state.tool_table.confirm_delete = false;
+            state.tool_table.selected = set.into_iter().collect();
+        }
+        // Turned into `Select` where the order of the tree is known.
+        TreeClick::Range(_) => {}
+        TreeClick::New(work, kind) => {
+            if !keep_edits(state) {
+                return;
+            }
+            state.tool_table.selected.clear();
+            state.tool_table.pick = state.cam.tool_library.tools.len();
+            state.tool_table.new_kind = kind;
+            reload_editor(state);
+            state.tool_table.edit_work = work;
+        }
+        TreeClick::Copy(numbers) => {
+            if keep_edits(state) {
+                copy_to_own(state, &numbers);
+            }
+        }
+        TreeClick::Available(numbers, on) => set_available(state, &numbers, on),
+        TreeClick::Delete(numbers) => {
+            take_click(state, TreeClick::Select(numbers.clone()));
+            // Asked for once more on the button.
+            if selection(state) == numbers {
+                state.tool_table.confirm_delete = true;
+                state.status = t!("tool_table.confirm_delete").into();
+            }
+        }
+    }
+}
+
+/// „Nach Eigene kopieren“: the copies are picked, the table saved. Of
+/// several, those that are own ones already are left out.
+fn copy_to_own(state: &mut AppState, numbers: &[u32]) {
+    let lib = &mut state.cam.tool_library;
+    let (mut made, mut there, mut why) = (Vec::new(), 0, None);
+    for &n in numbers {
+        let Some(t) = lib.find(n) else { continue };
+        if numbers.len() > 1 {
+            if t.kind == ToolKind::PlasmaTorch {
+                continue;
+            }
+            let same = |o: &LibraryTool| o.own && o.name == t.name && o.product_id == t.product_id && o.kind == t.kind && o.diameter == t.diameter;
+            if lib.tools.iter().any(same) {
+                there += 1;
+                continue;
+            }
+        }
+        match lib.copy_to_own(n) {
+            Ok(to) => made.push((n, to)),
+            Err(e) => {
+                why = Some(e);
+                break;
+            }
+        }
+    }
+    let mut msg = match made[..] {
+        [(from, to)] => t!("tool_table.copied", from = from, to = to),
+        _ => t!("tool_table.copied_n", n = made.len()),
+    };
+    if there > 0 {
+        msg = format!("{msg} · {}", t!("tool_table.already_own", n = there));
+    }
+    if let Some(e) = why {
+        msg = format!("{msg} · {e}");
+    }
+    if let Some((_, first)) = made.first().copied() {
+        if let Err(e) = state.cam.save_tool_library() {
+            msg = t!("tool_table.not_saved", error = e);
+        }
+        sync_tools(state);
+        state.meshes_dirty = true;
+        state.tool_table.selected = made.iter().map(|m| m.1).collect();
+        state.tool_table.reveal = true;
+        show_tool(state, first);
+    }
+    state.status = msg;
+}
+
+/// The tick of own tools: whether they are there. Saved at once; what is being
 /// typed in the editor stays.
-fn set_available(state: &mut AppState, number: u32, on: bool) {
-    let Some(t) = state.cam.tool_library.find_mut(number).filter(|t| t.own) else { return };
-    t.available = on;
-    if let Some(b) = state.tool_table.edit_base.as_mut().filter(|b| b.number == number) {
+fn set_available(state: &mut AppState, numbers: &[u32], on: bool) {
+    let mut set = Vec::new();
+    for t in state.cam.tool_library.tools.iter_mut().filter(|t| t.own && numbers.contains(&t.number)) {
+        t.available = on;
+        set.push(t.number);
+    }
+    let Some(first) = set.first().copied() else { return };
+    if let Some(b) = state.tool_table.edit_base.as_mut().filter(|b| set.contains(&b.number)) {
         b.available = on;
         state.tool_table.edit_available = on;
     }
     state.status = match state.cam.save_tool_library() {
-        Ok(()) if on => t!("tool_table.now_available", n = number),
-        Ok(()) => t!("tool_table.now_missing", n = number),
         Err(e) => t!("tool_table.not_saved", error = e),
+        Ok(()) if set.len() > 1 && on => t!("tool_table.now_available_n", n = set.len()),
+        Ok(()) if set.len() > 1 => t!("tool_table.now_missing_n", n = set.len()),
+        Ok(()) if on => t!("tool_table.now_available", n = first),
+        Ok(()) => t!("tool_table.now_missing", n = first),
     };
 }
 
-/// What was clicked in the tree.
+/// Removes tools; those an operation of the plan cuts with stay.
+fn delete_tools(state: &mut AppState, numbers: &[u32]) {
+    let planned = |n: u32| state.cam_engine.operations.iter().any(|o| o.tool_id.is_some_and(|t| t.0 == u64::from(n)));
+    let (stay, go): (Vec<u32>, Vec<u32>) = numbers.iter().copied().partition(|n| planned(*n));
+    for n in &go {
+        let _ = state.cam.tool_library.remove(*n);
+    }
+    let mut msg = match go[..] {
+        [] => String::new(),
+        [n] => t!("tool_table.removed", n = n),
+        _ => t!("tool_table.removed_n", n = go.len()),
+    };
+    if !go.is_empty() {
+        if let Err(e) = state.cam.save_tool_library() {
+            msg = t!("tool_table.not_saved", error = e);
+        }
+        sync_tools(state);
+        state.meshes_dirty = true;
+        state.tool_table.selected.clear();
+        state.tool_table.pick = 0;
+        reload_editor(state);
+    }
+    if !stay.is_empty() {
+        let list = stay.iter().map(|n| format!("T{n}")).collect::<Vec<_>>().join(", ");
+        let kept = t!("tool_table.stays_in_plan", list = list);
+        msg = if msg.is_empty() { kept } else { format!("{msg} · {kept}") };
+    }
+    state.tool_table.confirm_delete = false;
+    state.status = msg;
+}
+
+/// What was clicked in the tree; tools by their numbers.
+#[derive(Debug, Clone, PartialEq)]
 enum TreeClick {
-    Pick(usize),
+    Pick(u32),
+    /// Ctrl: into the selection or out of it.
+    Toggle(u32),
+    /// Shift: from the shown one to this.
+    Range(u32),
+    Select(Vec<u32>),
     New(ToolWork, usize),
-    Copy(u32),
-    Available(u32, bool),
+    Copy(Vec<u32>),
+    Available(Vec<u32>, bool),
+    Delete(Vec<u32>),
+}
+
+/// Shift click: all between, as the tree shows them.
+fn range_click(order: &[u32], from: Option<u32>, to: u32) -> TreeClick {
+    let at = |n: u32| order.iter().position(|o| *o == n);
+    match (from.and_then(at), at(to)) {
+        (Some(a), Some(b)) => TreeClick::Select(order[a.min(b)..=a.max(b)].to_vec()),
+        _ => TreeClick::Pick(to),
+    }
+}
+
+/// Every word stands in what the tree says of the tool.
+fn is_found(t: &LibraryTool, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let d = crate::cam::tool_library::trim_float(t.diameter);
+    let text = format!("t{} ø{d} d{d} {} {} {} {} {}", t.number, t.name, t.vendor, t.product_id, Section::of(t).label(), t.work_material().label()).to_lowercase();
+    words.iter().all(|w| text.contains(w.as_str()))
 }
 
 /// Two trees, „Eigene“ and „Standard“: work material, then kind of tool.
 /// Only folders with something in them.
-fn paint_tree(ui: &mut egui::Ui, tools: &[LibraryTool], pick: usize, reveal: bool) -> Option<TreeClick> {
-    let mut click = None;
-    let shown = tools.get(pick);
-    for own in [true, false] {
-        let of_tree: Vec<(usize, &LibraryTool)> = tools.iter().enumerate().filter(|(_, t)| t.own == own).collect();
-        let title = if own { t!("tool_table.own") } else { t!("tool_table.standard") };
-        let here = |t: &LibraryTool| t.own == own;
-        egui::CollapsingHeader::new(egui::RichText::new(format!("{title} ({})", of_tree.len())).strong())
-            .id_salt(("tt_tree", own))
-            .default_open(true)
-            .open((reveal && shown.is_some_and(here)).then_some(true))
-            .show(ui, |ui| {
-                if own && of_tree.is_empty() {
+struct Tree<'a> {
+    picked: &'a [u32],
+    /// The tool in the editor.
+    shown: Option<&'a LibraryTool>,
+    /// Open the folders down to it.
+    reveal: bool,
+    /// All folders open (apart from how they are without a search).
+    searching: bool,
+    /// The tools seen, from top to bottom.
+    order: Vec<u32>,
+    click: Option<TreeClick>,
+}
+
+impl Tree<'_> {
+    fn folder(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: egui::RichText,
+        id: impl std::hash::Hash,
+        open: bool,
+        tools: &[&LibraryTool],
+        paint: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        let holds = self.shown.is_some_and(|s| tools.iter().any(|t| t.number == s.number));
+        let r = egui::CollapsingHeader::new(title)
+            .id_salt((id, self.searching))
+            .default_open(open || self.searching)
+            .open((self.reveal && holds).then_some(true))
+            .show(ui, |ui| paint(self, ui));
+        if !tools.is_empty() {
+            let own = tools[0].own;
+            r.header_response.context_menu(|ui| self.menu(ui, own, tools.iter().map(|t| t.number).collect(), true));
+        }
+    }
+
+    /// Right mouse button: on a folder all in it, on a tool the selection it
+    /// belongs to.
+    fn menu(&mut self, ui: &mut egui::Ui, own: bool, numbers: Vec<u32>, folder: bool) {
+        let n = numbers.len();
+        let mut entry = |ui: &mut egui::Ui, text: &str, click: TreeClick| {
+            if ui.button(text).clicked() {
+                self.click = Some(click);
+                ui.close_menu();
+            }
+        };
+        if folder {
+            entry(ui, &t!("tool_table.select_n", n = n), TreeClick::Select(numbers.clone()));
+        }
+        if !own || !folder {
+            let text = if n > 1 { t!("tool_table.copy_n_to_own", n = n) } else { t!("tool_table.copy_to_own").into() };
+            entry(ui, &text, TreeClick::Copy(numbers.clone()));
+        }
+        if own {
+            entry(ui, t!("tool_table.available"), TreeClick::Available(numbers.clone(), true));
+            entry(ui, t!("tool_table.not_available"), TreeClick::Available(numbers.clone(), false));
+        }
+        entry(ui, &t!("tool_table.delete_n", n = n), TreeClick::Delete(numbers));
+    }
+
+    fn paint(&mut self, ui: &mut egui::Ui, tools: &[&LibraryTool]) {
+        if self.searching && tools.is_empty() {
+            ui.label(egui::RichText::new(t!("tool_table.nothing_found")).weak());
+            return;
+        }
+        for own in [true, false] {
+            let of_tree: Vec<&LibraryTool> = tools.iter().copied().filter(|t| t.own == own).collect();
+            let title = if own { t!("tool_table.own") } else { t!("tool_table.standard") };
+            let title = egui::RichText::new(format!("{title} ({})", of_tree.len())).strong();
+            self.folder(ui, title, ("tt_tree", own), true, &of_tree, |tree, ui| {
+                if own && of_tree.is_empty() && !tree.searching {
                     ui.label(egui::RichText::new(t!("tool_table.own_empty")).small().weak());
                 }
-                for work in ToolWork::ALL {
-                    let of_work: Vec<_> = of_tree.iter().filter(|(_, t)| t.work_material() == work).collect();
+                for work in ToolWork::list() {
+                    let of_work: Vec<&LibraryTool> = of_tree.iter().copied().filter(|t| t.work_material() == work).collect();
                     if of_work.is_empty() {
                         continue;
                     }
-                    let here = |t: &LibraryTool| t.own == own && t.work_material() == work;
-                    egui::CollapsingHeader::new(format!("{} ({})", work.label(), of_work.len()))
-                        .id_salt(("tt_work", own, work))
-                        .default_open(false)
-                        .open((reveal && shown.is_some_and(here)).then_some(true))
-                        .show(ui, |ui| {
-                            for (ki, section) in Section::all().enumerate() {
-                                let of_kind: Vec<_> = of_work.iter().filter(|(_, t)| Section::of(t) == section).collect();
-                                if of_kind.is_empty() {
-                                    continue;
-                                }
-                                let here = |t: &LibraryTool| here(t) && Section::of(t) == section;
-                                egui::CollapsingHeader::new(format!("{} ({})", section.label(), of_kind.len()))
-                                    .id_salt(("tt_kind", own, work, ki))
-                                    .default_open(true)
-                                    .open((reveal && shown.is_some_and(here)).then_some(true))
-                                    .show(ui, |ui| {
-                                        for (i, tool) in of_kind {
-                                            if let Some(c) = paint_leaf(ui, *i, tool, *i == pick, reveal) {
-                                                click = Some(c);
-                                            }
-                                        }
-                                        if own && ui.selectable_label(false, t!("tool_table.new")).clicked() {
-                                            click = Some(TreeClick::New(work, ki));
-                                        }
-                                    });
+                    let title = format!("{} ({})", work.label(), of_work.len());
+                    tree.folder(ui, title.into(), ("tt_work", own, work), false, &of_work, |tree, ui| {
+                        for (ki, section) in Section::all().enumerate() {
+                            let of_kind: Vec<&LibraryTool> = of_work.iter().copied().filter(|t| Section::of(t) == section).collect();
+                            if of_kind.is_empty() {
+                                continue;
                             }
-                        });
+                            let title = format!("{} ({})", section.label(), of_kind.len());
+                            tree.folder(ui, title.into(), ("tt_kind", own, work, ki), true, &of_kind, |tree, ui| {
+                                for tool in &of_kind {
+                                    tree.leaf(ui, tool);
+                                }
+                                if own && ui.selectable_label(false, t!("tool_table.new")).clicked() {
+                                    tree.click = Some(TreeClick::New(work, ki));
+                                }
+                            });
+                        }
+                    });
                 }
             });
+        }
     }
-    click
-}
 
-fn paint_leaf(ui: &mut egui::Ui, i: usize, tool: &LibraryTool, selected: bool, reveal: bool) -> Option<TreeClick> {
-    let mut click = None;
-    ui.horizontal(|ui| {
-        if tool.own {
-            let mut on = tool.available;
-            if ui.checkbox(&mut on, "").on_hover_text(t!("tool_table.available_hint")).changed() {
-                click = Some(TreeClick::Available(tool.number, on));
-            }
-        }
-        let mut text = egui::RichText::new(format!("T{} · Ø{} · {}", tool.number, crate::cam::tool_library::trim_float(tool.diameter), tool.name));
-        if tool.own && !tool.available {
-            text = text.weak();
-        }
-        let r = ui.selectable_label(selected, text).on_hover_text(&tool.name);
-        if selected && reveal {
-            r.scroll_to_me(Some(egui::Align::Center));
-        }
-        if r.clicked() {
-            click = Some(TreeClick::Pick(i));
-        }
-        if tool.kind != ToolKind::PlasmaTorch {
-            r.context_menu(|ui| {
-                if ui.button(t!("tool_table.copy_to_own")).clicked() {
-                    click = Some(TreeClick::Copy(tool.number));
-                    ui.close_menu();
+    fn leaf(&mut self, ui: &mut egui::Ui, tool: &LibraryTool) {
+        let n = tool.number;
+        self.order.push(n);
+        let selected = self.picked.contains(&n);
+        // What is done to one of the selection is done to all of it.
+        let with = if selected { self.picked.to_vec() } else { vec![n] };
+        ui.horizontal(|ui| {
+            if tool.own {
+                let mut on = tool.available;
+                if ui.checkbox(&mut on, "").on_hover_text(t!("tool_table.available_hint")).changed() {
+                    self.click = Some(TreeClick::Available(with.clone(), on));
                 }
-            });
-        }
-    });
-    click
+            }
+            let mut text = egui::RichText::new(format!("T{n} · Ø{} · {}", crate::cam::tool_library::trim_float(tool.diameter), tool.name));
+            if tool.own && !tool.available {
+                text = text.weak();
+            }
+            let r = ui.selectable_label(selected, text).on_hover_text(&tool.name);
+            if self.reveal && self.shown.is_some_and(|s| s.number == n) {
+                r.scroll_to_me(Some(egui::Align::Center));
+            }
+            if r.clicked() {
+                let m = ui.input(|i| i.modifiers);
+                self.click = Some(if m.shift {
+                    TreeClick::Range(n)
+                } else if m.command {
+                    TreeClick::Toggle(n)
+                } else {
+                    TreeClick::Pick(n)
+                });
+            }
+            if tool.kind != ToolKind::PlasmaTorch {
+                r.context_menu(|ui| self.menu(ui, tool.own, with, false));
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1622,7 +1884,7 @@ mod tests {
         assert!(!serde_json::to_string(&lib.tools[0]).unwrap().contains("available"));
 
         sync_tools(&mut s);
-        copy_to_own(&mut s, 1);
+        copy_to_own(&mut s, &[1]);
         let own: Vec<_> = s.cam.tool_library.tools.iter().filter(|t| t.own).cloned().collect();
         assert_eq!((own.len(), own[0].available), (1, true), "{}", s.status);
         assert!(own[0].number > 3, "a free number");
@@ -1656,15 +1918,101 @@ mod tests {
         s.tool_table.edit_number = "3".into();
         assert!(apply_edits(&mut s).is_err());
         // Ticked off and saved: read back the same.
-        set_available(&mut s, 2, false);
+        set_available(&mut s, &[2], false);
         assert_eq!(s.cam.tool_library.numbers_at_hand(), Some(Default::default()));
         let dir = tempfile::tempdir().unwrap();
         s.cam.tool_library.save_to_path(&dir.path().join("t.json")).unwrap();
         let back = crate::cam::tool_library::ToolLibrary::load_from_path(&dir.path().join("t.json")).unwrap();
         assert_eq!(back.tools, s.cam.tool_library.tools);
         // The standard one cannot be ticked.
-        set_available(&mut s, 1, false);
+        set_available(&mut s, &[1], false);
         assert!(s.cam.tool_library.find(1).unwrap().available);
+    }
+
+    /// 2026-12-31: several tools at once (Ctrl, Shift, whole folders), what is
+    /// typed is not lost, tools of the plan are not deleted.
+    #[test]
+    fn several_tools_at_once() {
+        let mut s = AppState::new();
+        let named = |n: u32, name: &str| -> LibraryTool {
+            serde_json::from_value(serde_json::json!({ "number": n, "name": name, "kind": "end_mill", "diameter": 6.0 })).unwrap()
+        };
+        s.cam.tool_library = Default::default();
+        s.cam.tool_library.tools = (1..=6).map(|n| named(n, &format!("Fräser {n} für Holz"))).collect();
+        sync_tools(&mut s);
+        show_tool(&mut s, 1);
+        take_click(&mut s, TreeClick::Pick(2));
+        assert_eq!(selection(&s), [2]);
+        take_click(&mut s, TreeClick::Toggle(4));
+        assert_eq!(selection(&s), [2, 4]);
+        take_click(&mut s, TreeClick::Toggle(4));
+        assert_eq!(selection(&s), [2]);
+        take_click(&mut s, range_click(&[1, 2, 3, 4, 5, 6], Some(2), 5));
+        assert_eq!(selection(&s), [2, 3, 4, 5]);
+        // Copied together, picked, and not a second time.
+        let own = |s: &AppState| s.cam.tool_library.tools.iter().filter(|t| t.own).map(|t| t.number).collect::<Vec<_>>();
+        let sel = selection(&s);
+        take_click(&mut s, TreeClick::Copy(sel));
+        assert_eq!((own(&s).len(), selection(&s)), (4, own(&s)), "{}", s.status);
+        take_click(&mut s, TreeClick::Copy((1..=6).collect()));
+        assert_eq!(own(&s).len(), 6, "{}", s.status);
+        // One tick for all of them.
+        let all = own(&s);
+        take_click(&mut s, TreeClick::Available(all.clone(), false));
+        assert_eq!(s.cam.tool_library.numbers_at_hand(), Some(Default::default()));
+
+        // Typed, then another tool clicked: taken over.
+        take_click(&mut s, TreeClick::Pick(1));
+        s.tool_table.edit_stickout = 33.0;
+        take_click(&mut s, TreeClick::Pick(2));
+        assert_eq!(s.cam.tool_library.find(1).unwrap().stickout, 33.0);
+        assert!(s.cam.tool_library_unsaved && selection(&s) == [2]);
+        // Impossible: said and kept, a second click drops it.
+        s.tool_table.edit_name.clear();
+        take_click(&mut s, TreeClick::Pick(3));
+        assert_eq!(selection(&s), [2], "{}", s.status);
+        take_click(&mut s, TreeClick::Pick(3));
+        assert_eq!(selection(&s), [3]);
+        assert!(!s.cam.tool_library.find(2).unwrap().name.is_empty());
+
+        // Deleted together, the one of the plan stays.
+        let mut op = crate::cam::operations::defaults_for_kind(crate::scene::object_id::OperationId(7), crate::scene::object_id::FeatureId(1), crate::cam::OperationKind::PocketMilling);
+        op.tool_id = Some(crate::scene::object_id::ToolId(2));
+        s.cam_engine.operations.push(op);
+        take_click(&mut s, TreeClick::Delete(vec![1, 2, 3]));
+        assert!(s.tool_table.confirm_delete && s.cam.tool_library.find(1).is_some());
+        let sel = selection(&s);
+        delete_tools(&mut s, &sel);
+        assert!(s.cam.tool_library.find(1).is_none() && s.cam.tool_library.find(3).is_none());
+        assert!(s.cam.tool_library.find(2).is_some(), "{}", s.status);
+
+        // In the window: search, then Ctrl on two of them.
+        s.tool_table.open = true;
+        s.tool_table.search = "holz t4".into();
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let frame = |s: &mut AppState, events: Vec<egui::Event>, modifiers: egui::Modifiers| {
+            texts(&ctx.run(egui::RawInput { screen_rect: Some(screen), events, modifiers, ..Default::default() }, |ctx| show(ctx, s)).shapes)
+        };
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            seen = frame(&mut s, vec![], Default::default());
+        }
+        let leaf = |seen: &[(String, egui::Rect)], n: u32| seen.iter().find(|x| x.0.starts_with(&format!("T{n} · "))).map(|x| x.1.left_center() + egui::vec2(4.0, 0.0));
+        assert!(leaf(&seen, 4).is_some() && leaf(&seen, 5).is_none(), "{seen:?}");
+        s.tool_table.search = "holz".into();
+        for _ in 0..8 {
+            seen = frame(&mut s, vec![], Default::default());
+        }
+        for (n, modifiers) in [(4, egui::Modifiers::NONE), (6, egui::Modifiers::COMMAND)] {
+            let pos = leaf(&seen, n).unwrap_or_else(|| panic!("T{n}: {seen:?}"));
+            for pressed in [true, false] {
+                let ev = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+                frame(&mut s, vec![egui::Event::PointerMoved(pos), ev], modifiers);
+            }
+        }
+        assert_eq!(selection(&s), [4, 6]);
     }
 
     #[test]

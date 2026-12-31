@@ -928,17 +928,26 @@ Beide sind zuerst nach dem Werkstoff geordnet, für den das Werkzeug gedacht ist
 und dann nach der Art. Werkzeuge für mehrere Werkstoffe stehen unter
 **Alle Werkstoffe**. Mit **Für Werkstoff** ordnest du ein Werkzeug anders ein.
 
+Mehrere Werkzeuge auf einmal:
+
+- **Strg** + Klick nimmt einzelne dazu, **Umschalt** + Klick alle dazwischen.
+- Ein Rechtsklick auf einen Ordner gilt für alle Werkzeuge darin.
+- Kopieren, Löschen und das Häkchen **Vorhanden** gelten für alle ausgewählten.
+- Das Suchfeld über den Bäumen nimmt mehrere Wörter, z. B. „holz 6“.
+
 So legst du deine Werkzeuge an:
 
-1. Klicke unter **Standard** ein Werkzeug an und wähle **Nach Eigene
-   kopieren**, auch mit der rechten Maustaste. Mit **Hinzufügen** legst du ein
-   ganz neues an.
+1. Wähle unter **Standard** deine Werkzeuge aus und klicke auf **Nach Eigene
+   kopieren**. Mit **Hinzufügen** legst du ein ganz neues an.
 2. Prüfe Durchmesser, Schneidenlänge und Auskragung aus dem Halter.
 3. Trage deine T-Nummer ein. Sie steht so im NC-Programm. Hat ein
    Standard-Werkzeug diese Nummer, bekommt es eine andere. Nummern von
    Werkzeugen, die im Plan benutzt werden, lassen sich nicht ändern.
 4. Klicke auf **Speichern**. Die Tabelle liegt in
    `~/.config/cambene/cam_tools.json`.
+
+Klickst du nach einer Änderung ein anderes Werkzeug an, bleibt die Änderung
+erhalten. In die Datei kommt sie mit **Speichern**.
 
 Das Häkchen vor einem eigenen Werkzeug heißt **Vorhanden**. Der Auto-Plan nimmt
 nur eigene Werkzeuge mit Häkchen. Fehlt ein passendes, meldet er es. Solange
@@ -950,6 +959,22 @@ kannst du jedes Werkzeug wählen.
 
 Mit dem Import übernimmst du Werkzeuge aus einer Fusion-360-Bibliothek. Der
 Dialog öffnet den Ordner `tools` des Datenordners.
+
+**Eigene Werkstoffe**
+
+Fehlt dein Werkstoff, legst du ihn selbst an. Den Knopf **Eigene…** gibt es im
+Rohteil-Fenster, oben in der Titelleiste beim Werkstoff und in der
+Werkzeugtabelle neben **Für Werkstoff**.
+
+1. Wähle unter **Ähnlich wie** den Werkstoff, der deinem am nächsten kommt. Von
+   ihm kommen die Startwerte und die Hinweise.
+2. Gib einen Namen ein, z. B. „Birke Multiplex“.
+3. Passe die Schnittwerte an und klicke auf **Speichern**.
+
+Der Werkstoff steht danach oben in der Liste und bekommt in der Werkzeugtabelle
+einen eigenen Ordner, sobald ein Werkzeug für ihn gedacht ist. Änderst du seine
+Werte, werden die Operationen des Werkstücks neu berechnet. In einer
+gespeicherten Projektdatei steht er mit drin.
 
 ### 6.3 Werkzeuglänge am Sensor messen
 

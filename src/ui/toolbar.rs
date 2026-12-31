@@ -27,6 +27,8 @@ enum TitlePick {
     Stock(crate::cam::tool_library::Material),
     /// Line of the plasma cut chart.
     PlasmaLine(usize),
+    /// Window „Eigene Werkstoffe“.
+    OwnMaterials,
 }
 
 /// The list under the material in the title bar: every workpiece material,
@@ -46,6 +48,9 @@ fn material_menu(ui: &mut egui::Ui, state: &AppState) -> Option<TitlePick> {
         return pick;
     }
     let mut m = state.cam.library_material;
+    if ui.button(t!("own_material.open")).on_hover_text(t!("own_material.open_hint")).clicked() {
+        return Some(TitlePick::OwnMaterials);
+    }
     egui::ScrollArea::vertical()
         .max_height(420.0)
         .show(ui, |ui| crate::ui::stock_dialog::material_list(ui, &mut m))
@@ -60,6 +65,7 @@ fn material_menu(ui: &mut egui::Ui, state: &AppState) -> Option<TitlePick> {
 /// line of the plasma cut chart (as under Setup → Plasma).
 fn apply_title_pick(state: &mut AppState, pick: TitlePick) {
     match pick {
+        TitlePick::OwnMaterials => crate::ui::own_materials::open(state, crate::ui::own_materials::For::Workpiece, state.cam.library_material),
         TitlePick::Stock(m) => {
             let n = state.undoable(crate::i18n::tr("toolbar.title_material_undo"), |s| s.set_workpiece_material(m));
             state.status = t!("toolbar.title_material_set", material = m.label(), n = n).into();
