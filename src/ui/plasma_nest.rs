@@ -541,7 +541,11 @@ mod tests {
         assert_eq!(g.matches("M3 $0 S1").count(), 5);
         // The unit of the milling program does not touch it: always mm.
         s.cam.tool_library.machine.nc_unit = crate::cam::nc_post::NcUnit::Inch;
-        assert_eq!(crate::app::commands::build_program(&mut s, false).unwrap(), g);
+        // Its first line has the time: the minute may change in between.
+        let body = |p: &str| p.split_once('\n').map(|(head, rest)| (head.starts_with("(Teil: "), rest.to_string()));
+        let again = crate::app::commands::build_program(&mut s, false).unwrap();
+        assert!(body(&g).is_some_and(|b| b.0));
+        assert_eq!(body(&again), body(&g));
         // The window with list and result draws, and asks for nothing by
         // itself; changing the sheet drops the result.
         w.open = true;
