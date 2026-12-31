@@ -429,7 +429,7 @@ mod tests {
     /// One tapping move as `format_prepared_export` writes it.
     fn text(f: f64) -> String {
         format!(
-            "( cam-develop export: t )\nG21 (mm)\nG90 (absolute)\n{PLANE_LINE}G94 G40 G80\nS320\nM3\nG0 X10.0000 Y5.0000 Z10.0000\nG0 X10.0000 Y5.0000 Z2.0000\nG1 X10.0000 Y5.0000 Z-15.0000 F{f:.3}\nM4\nG1 X10.0000 Y5.0000 Z2.0000\nM3\nG0 X10.0000 Y5.0000 Z10.0000\nM5\nM2\n"
+            "( CAMbene export: t )\nG21 (mm)\nG90 (absolute)\n{PLANE_LINE}G94 G40 G80\nS320\nM3\nG0 X10.0000 Y5.0000 Z10.0000\nG0 X10.0000 Y5.0000 Z2.0000\nG1 X10.0000 Y5.0000 Z-15.0000 F{f:.3}\nM4\nG1 X10.0000 Y5.0000 Z2.0000\nM3\nG0 X10.0000 Y5.0000 Z10.0000\nM5\nM2\n"
         )
     }
 
@@ -478,7 +478,7 @@ mod tests {
     }
 
     fn drill_text(moves: &str) -> String {
-        format!("( cam-develop export: d )\nG21 (mm)\nG90 (absolute)\n{PLANE_LINE}G94 G40 G80\nS3000\nM3\nG0 X10.0000 Y5.0000 Z10.0000\n{moves}M5\nM2\n")
+        format!("( CAMbene export: d )\nG21 (mm)\nG90 (absolute)\n{PLANE_LINE}G94 G40 G80\nS3000\nM3\nG0 X10.0000 Y5.0000 Z10.0000\n{moves}M5\nM2\n")
     }
 
     fn driller() -> LinuxCncPost {

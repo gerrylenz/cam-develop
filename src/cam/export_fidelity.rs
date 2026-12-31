@@ -920,7 +920,7 @@ pub fn comment_text(s: &str) -> String {
 pub fn format_prepared_export_gcode(prep: &PreparedExport) -> String {
     use crate::cam::toolpath::{CoolantState, ProgramStop, SpindleState};
     let mut out = String::new();
-    let _ = writeln!(out, "( cam-develop export: {} )", comment_text(prep.name()));
+    let _ = writeln!(out, "( CAMbene export: {} )", comment_text(prep.name()));
     out.push_str(&export_contract_comment());
     let frame = prep.frame();
     let ax = frame.tool_axis();

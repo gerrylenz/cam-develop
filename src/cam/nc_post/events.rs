@@ -14,9 +14,9 @@ use serde::Serialize;
 pub enum Event {
     /// `( … )`: a note for the operator (no effect).
     Comment { text: String, raw: String },
-    /// Start of an operation in a program (`(cam-develop section n: … )`).
+    /// Start of an operation in a program (`(CAMbene section n: … )`).
     Section { index: usize, title: String, raw: String },
-    /// Start of a released path (`( cam-develop export: … )`).
+    /// Start of a released path (`( CAMbene export: … )`).
     Operation { name: String, raw: String },
     /// `(MSG, …)` not followed by a tool-change stop.
     Message { text: String, raw: String },
@@ -194,7 +194,7 @@ pub fn parse(text: &str, clamp: &str, unclamp: &str) -> Result<Vec<Event>, Strin
             out.push(Event::Section { index, title: title.trim().into(), raw: r });
             continue;
         }
-        if let Some(name) = l.strip_prefix("( cam-develop export:") {
+        if let Some(name) = l.strip_prefix("( CAMbene export:") {
             moved = false;
             out.push(Event::Operation { name: name.trim_end_matches(')').trim().into(), raw: r });
             continue;

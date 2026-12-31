@@ -29,7 +29,7 @@ use glam::{DQuat, DVec3};
 use std::fmt::Write as _;
 
 /// Marker comment at the start of each section.
-pub const SECTION_MARK: &str = "(cam-develop section ";
+pub const SECTION_MARK: &str = "(CAMbene section ";
 
 /// One released operation.
 #[derive(Debug, Clone)]
@@ -121,7 +121,7 @@ pub fn compose_program(sections: &[ProgramSection], frame: &ProgramFrame) -> Res
         return Err(t!("nc.no_operation").into());
     }
     let mut out = String::new();
-    let _ = writeln!(out, "( cam-develop program: {} operations, LinuxCNC )", sections.len());
+    let _ = writeln!(out, "( CAMbene program: {} operations, LinuxCNC )", sections.len());
     let mut a_now: Option<f64> = None;
     // The axis is clamped (after a positioned move); unknown at the start.
     let mut clamped = false;
@@ -657,7 +657,7 @@ mod tests {
         ];
         let change = if m6 { format!("T{tool} M6\nG43 H{tool}\n") } else { "M0\n".into() };
         let text = format!(
-            "( cam-develop export: {title} )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\n{}\nG64 P0.0100 Q0\n{change}o100 if [#5422 LT 20.0000]\n  G0 Z20.0000\no100 endif\nG0 X{x0:.4} Y0.0000\nS10000\nM3\nG0 X{x0:.4} Y0.0000 Z5.0000\nG1 X{x0:.4} Y0.0000 Z-1.0000 F500.000\nG1 X{:.4} Y0.0000 Z-1.0000\nM5\nM2\n",
+            "( CAMbene export: {title} )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\n{}\nG64 P0.0100 Q0\n{change}o100 if [#5422 LT 20.0000]\n  G0 Z20.0000\no100 endif\nG0 X{x0:.4} Y0.0000\nS10000\nM3\nG0 X{x0:.4} Y0.0000 Z5.0000\nG1 X{x0:.4} Y0.0000 Z-1.0000 F500.000\nG1 X{:.4} Y0.0000 Z-1.0000\nM5\nM2\n",
             slot.label(),
             x0 + 10.0
         );
@@ -753,7 +753,7 @@ mod tests {
             ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(30.0)),
             ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(60.0)),
         ];
-        let text = "( cam-develop export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A30.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A60.000 F38.1\nG94\nM5\nM2\n".to_string();
+        let text = "( CAMbene export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A30.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A60.000 F38.1\nG94\nM5\nM2\n".to_string();
         let b = ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None };
         let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
         let secs = [a, b, c];
@@ -800,7 +800,7 @@ mod tests {
                 ToolpathPoint::xyz(DVec3::new(0.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(0.0)),
                 ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(deg)),
             ];
-            let text = format!("( cam-develop export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A{:.3} F38.1\nG94\nM5\nM2\n", -deg);
+            let text = format!("( CAMbene export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A{:.3} F38.1\nG94\nM5\nM2\n", -deg);
             ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None }
         };
         let at = |deg: f64| section("Fase", 5.0, WcsSlot::G54, Some(deg), 1, true);
@@ -832,7 +832,7 @@ mod tests {
             ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(200.0)),
             ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(400.0)),
         ];
-        let text = "( cam-develop export: Drehen )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A200.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A400.000 F38.1\nG94\nM5\nM2\n".to_string();
+        let text = "( CAMbene export: Drehen )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A200.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A400.000 F38.1\nG94\nM5\nM2\n".to_string();
         let b = ProgramSection { title: "Drehen".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None };
         let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
         let secs = [a, b, c];

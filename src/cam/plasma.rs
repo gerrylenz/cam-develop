@@ -2139,7 +2139,7 @@ pub fn qtplasmac_program(
         format!("X{} Y{}", f(q.x), f(q.y))
     };
     o += &format!("({})\n", sanitize(title));
-    o += &format!("(cam-develop Plasma - QtPlasmaC - {})\n", sanitize(&m.name));
+    o += &format!("(CAMbene Plasma - QtPlasmaC - {})\n", sanitize(&m.name));
     o += &format!(
         "(o=0, nu=1000000, na={}, ph={}, pd={}, ch={}, fr={}, kw={}{})\n",
         sanitize(&m.name).replace(',', " "),
@@ -2351,7 +2351,7 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
     let mut o = String::new();
     let say = |o: &mut String, s: &str| *o += &format!("({})\n", sanitize(s));
     say(&mut o, title);
-    say(&mut o, &format!("cam-develop Plasma - QtPlasmaC - {}", m.name));
+    say(&mut o, &format!("CAMbene Plasma - QtPlasmaC - {}", m.name));
     say(&mut o, &t!("plasma.nc_tube_mode"));
     say(&mut o, &t!("plasma.nc_tube_probe"));
     say(&mut o, &t!("plasma.nc_tube_dry_run"));

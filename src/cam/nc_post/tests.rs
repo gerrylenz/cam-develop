@@ -5,9 +5,9 @@ fn program(m6: bool) -> String {
     let change = if m6 { "(T3 Schaftfraeser 6)\nT3 M6\nG43 H3\n" } else { "(MSG, T3 Schaftfraeser 6: eingespannt und Z angetastet? Weiter mit Resume)\nM0\n" };
     format!(
         "(Datei: teil.step, Export 2026-12-19 10:00)\n\
-         ( cam-develop program: 1 operations, LinuxCNC )\n\
-         (cam-develop section 1: Tasche )\n\
-         ( cam-develop export: Tasche )\n\
+         ( CAMbene program: 1 operations, LinuxCNC )\n\
+         (CAMbene section 1: Tasche )\n\
+         ( CAMbene export: Tasche )\n\
          ( order: world->WCS->quantize to 4 decimals->G-code; max tip error 0.000087 mm )\n\
          ( no G2/G3; path blending limited by G64 P )\n\
          G21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\n{change}\
@@ -244,7 +244,7 @@ fn fanuc_writes_its_own_frame_points_and_g84() {
     let out = post(&f, &p, &info()).unwrap_or_else(|e| panic!("{e}"));
     assert!(out.starts_with("%\nO1000 (TEST)\n( DATEI: TEIL.STEP, EXPORT 2026-12-19 10:00 )\n"), "{out}");
     assert!(out.ends_with("G53 G0 Z0.0000\nM30\n%\n"), "{out}");
-    assert!(out.contains("( CAM-DEVELOP PROGRAM: 1 OPERATIONS, FANUC )"), "{out}");
+    assert!(out.contains("( CAMBENE PROGRAM: 1 OPERATIONS, FANUC )"), "{out}");
     assert!(out.contains("G54\n( T3 SCHAFTFRAESER 6 )\nT3 M6\nG43 H3\n") && out.contains("M3\nG4 X5.00\nM8\nG0 Z20.0000\nG0 X10.0000 Y5.0000\n"), "{out}");
     assert!(out.contains("G98 G81 X10.0000 Y5.0000 Z-8.0000 R0.5000\nG80\n"), "{out}");
     assert!(out.contains("M29 S12000\nG98 G84 X10.0000 Y5.0000 Z-6.0000 R20.0000 F15000.000000\nG80\nM3\n"), "{out}");
@@ -316,7 +316,7 @@ fn every_fanuc_setting_writes_a_checked_program() {
         }
         post(&f, &p, &haas_with(ProgramInfo { unit: NcUnit::Inch, ..base.clone() }, &set)).unwrap_or_else(|e| panic!("{set:?} inch: {e}"));
     }
-    assert!(!run(&[("notes", false.into())]).contains("CAM-DEVELOP PROGRAM"));
+    assert!(!run(&[("notes", false.into())]).contains("CAMBENE PROGRAM"));
     // All of them at once, and with mist.
     let all: Vec<(&str, serde_json::Value)> = vec![
         ("sequenceNumbers", "all".into()), ("spaces", false.into()), ("decimals", "3".into()), ("toolList", true.into()), ("notes", false.into()),
@@ -403,13 +403,13 @@ fn haas_plain(base: ProgramInfo) -> ProgramInfo {
 
 /// Two tools, the second taps; a third section goes on with tool 5.
 fn two_tools() -> (String, ProgramInfo) {
-    let head = "(cam-develop section 1: Tasche )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\n";
+    let head = "(CAMbene section 1: Tasche )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\n";
     let start = |n: u32| format!("G94 G40 G80\nS1000\nM3\nG4 P2.0\nM8\no{n} if [#5422 LT 20.0000]\n  G0 Z20.0000\no{n} endif\n");
     let text = format!(
         "{head}(T3 Fraeser)\nT3 M6\nG43 H3\n{}G0 X10.0000 Y5.0000\nG1 X10.0000 Y5.0000 Z-1.0000 F300.000\nG1 X30.0000 Y5.0000 Z-1.0000\n\
          G3 X20.0000 Y15.0000 Z-1.0000 I-10.0000 J0.0000\nG0 X20.0000 Y15.0000 Z20.0000\nM5\nM9\nG53 G0 Z0.0000\n\
-         (cam-develop section 2: Gewinde )\n(T5 Bohrer)\nT5 M6\nG43 H5\n{}G0 X12.0000 Y5.0000\nF1250.000\nG33.1 X12.0000 Y5.0000 Z-6.0000 K1.2500\n\
-         M5\nM9\nG53 G0 Z0.0000\n(cam-develop section 3: Rest )\n{}G0 X14.0000 Y5.0000\nG1 X14.0000 Y5.0000 Z-2.0000 F200.000\nG0 X14.0000 Y5.0000 Z20.0000\n\
+         (CAMbene section 2: Gewinde )\n(T5 Bohrer)\nT5 M6\nG43 H5\n{}G0 X12.0000 Y5.0000\nF1250.000\nG33.1 X12.0000 Y5.0000 Z-6.0000 K1.2500\n\
+         M5\nM9\nG53 G0 Z0.0000\n(CAMbene section 3: Rest )\n{}G0 X14.0000 Y5.0000\nG1 X14.0000 Y5.0000 Z-2.0000 F200.000\nG0 X14.0000 Y5.0000 Z20.0000\n\
          M5\nM9\nG53 G0 Z0.0000\nM2\n",
         start(100),
         start(101),
@@ -619,7 +619,7 @@ fn uccnc_writes_milliseconds_one_word_lines_and_keeps_the_taps() {
                  G93\nG1 X11.0000 Y5.0000 Z20.0000 A10.000 F12.500\nG94\nM5\nM9\n";
     let p = program(true).replace("G54\n", "G54\nM65 P0\nG0 A90.000\nM64 P0\n").replace("M5\nM9\n", extra);
     let out = post(&u, &p, &info()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(out.contains("( cam-develop program: 1 operations, UCCNC )") && out.contains("G64 from the UCCNC settings"), "{out}");
+    assert!(out.contains("( CAMbene program: 1 operations, UCCNC )") && out.contains("G64 from the UCCNC settings"), "{out}");
     assert!(out.contains("G54\nM65 P0\nG0 A90.000\nM64 P0\nG64\n( T3 Schaftfraeser 6 )\nT3\nM6\nG43 H3\nG94\nG40\nG80\nS12000\nM3\nG4 P5000\nM8\nG0 Z20.0000\n"), "{out}");
     assert!(out.contains("G98 G81 X10.0000 Y5.0000 Z-8.0000 R0.5000\nG80\n") && out.contains("G33.1 X10.0000 Y5.0000 Z-6.0000 K1.2500\nM49\n"), "{out}");
     assert!(out.contains("M48\nG93\nG1 X11.0000 Y5.0000 Z20.0000 A10.000 F12.500\nG94\n") && out.ends_with("G53 G0 Z0.0000\nM30\n"), "{out}");
@@ -638,7 +638,7 @@ fn uccnc_writes_milliseconds_one_word_lines_and_keeps_the_taps() {
 /// A QtPlasmaC program as `qtplasmac_program` writes it (plate, a small
 /// hole slower with the height control off).
 fn plasma() -> String {
-    "(Teil: platte.dxf  Datum: 2026-12-19 10:00)\n(cam-develop Plasma - QtPlasmaC - Baustahl 5 mm)\n\
+    "(Teil: platte.dxf  Datum: 2026-12-19 10:00)\n(CAMbene Plasma - QtPlasmaC - Baustahl 5 mm)\n\
      (o=0, nu=1000000, na=Baustahl 5 mm, ph=3.800, pd=0.500, ch=1.500, fr=2000.000, kw=1.500)\n\
      G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97\nM68 E3 Q0\nF#<_hal[plasmac.cut-feed-rate]>\n\
      G0 X10.000 Y10.000\nM67 E3 Q60\nM62 P2\nM3 $0 S1\nG1 X12.000 Y10.000\nM5 $0\nG1 X12.500 Y10.000\n\
@@ -753,7 +753,7 @@ fn heidenhain_writes_klartext_that_does_the_same() {
     assert!(run(&[("preloadTool", true.into())]).contains(" TOOL DEF 5\n"));
     assert!(run(&[("tolerance", true.into())]).contains(" CYCL DEF 32.1 T0.01\n"));
     assert!(run(&[("toolList", true.into())]).contains(" ; T3 D=6 Fraeser D3\n"));
-    assert!(!run(&[("notes", false.into())]).contains("cam-develop program"));
+    assert!(!run(&[("notes", false.into())]).contains("CAMbene program"));
     // The approach before the speed, as the export writes it.
     let late = p.replace("S12000\nM3\n", "").replace("G0 X10.0000 Y5.0000\n", "G0 X10.0000 Y5.0000\nS12000\nM3\n");
     let l = post(&h, &late, &info).unwrap_or_else(|e| panic!("{e}"));

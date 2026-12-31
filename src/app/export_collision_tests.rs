@@ -5296,9 +5296,9 @@ fn center_drilling_before_the_drilled_holes() {
     // The centre drillings' sections in a row, one G81 each (no pecks).
     let from = prog.find("section").map(|_| prog.find(": Zentrieren - ").unwrap_or_else(|| panic!("{prog}"))).unwrap();
     let last = prog.rfind(": Zentrieren - ").unwrap();
-    let to = prog[last..].find("(cam-develop section").map(|i| last + i).unwrap_or(prog.len());
+    let to = prog[last..].find("(CAMbene section").map(|i| last + i).unwrap_or(prog.len());
     let block = &prog[from..to];
-    assert_eq!(block.matches("(cam-develop section").count() + 1, centers.len(), "{block}");
+    assert_eq!(block.matches("(CAMbene section").count() + 1, centers.len(), "{block}");
     assert_eq!(block.lines().filter(|l| l.starts_with("G98 G81 ")).count(), centers.len(), "{block}");
     assert!(!block.contains("G83 ") && !block.contains("G2 ") && !block.contains("G3 "), "{block}");
     // One tool change for all of them: the centre drill stays.

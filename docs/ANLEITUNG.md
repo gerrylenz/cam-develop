@@ -1719,8 +1719,8 @@ Ein Programm für LinuxCNC beginnt so (gekürzt):
 
 ```
 (Teil: feature_gallery.step  Datum: 2026-12-22 22:41)
-( cam-develop program: 18 operations, LinuxCNC )
-(cam-develop section 1: Stufenfraesen )
+( CAMbene program: 18 operations, LinuxCNC )
+(CAMbene section 1: Stufenfraesen )
 G21 (mm)
 G90 (absolute)
 G17 (XY)
@@ -1738,7 +1738,7 @@ Die Zeilen bedeuten:
 | Zeile | Bedeutung |
 |---|---|
 | `(Teil: …)` | geladene Datei und Datum des Exports |
-| `(cam-develop section 1: …)` | Beginn einer Operation |
+| `(CAMbene section 1: …)` | Beginn einer Operation |
 | `G21` | Maße in Millimetern |
 | `G90` | absolute Koordinaten |
 | `G17` | Arbeitsebene XY |
