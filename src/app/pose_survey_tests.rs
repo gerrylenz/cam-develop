@@ -6561,6 +6561,26 @@ fn the_table_stands_in_the_machine_zero() {
     assert!((part(&t).min.z - at.min.z - 15.0).abs() < 1e-6 && t.cam.toolpaths.is_empty());
 }
 
+/// 2026-12-31: switching the process moves the part with the table; it left
+/// the picture, because the view stayed behind.
+#[test]
+fn the_view_goes_with_the_part_when_the_process_changes() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/feature_gallery.step");
+    let mut s = load_with(&p, None, |s| s.cam.put_table_at_zero()).unwrap();
+    let part = |s: &AppState| crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap().center();
+    let shown = |s: &AppState| s.viewport.camera.view_proj(1.5).project_point3(part(s));
+    let at = part(&s);
+    s.viewport.camera.set_pivot(at + DVec3::new(20.0, -10.0, 5.0));
+    let (before, dist) = (shown(&s), s.viewport.camera.distance());
+    for process in ["process.laser", "process.milling", "process.plasma", "process.milling"] {
+        run_commands(&mut s, &[process]);
+        let moved = (part(&s) - at).length();
+        assert_eq!(moved > 1.0, process != "process.milling", "{process}: moved {moved}");
+        assert!((shown(&s) - before).length() < 1e-6, "{process}: {} instead of {before}", shown(&s));
+        assert!((s.viewport.camera.distance() - dist).abs() < 1e-6);
+    }
+}
+
 /// The same for a bar in the chuck of the rotary axis.
 #[test]
 fn the_chuck_stands_on_the_table_in_the_machine_zero() {

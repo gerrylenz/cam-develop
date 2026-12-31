@@ -1193,6 +1193,11 @@ impl AppState {
             self.cam_engine.translate_features(&bodies, glam::dvec3(d.x, d.y, 0.0));
         }
         self.move_model(d);
+        // The view goes along: the workpiece stays where it is in the picture.
+        let view = &mut self.viewport;
+        for cam in std::iter::once(&mut view.camera).chain(view.prev_camera.as_mut()) {
+            cam.set_pivot(cam.target + d);
+        }
         if let Some(m) = self.cam.rotary_mount.as_mut() {
             m.base = top;
         }
