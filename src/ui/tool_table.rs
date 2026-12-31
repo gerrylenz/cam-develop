@@ -208,8 +208,11 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
     };
     let mut open = true;
     let (mut go, mut close) = (false, false);
+    let id = egui::Id::new("Werkzeuge importieren");
+    unfold(ctx, id);
     egui::Window::new(t!("tool_table.import_title"))
-        .id(egui::Id::new("Werkzeuge importieren"))
+        .id(id)
+        .collapsible(false)
         .default_size([640.0, 460.0])
         .open(&mut open)
         .show(ctx, |ui| {
@@ -472,6 +475,17 @@ fn reload_editor(state: &mut AppState) {
     state.tool_table.load_from_library(&lib, mat);
 }
 
+/// Up to 2026-12-31 the windows could be folded to their title bar, and that
+/// was kept: without the button for it such a one would never open again.
+fn unfold(ctx: &egui::Context, window: egui::Id) {
+    if let Some(mut c) = egui::collapsing_header::CollapsingState::load(ctx, window.with("collapsing"))
+        && !c.is_open()
+    {
+        c.set_open(true);
+        c.store(ctx);
+    }
+}
+
 pub fn show(ctx: &egui::Context, state: &mut AppState) {
     if !state.tool_table.open {
         return;
@@ -487,8 +501,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     // First opening centred in the app window (egui keeps the position the
     // user moves it to afterwards).
     let size = egui::vec2(1150.0, 560.0_f32.min(bounds.height() - 40.0));
+    let id = egui::Id::new("Werkzeugtabelle");
+    unfold(ctx, id);
     egui::Window::new(t!("tool_table.title"))
-        .id(egui::Id::new("Werkzeugtabelle"))
+        .id(id)
+        .collapsible(false)
         .default_size(size)
         .default_pos(bounds.center() - size * 0.5)
         .min_width(960.0)
@@ -2230,6 +2247,42 @@ mod tests {
         let r1 = rect(&ctx);
         assert!(r.height() - r1.height() > 50.0, "height {r:?} → {r1:?}");
         assert!((r1.width() - r.width()).abs() < 0.5, "width {r:?} → {r1:?}");
+    }
+
+    /// 2026-12-31: no folding to the title bar; one folded before opens again.
+    #[test]
+    fn the_window_does_not_fold_to_its_title_bar() {
+        let mut s = AppState::new();
+        s.tool_table.open = true;
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let mut now = 0.0;
+        let mut frame = |s: &mut AppState, events: Vec<egui::Event>| {
+            now += 0.05;
+            let input = egui::RawInput { screen_rect: Some(screen), events, time: Some(now), ..Default::default() };
+            texts(&ctx.run(input, |ctx| show(ctx, s)).shapes)
+        };
+        let id = egui::Id::new("Werkzeugtabelle");
+        let mut c = egui::collapsing_header::CollapsingState::load_with_default_open(&ctx, id.with("collapsing"), true);
+        c.set_open(false);
+        c.store(&ctx);
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            seen = frame(&mut s, vec![]);
+        }
+        let open = |seen: &[(String, egui::Rect)]| seen.iter().any(|t| t.0 == t!("tool_table.geometry"));
+        assert!(open(&seen));
+        // A double click on the title: it stays.
+        let at = seen.iter().find(|t| t.0 == t!("tool_table.title")).unwrap().1.center();
+        for pressed in [true, false, true, false] {
+            let click = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(&mut s, vec![egui::Event::PointerMoved(at), click]);
+        }
+        for _ in 0..4 {
+            seen = frame(&mut s, vec![]);
+        }
+        assert!(open(&seen));
     }
 
     /// 2026-12-31: the line between tree and editor is dragged: one gets
