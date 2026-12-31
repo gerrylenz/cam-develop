@@ -182,7 +182,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             MotionType::Feed => "Feed",
                             MotionType::Rapid => "Rapid",
                         };
-                        let p = shown_position(state, pose.position);
+                        let p = shown_tool_position(state, pose.position);
                         let mut line = format!("{mode:<5} X {:>8.2}  Y {:>8.2}  Z {:>7.2}", p.x, p.y, p.z);
                         if let Some(f) = pose.feed_rate {
                             line.push_str(&format!("  F {f:.0}"));
@@ -277,6 +277,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                 });
             });
         });
+}
+
+/// Where the tool stands on the machine, as the program counts it. Paths lie
+/// on the part as modelled: the point is turned about the rotary axis with the
+/// part (as the drawn tool), else Z swings through the part on every turn.
+pub(crate) fn shown_tool_position(state: &AppState, at: glam::DVec3) -> glam::DVec3 {
+    shown_position(state, crate::app::sim_machine_pose::tool_pose(state).transform_point3(at))
 }
 
 /// A place as the program counts it: from the zero of its raw block.

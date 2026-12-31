@@ -1549,6 +1549,9 @@ Wähle den Reiter **SIMULATION** und klicke auf **Play**. Das Teil dreht
 sich in der Ansicht mit. Du siehst, wie der Schaftfräser den Stab rundum
 schruppt und der Fasenfräser die Schrift fräst.
 
+Die Leiste unten zeigt X, Y und Z so, wie sie im NC-Programm stehen: Z ist
+die Höhe des Werkzeugs an der Maschine, auch wenn die Drehachse gedreht ist.
+
 Du kannst die Drehachse auch von Hand drehen:
 
 - Klick auf das Futter dreht um +90°, Shift+Klick um −90°.

@@ -3173,6 +3173,34 @@ fn auto_plan_wraps_the_mantle_features_in_a_block() {
     assert!(s.error.as_deref().is_some_and(|e| e.contains(&why)), "{:?}", s.error);
 }
 
+/// The bar of the simulation shows the point as the program writes it with the
+/// axis at `a_deg` (centre `c` in G54).
+fn assert_shown_as_programmed(s: &AppState, at: DVec3, a_deg: f64, c: DVec3) {
+    assert!(s.cam.show_wcs);
+    let base = *s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
+    let nc = crate::cam::nc_program::offset_frame_on_axis(&base, DVec3::X, c, a_deg).world_to_wcs(at);
+    let shown = crate::ui::cam_panel::shown_tool_position(s, at);
+    assert!(shown.abs_diff_eq(nc, 1e-6), "A {a_deg}: shown {shown:?}, program {nc:?}");
+}
+
+/// 2026-12-31: Z in the simulation bar swung through the part with every turn
+/// of the rotary axis (the point on the part as modelled was shown).
+#[test]
+fn simulation_shows_z_of_the_machine_in_a_turned_setup() {
+    let c = DVec3::new(0.0, 0.0, 10.0);
+    let mut s = bar_on_rotary(90.0, Some(c));
+    s.cam.show_wcs = true;
+    let op = bar_bore_at(&s, 90.0);
+    s.cam.active_toolpath = op.toolpath_id;
+    let pts: Vec<DVec3> = s.cam.active_path().expect("path").points.iter().map(|p| p.position).collect();
+    let mut turned = false;
+    for p in pts {
+        assert_shown_as_programmed(&s, p, 90.0, c);
+        turned |= (crate::ui::cam_panel::shown_position(&s, p).z - crate::ui::cam_panel::shown_tool_position(&s, p).z).abs() > 1.0;
+    }
+    assert!(turned, "the turn matters here");
+}
+
 /// Abwickeln (accepted 2026-12-09): the three features in the mantle of
 /// the shaft on the A axis are planned with the tile, each path turns the
 /// axis (every point an angle) with the tool radial, inside the feature.
@@ -3209,6 +3237,7 @@ fn shaft_mantle_features_are_wrapped_on_the_rotary_axis() {
     }
     // Simulation: the part turns with the playback position, the tool stands
     // vertical on the machine, its material is gone, and nothing is reported.
+    s.cam.show_wcs = true;
     s.ribbon_tab = crate::app::state::RibbonTab::Simulation;
     for op in &ops {
         s.cam.active_toolpath = op.toolpath_id;
@@ -3233,6 +3262,7 @@ fn shaft_mantle_features_are_wrapped_on_the_rotary_axis() {
             let up = cam.machine_pose.transform_vector3(pose.axis);
             assert!(up.abs_diff_eq(DVec3::Z, 1e-6), "{} at {progress}: A {a}, tool {up:?}", op.name);
             assert!(cam.tool_pose.abs_diff_eq(cam.machine_pose, 1e-6), "{} at {progress}", op.name);
+            assert_shown_as_programmed(&s, pose.position, a, DVec3::ZERO);
             angles.push(a);
         }
         assert!(angles.iter().any(|a| (a - angles[0]).abs() > 1.0), "{angles:?}");
