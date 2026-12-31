@@ -1839,7 +1839,9 @@ eingespannt, wie im Abschnitt davor“.
 Für eine Passung reicht das gerechnete Maß oft nicht: Der Fräser ist etwas
 dünner als sein Nennmaß oder drückt sich weg. Mit der Radiuskorrektur stellst
 du das Maß an der Maschine nach, ohne neu zu rechnen. Das geht mit LinuxCNC,
-an Außenkonturen und beim Helixbohren.
+Fanuc und Haas, an Außenkonturen und beim Helixbohren.
+
+**LinuxCNC:** Der Wert steht im Programm.
 
 1. Öffne die Operation, gehe auf die Seite mit den Durchgängen und schalte
    **Radiuskorrektur (G41/G42)** ein. Bei einer Kontur stellt das Programm die
@@ -1861,14 +1863,38 @@ Merke: Plus lässt mehr Material stehen, Minus nimmt mehr weg. Denselben Wert
 kannst du auch in der Operation eintragen, dann steht er beim nächsten Export
 schon im Programm. Die Bahn bleibt dabei gültig.
 
+**Fanuc und Haas:** Der Wert steht in der Korrekturtabelle der Maschine.
+
+1. Schalte die Radiuskorrektur in der Operation ein wie oben und lass
+   **Korrektur je Seite** auf 0.
+2. Schreibe das NC-Programm. Darin steht zum Beispiel `G41 D55` und als
+   Kommentar, welches D zu welchem Werkzeug gehört (`T5: D55`).
+3. Setze an der Maschine bei diesem D vor dem ersten Lauf Geometrie **und**
+   Verschleiß auf 0.
+4. Fräse das Teil, miss es und trage die halbe Abweichung als Verschleiß ein,
+   mit demselben Vorzeichen wie in der Tabelle oben. Rechnet deine Maschine D
+   als Durchmesser, trage den doppelten Wert ein.
+
+> **Achtung:** In dieses D gehört nie der Fräserradius. Er steckt schon in der
+> Bahn und würde doppelt gerechnet. Anders als bei LinuxCNC hält die Maschine
+> bei einem zu großen Wert nicht an.
+
+Die D-Nummer ist die Werkzeugnummer plus 50, damit du keinen schon belegten
+Wert erwischst. Hat deine Steuerung nicht so viele Korrekturnummern, ändere das
+unter Setup → Maschine bei den Einstellungen der Steuerung. Haben H und D bei
+deiner Fanuc eine gemeinsame Tabelle, darf D nicht die Nummer einer
+Werkzeuglänge sein.
+
 Gut zu wissen:
 
-- Mehr als 0,2 mm je Seite nimmt das Programm nicht an; die Maschine hält dann
-  mit einer Meldung an, bevor sie fährt.
+- Mehr als 0,2 mm je Seite sind nicht vorgesehen. Bei LinuxCNC hält die
+  Maschine dann mit einer Meldung an, bevor sie fährt. Bei Fanuc und Haas musst
+  du selbst darauf achten.
 - Geprüft und simuliert ist die Bahn mit dem Wert 0. Halte zu Spannmitteln
   deshalb mehr als 0,2 mm Abstand.
-- Hat jede Operation im Programm ihre eigene Zeile, trägst du den Wert bei
-  jeder einzeln ein.
+- Bei LinuxCNC hat jede Operation im Programm ihre eigene Zeile, du trägst den
+  Wert bei jeder einzeln ein. Bei Fanuc und Haas gilt ein D für alle
+  Operationen mit diesem Werkzeug.
 - Probiere es zuerst über dem Teil in der Luft aus.
 
 ## 11. Projekt speichern und neu beginnen

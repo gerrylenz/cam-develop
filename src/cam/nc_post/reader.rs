@@ -44,8 +44,9 @@ pub struct State {
     pub feed: Option<f64>,
     /// QtPlasmaC's `$` (torch / spindle number).
     pub dollar: Option<i64>,
-    /// Radius compensation on (`G41.1` / `G42.1`, compared as written).
-    pub comp: bool,
+    /// Radius compensation: 41 / 42 (`G41.1` / `G42.1`, compared as written;
+    /// Fanuc, Haas: `G41 D` / `G42 D`), 0: off.
+    pub comp: u8,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,7 +214,7 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
                 st.feed = None;
             }
             if flat.starts_with("G41") || flat.starts_with("G42") {
-                st.comp = true;
+                st.comp = if flat.starts_with("G41") { 41 } else { 42 };
             }
             out.push(Effect { line: no, kind: Kind::Raw(flat), state: st });
             continue;
@@ -347,7 +348,7 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
                         40 => dwell = true,
                         170 | 400 | 490 | 610 | 640 | 940 => {
                             if gi == 400 {
-                                st.comp = false;
+                                st.comp = 0;
                             }
                             if gi == 490 {
                                 st.length = None;
@@ -361,6 +362,17 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
                             }
                         }
                         950 if haas || fanuc => per_rev = true,
+                        // On with a straight move in the plane, from off.
+                        410 | 420 if haas || fanuc => {
+                            let has = |c: char| words.iter().any(|w| w.0 == c);
+                            let straight = words.iter().any(|w| w.0 == 'G' && (w.1 == 0.0 || w.1 == 1.0));
+                            // A Z on the line only as it stands.
+                            let level = words.iter().filter(|w| w.0 == 'Z').all(|w| absolute && z.is_some_and(|z| (w.1 * scale - z).abs() <= POS_TOL));
+                            if st.comp != 0 || !has('D') || !(has('X') || has('Y')) || !level || !straight {
+                                return Err(err(&t!("nc_post.read_g", g = g)));
+                            }
+                            st.comp = (gi / 10) as u8;
+                        }
                         200 => mm = false,
                         210 => mm = true,
                         331 => tap = true,
@@ -435,6 +447,12 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
                     }
                     st.length = Some(v as u32);
                 }
+                // The offset of the compensation: a number of the table.
+                'D' if (haas || fanuc)
+                    && v >= 1.0
+                    && v.fract() == 0.0
+                    && !txt.contains('.')
+                    && words.iter().any(|w| w.0 == 'G' && (w.1 == 41.0 || w.1 == 42.0)) => {}
                 'X' => wx = Some(v * scale),
                 'Y' => wy = Some(v * scale),
                 'Z' => wz = Some(v * scale),
@@ -639,6 +657,12 @@ pub fn rapids_at_feed(want: &[Effect], got: &mut [Effect], feed: f64) {
         // A rapid does not use the feed.
         g.state.feed = w.state.feed;
     }
+}
+
+/// The checked effects for a control whose compensation stands on the line of
+/// a move: without the lines that only switch it on (the state keeps it).
+pub fn comp_on_the_move(want: &mut Vec<Effect>) {
+    want.retain(|e| !matches!(&e.kind, Kind::Raw(r) if r.starts_with("G41.1") || r.starts_with("G42.1")));
 }
 
 /// Haas, Fanuc: does a `/` block only state again what counts already (or, before

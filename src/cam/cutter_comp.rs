@@ -10,6 +10,10 @@
 //! lies above stock and fixtures. Which side it is, and that the shifted
 //! path still exists for the largest correction either way, is read from the
 //! released moves themselves; where it does not, there is no program.
+//!
+//! A Fanuc or Haas gets the same runs as `G41 D…` / `G42 D…`: the correction
+//! is then the wear in the offset table of the control, the program holds no
+//! value ([`for_table`]).
 
 use crate::cam::toolpath::{MotionType, ToolpathPoint};
 use glam::{DVec2, DVec3};
@@ -207,6 +211,65 @@ pub fn without(text: &str, plan: &Plan) -> String {
         }
     }
     out
+}
+
+/// Turn [rad] of the path across a pair of moves along the tool that a
+/// control with little look-ahead still takes for straight on.
+const STRAIGHT_ON_RAD: f64 = 0.18;
+
+/// May a control that reads only a few blocks ahead run the compensation? Two
+/// or more moves along the tool in a row hide the next corner from a Fanuc or
+/// Haas: it then stands square to the move before, which is right only where
+/// the path goes straight on.
+pub fn fits_short_look_ahead(points: &[ToolpathPoint], plan: &Plan) -> bool {
+    plan.runs.iter().all(|r| {
+        let (mut before, mut still) = (None::<DVec2>, 0usize);
+        for i in r.from.max(1)..r.to {
+            let d = xy(&points[i]) - xy(&points[i - 1]);
+            if d.length() <= 1e-6 {
+                still += 1;
+                continue;
+            }
+            if still >= 2 && before.is_some_and(|b| b.angle_between(d).abs() > STRAIGHT_ON_RAD) {
+                return false;
+            }
+            (before, still) = (Some(d), 0);
+        }
+        true
+    })
+}
+
+/// The checked program for a control that keeps the correction in its offset
+/// table: value and guard give way to notes for the operator. A value set in
+/// the operation has no place there and is refused.
+pub fn for_table(text: &str) -> Result<String, String> {
+    use crate::cam::export_fidelity::comment_text;
+    let bad = |l: &str| t!("cutter_comp.line", line = l.trim()).to_string();
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = text.lines();
+    while let Some(l) = lines.next() {
+        let Some(v) = l.strip_prefix(PARAM).and_then(|r| r.strip_prefix('=')) else {
+            out.push(l.into());
+            continue;
+        };
+        if v.trim().parse::<f64>().map_err(|_| bad(l))?.abs() > 1e-9 {
+            return Err(t!("cutter_comp.table_value").into());
+        }
+        // The note above it and the guard below it: `if`, message, `M2`, `endif`.
+        if !out.pop().is_some_and(|c| c.starts_with('(')) {
+            return Err(bad(l));
+        }
+        let guard: Vec<&str> = lines.by_ref().take(4).collect();
+        if guard.len() != 4 || !guard[0].ends_with(&guard_condition()) || !guard[1].starts_with("(MSG,") || guard[2].trim() != "M2" || !guard[3].ends_with(" endif") {
+            return Err(bad(l));
+        }
+        let max = format!("{MAX_MM:.1}");
+        let geometry = t!("cutter_comp.table_geometry", max = max);
+        for n in [t!("cutter_comp.table_sign"), t!("cutter_comp.table_only_wear"), geometry.as_str(), t!("cutter_comp.table_diameter")] {
+            out.push(format!("(MSG, {})", comment_text(n)));
+        }
+    }
+    Ok(out.join("\n") + "\n")
 }
 
 /// Circle as an outline (a bore).

@@ -77,8 +77,8 @@
     },
     {
       "path": "posts/fanuc.js",
-      "sha256": "e75dcbbd45651b36cfece4f0dbb24889fbb4afe6a52789789a77b2afa092446f",
-      "size": 17782
+      "sha256": "b19a4b0ae6e3ff88fa53d52c050ca1e7a16f2d58e657e10e5b19f01d34bb4034",
+      "size": 19732
     },
     {
       "path": "posts/fluidnc.js",
@@ -97,8 +97,8 @@
     },
     {
       "path": "posts/haas.js",
-      "sha256": "1443ecd84592cfa8f0ae3fe0551ed9adbcd90eead0ab7dce6076861be9ad4d47",
-      "size": 19962
+      "sha256": "c74def7d43938b28eeb3efa9a42fc49fe13a69bd5b88e5e5c98e8685a9e52a74",
+      "size": 21753
     },
     {
       "path": "posts/heidenhain.js",

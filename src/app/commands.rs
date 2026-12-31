@@ -3665,6 +3665,10 @@ fn cutter_comp_for(
     if nc_unit(state) != crate::cam::nc_post::NcUnit::Mm {
         return Err(t!("cutter_comp.mm_only").into());
     }
+    let table = script.caps.comp_table();
+    if table && value.abs() > 1e-9 {
+        return Err(t!("cutter_comp.table_value").into());
+    }
     let f = state.cam_engine.feature(op.feature_id).ok_or_else(|| t!("cutter_comp.no_edge").to_string())?;
     // The outline across the tool axis: the frame's Z.
     if frame.tool_axis().dot(f.orientation.normalize_or_zero()) < 1.0 - 1e-6 {
@@ -3675,7 +3679,11 @@ fn cutter_comp_for(
     } else {
         f.boundary_polyline.iter().map(|p| frame.world_to_wcs(*p)).collect()
     };
-    cc::plan(prep.wcs_points(), &edge, 0.5 * tool.diameter, value).map(Some)
+    let plan = cc::plan(prep.wcs_points(), &edge, 0.5 * tool.diameter, value)?;
+    if table && !cc::fits_short_look_ahead(prep.wcs_points(), &plan) {
+        return Err(t!("cutter_comp.look_ahead").into());
+    }
+    Ok(Some(plan))
 }
 
 /// First approach height of a 4-axis simultaneous path (program Z in the

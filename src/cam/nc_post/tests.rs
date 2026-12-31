@@ -598,6 +598,26 @@ fn haas_additions_do_not_hide_a_difference() {
 }
 
 /// The reader: Fanuc's dwell in seconds, its rigid tap.
+/// Fanuc and Haas read `G41 D…` on the line of a straight move only; the
+/// other side, a missing one and one that stays on are differences.
+#[test]
+fn the_reader_knows_g41_with_a_table() {
+    let read = |t: &str, control: Control| reader::read_with(t, "", "", 'A', reader::Dialect { control, ..Default::default() });
+    for c in [Control::Fanuc, Control::Haas] {
+        let ok = "G90 G21\nG0 X0. Y0. Z5.\nG41 D55 G0 X2. Y0.\nG1 Z-1. F100.\nG1 X9.\nG0 Z5.\nG40\nG0 X0.\nM30\n";
+        let want = read(ok, c).unwrap();
+        assert_eq!(want.iter().map(|e| e.state.comp).collect::<Vec<_>>(), [0, 41, 41, 41, 41, 0, 0]);
+        for other in [ok.replace("G41 D55 ", ""), ok.replace("G41", "G42"), ok.replace("G40\n", "")] {
+            assert!(reader::compare(&want, &read(&other, c).unwrap()).is_some(), "{other}");
+        }
+        for bad in ["G41 G0 X2. Y0.", "G41 D55", "G41 D0 G0 X2. Y0.", "G41 D5.5 G0 X2. Y0.", "G41 D55 G0 X2. Z1.", "G41 D55 G2 X2. Y0. I1. J0.", "D55 G0 X2. Y0."] {
+            assert!(read(&ok.replace("G41 D55 G0 X2. Y0.", bad), c).is_err(), "{bad}");
+        }
+        assert!(read(&ok.replace("G1 X9.", "G42 D55 G1 X9."), c).is_err());
+    }
+    assert!(read("G90 G21\nG0 X0 Y0\nG41 D55 G0 X2\nM2\n", Control::Common).is_err());
+}
+
 #[test]
 fn the_reader_knows_fanucs_tap_and_dwell() {
     let a = reader::read("G21\nG90\nS500\nM3\nG0 X0 Y0 Z5\nF625\nG33.1 X0 Y0 Z-10 K1.25\nG4 P2\n", "", "", 'A').unwrap();

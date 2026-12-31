@@ -95,6 +95,34 @@ fn every_cut_gets_a_straight_way_in() {
     assert_eq!(plan(&p, &block(), 3.0, 0.0).unwrap().runs.len(), 2);
 }
 
+/// Two moves along the tool at a corner: too far to look for a Fanuc or Haas;
+/// straight on, or with one move only, they can.
+#[test]
+fn short_look_ahead_needs_the_way_straight_on() {
+    let at = |turn: bool, ups: usize| {
+        let mut p = vec![mv(0.0, 0.0, 5.0, true), mv(2.0, 0.0, 5.0, true)];
+        p.extend((0..ups).map(|k| mv(2.0, 0.0, 4.0 - k as f64, false)));
+        p.push(if turn { mv(2.0, 9.0, 4.0 - ups as f64, false) } else { mv(9.0, 0.0, 4.0 - ups as f64, false) });
+        let plan = Plan { value: 0.0, runs: vec![Run { from: 1, to: p.len(), side: Side::Left }] };
+        fits_short_look_ahead(&p, &plan)
+    };
+    assert!(at(false, 2) && at(false, 3) && at(true, 1) && at(true, 0));
+    assert!(!at(true, 2) && !at(true, 3));
+}
+
+/// Fanuc, Haas: value and guard give way to notes; a value is refused.
+#[test]
+fn the_value_of_a_table_is_not_in_the_program() {
+    let with = |v: f64| format!("G94 G40 G80\n{}G0 X1\nG41.1 D[2*#<korrektur>]\nG0 X3\nG40\nM2\n", head(v));
+    let t = for_table(&with(0.0)).unwrap();
+    assert!(!t.contains("#<korrektur>=") && !t.contains("o900") && t.matches("M2\n").count() == 1, "{t}");
+    assert_eq!(t.matches("(MSG, ").count(), 4);
+    assert!(t.is_ascii() && t.lines().all(|l| l.len() < 80), "{t}");
+    assert_eq!(for_table(&with(0.01)).unwrap_err(), t!("cutter_comp.table_value"));
+    assert!(for_table(&with(0.0).replace("M2\no900 endif", "o900 endif")).is_err());
+    assert_eq!(for_table("G0 X1\nM2\n").unwrap(), "G0 X1\nM2\n");
+}
+
 #[test]
 fn head_and_lines_come_off_again() {
     let plan = Plan { value: -0.013, runs: vec![] };

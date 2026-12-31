@@ -118,7 +118,7 @@ stehen bei den [Releases](https://github.com/gerrylenz/cambene/releases).
 - **Schrift auf der Drehachse:** Gravieren entlang der Mittellinie, und
   V-förmige Nuten im Mantel erkennt das Programm auch an STEP-Teilen.
 - **Maß an der Maschine nachstellen:** Radiuskorrektur (G41/G42) für
-  Außenkonturen und Helixbohren mit LinuxCNC.
+  Außenkonturen und Helixbohren mit LinuxCNC, Fanuc und Haas.
 - **Heidenhain:** Postprozessor für Klartext.
 - **Gravierstichel** haben in der Werkzeugtabelle einen eigenen Abschnitt.
 - **Schneller:** Auto-Plan und Bahnen großer Teile rechnen auf mehreren
@@ -320,7 +320,7 @@ anlegen.
     oder von außen
   - Haltestege, Dogbones
   - Radiuskorrektur (G41/G42) zum Nachstellen des Maßes an der Maschine, bei
-    Außenkonturen und beim Helixbohren, nur LinuxCNC
+    Außenkonturen und beim Helixbohren; LinuxCNC, Fanuc und Haas
   - Muster beim Planfräsen: Zickzack, Spirale oder trochoidal
 - **Schnittwerte:**
   - aus Formeln (vc, fz, ae, ap, Zeitspanvolumen, Spanungsdicke)
@@ -1061,7 +1061,7 @@ steht in [`testdata/SOURCES.md`](testdata/SOURCES.md). Nach einem Push auf
 | Gewindebohren | Linksgewinde, kegelige Gewinde (Gewindefräsen kann beides) |
 | Plasma | Fasen und andere Schnitte mit gekipptem Brenner; geformte Enden an Vierkant- und Rechteckrohren; verschachtelte Teile von Hand verschieben |
 | Import | IGES, OBJ, native CAD-Formate, DXF als 3D-Modell; Bohrungen und Taschen in offenen oder sehr feinen STL-Netzen erkennen; Passungen (H7) aus STEP lesen |
-| NC-Export | Plasmaprogramme in Zoll, Radiuskorrektur (G41/G42) außer zum Nachstellen des Maßes mit LinuxCNC |
+| NC-Export | Plasmaprogramme in Zoll, Radiuskorrektur (G41/G42) außer zum Nachstellen des Maßes mit LinuxCNC, Fanuc und Haas |
 | Plattform | Macs mit Intel-Prozessor (kein fertiges Programm); macOS mit Apple-Chip ist ein Versuch |
 
 Unsichere Bahnen sperrt das Programm absichtlich, statt sie auszugeben. Alle

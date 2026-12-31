@@ -349,12 +349,14 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - **G0/G1**, dazu `G33.1` beim Gewindebohren mit Spindelgeber; `G2`/`G3`
   und `G81`/`G83`, wenn das im Maschinenprofil eingeschaltet ist.
 - **Radiuskorrektur (G41/G42)** nur zum Nachstellen des Maßes, höchstens
-  0,2 mm je Seite, nur mit LinuxCNC und in Millimetern: für Außenkonturen mit
+  0,2 mm je Seite, nur mit LinuxCNC, Fanuc und Haas und in Millimetern: für
+  Außenkonturen mit
   Anfahrbogen und fürs Helixbohren. Nicht für Innenkonturen, Taschen, Nuten,
   Haltestege und adaptives Konturfräsen. Die Bahn enthält den Fräserradius
   weiterhin. Geprüft und simuliert wird sie mit der Korrektur 0; was der
-  eingetragene Wert verschiebt, prüft niemand. Das Programm zuerst in der Luft
-  fahren.
+  eingetragene Wert verschiebt, prüft niemand. Bei Fanuc und Haas steht der Wert
+  in der Tabelle der Maschine, dort begrenzt ihn auch niemand. An einer Fanuc
+  oder Haas ist das nicht erprobt. Das Programm zuerst in der Luft fahren.
 - **Kreisbögen nur in XY** (G17), mit Mittelpunkt `I J`, auf Wunsch
   helikal. Kein `R`, kein voller Kreis (`P`), kein Bogen über 350°. Die
   Bahnen bleiben intern Polygone. Ein Bogen ersetzt eine Folge von

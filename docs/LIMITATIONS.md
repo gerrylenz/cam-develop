@@ -338,12 +338,14 @@ This page lists every limitation the code shows.
 - **G0/G1**, plus `G33.1` for tapping with a spindle encoder; `G2`/`G3`
   and `G81`/`G83` when switched on in the machine profile.
 - **Cutter compensation (G41/G42)** only to adjust the size, at most 0.2 mm
-  per side, with LinuxCNC and in millimetres only: for outer contours with a
+  per side, with LinuxCNC, Fanuc and Haas and in millimetres only: for outer
+  contours with a
   lead-in arc and for helical boring. Not for inner contours, pockets, slots,
   holding tabs and adaptive contour milling. The path still contains the
   cutter radius. It is checked and simulated with a correction of 0; nothing
-  checks what the value entered shifts. Run the program in the air
-  first.
+  checks what the value entered shifts. On a Fanuc or Haas the value stands in
+  the machine's table, where nothing limits it either. This has not been tried
+  on a Fanuc or Haas. Run the program in the air first.
 - **Arcs only in XY** (G17), with the centre as `I J`, optionally helical.
   No `R`, no full circle (`P`), no arc over 350°. Internally the toolpaths
   stay polygons. An arc replaces a run of feed moves only when every point

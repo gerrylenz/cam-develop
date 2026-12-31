@@ -58,7 +58,8 @@ pub struct Capabilities {
     /// Tapping in a floating holder (overrides off, `M4` reversal).
     pub floating_tapping: bool,
     /// `G41.1` / `G42.1` with a parameter as diameter: the wear corrected
-    /// at the control.
+    /// at the control. Haas, Fanuc: `G41 D…` / `G42 D…`, the wear in the
+    /// control's own table ([`Capabilities::comp_table`]).
     pub cutter_compensation: bool,
     /// A positioned rotary axis.
     pub rotary: bool,
@@ -124,6 +125,12 @@ pub enum Control {
 }
 
 impl Capabilities {
+    /// The correction stands in the offset table of the control, not in the
+    /// program.
+    pub fn comp_table(&self) -> bool {
+        self.cutter_compensation && matches!(self.control(), Control::Haas | Control::Fanuc)
+    }
+
     /// Whose words the output is read with.
     pub fn control(&self) -> Control {
         if self.fanuc_words { Control::Fanuc } else { self.dialect }
@@ -318,6 +325,14 @@ pub struct ProgramInfo {
 pub fn post(script: &Script, canonical: &str, info: &ProgramInfo) -> Result<String, String> {
     let name = &script.description;
     let inches = info.unit == NcUnit::Inch;
+    let table = script.caps.comp_table();
+    let own;
+    let canonical = if table {
+        own = crate::cam::cutter_comp::for_table(canonical)?;
+        own.as_str()
+    } else {
+        canonical
+    };
     let converted = if inches { Some(units::to_inches(canonical, &info.clamp, &info.unclamp)?) } else { None };
     let mut ev = events::parse(converted.as_deref().unwrap_or(canonical), &info.clamp, &info.unclamp)?;
     // An own M-code for the tool change: written instead of M6, read back
@@ -369,7 +384,10 @@ pub fn post(script: &Script, canonical: &str, info: &ProgramInfo) -> Result<Stri
             return Err(t!("nc_post.no_decimal_point", name = name, line = line, word = word));
         }
     }
-    let want = reader::read(canonical, &info.clamp, &info.unclamp, letter).map_err(|e| t!("nc_post.canonical_unread", e = e))?;
+    let mut want = reader::read(canonical, &info.clamp, &info.unclamp, letter).map_err(|e| t!("nc_post.canonical_unread", e = e))?;
+    if table {
+        reader::comp_on_the_move(&mut want);
+    }
     let dialect = reader::Dialect { m6_alias: alias, dwell_ms: script.caps.dwell_milliseconds, control: script.caps.control() };
     let heidenhain = script.caps.control() == Control::Heidenhain;
     let read = if heidenhain { klartext::read(&out) } else { reader::read_with(&out, &info.clamp, &info.unclamp, letter, dialect) };

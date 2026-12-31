@@ -114,7 +114,7 @@ listed under [Releases](https://github.com/gerrylenz/cambene/releases).
 - **Lettering on the rotary axis:** engraving along the centre line, and V
   grooves in the mantle are recognized on STEP parts too.
 - **Adjusting the size at the machine:** cutter compensation (G41/G42) for
-  outer contours and helical boring with LinuxCNC.
+  outer contours and helical boring with LinuxCNC, Fanuc and Haas.
 - **Heidenhain:** post processor for Klartext.
 - **Engraving points** have a section of their own in the tool table.
 - **Faster:** Auto-Plan and toolpaths of large parts are calculated on several
@@ -302,7 +302,7 @@ be edited, excluded or added by hand in the browser.
     from outside
   - tabs, dogbones
   - cutter compensation (G41/G42) to adjust the size at the machine, for outer
-    contours and helical boring, LinuxCNC only
+    contours and helical boring; LinuxCNC, Fanuc and Haas
   - facing patterns: zigzag, spiral or trochoidal
 - **Cutting data:**
   - from formulas (vc, fz, ae, ap, material removal rate, chip thickness)
@@ -1022,7 +1022,7 @@ tests also run on GitHub, in eight groups side by side
 | Tapping | left-hand threads, tapered threads (thread milling can do both) |
 | Plasma | bevels and other cuts with a tilted torch; shaped ends on square and rectangular tubes; moving nested parts by hand |
 | Import | IGES, OBJ, native CAD formats, DXF as a 3D model; recognizing holes and pockets in open or very fine STL meshes; reading fits (H7) from STEP |
-| NC export | plasma programs in inches, cutter compensation (G41/G42) except to adjust the size with LinuxCNC |
+| NC export | plasma programs in inches, cutter compensation (G41/G42) except to adjust the size with LinuxCNC, Fanuc and Haas |
 | Platform | Macs with an Intel processor (no ready-made program); macOS on Apple chips is experimental |
 
 The program blocks uncertain toolpaths on purpose instead of writing them out.

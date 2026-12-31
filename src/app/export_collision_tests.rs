@@ -5390,8 +5390,67 @@ fn cutter_compensation_in_the_program() {
     let t = export(&mut s, "export.program").unwrap_or_else(|e| panic!("{e}"));
     assert!(t.contains("\no900 if [") && t.contains("\no900 endif\n") && t.contains("\no901 if [") && t.contains("\no901 endif\n"), "{t}");
     assert_eq!(t.matches("#<korrektur>=0.0100\n").count(), 2);
-    // Refused by name.
+    let t0 = t;
+    // Fanuc and Haas: G41 / G42 with a D of the table round the same moves,
+    // on with the rapid across, off above the part; no value in the program.
     let m = s.cam.tool_library.machine.clone();
+    let lcnc = |t: &str| (t.matches("\nG41.1 ").count(), t.matches("\nG42.1 ").count());
+    for post in ["fanuc", "haas"] {
+        s.cam.tool_library.machine.post = post.into();
+        let e = export(&mut s, "export.program").unwrap_err();
+        assert!(e.contains("Korrekturtabelle"), "{e}");
+        for id in two {
+            s.cam_engine.operation_mut(id).unwrap().cutter_comp = Some(0.0);
+        }
+        for arcs in [false, true] {
+            s.cam.tool_library.machine.arcs = arcs;
+            for (set, off) in [(None, 50), (Some(7), 7)] {
+                let mut opt = crate::cam::nc_post::Options::new();
+                if let Some(n) = set {
+                    opt.insert("compensationOffset".into(), n.into());
+                }
+                if post == "fanuc" {
+                    opt.insert("contourControl".into(), "G05.1".into());
+                }
+                s.cam.tool_library.machine.post_options.insert(post.into(), opt);
+                let t = export(&mut s, "export.program").unwrap_or_else(|e| panic!("{post}: {e}"));
+                let code: Vec<String> = t.lines().map(|l| l.split_whitespace().skip_while(|w| w.starts_with('N')).collect::<Vec<_>>().join(" ")).collect();
+                let on = |g: &str| code.iter().filter(|l| l.starts_with(g)).count();
+                assert_eq!((on("G41 "), on("G42 ")), lcnc(&t0), "{post}: {t}");
+                assert!(on("G41 ") + on("G42 ") > 1 && !t.contains('#') && !t.contains("O900 IF"), "{t}");
+                assert!(t.contains("NIE DEN FRAESERRADIUS"), "{t}");
+                let mut tool = 0;
+                let mut comp = false;
+                for (i, l) in code.iter().enumerate() {
+                    if let Some(n) = l.strip_prefix('T').and_then(|r| r.strip_suffix(" M6")) {
+                        tool = n.parse().unwrap();
+                    }
+                    if l.starts_with("G41 ") || l.starts_with("G42 ") {
+                        // Below the safe height a rapid is a straight G1.
+                        let way = l[4..].strip_prefix(&format!("D{} ", tool + off)).unwrap_or_else(|| panic!("T{tool}: {l}"));
+                        assert!(way.starts_with("G0 X") || (way.starts_with("G1 X") && way.contains(" F5000.")), "{l}");
+                        comp = true;
+                    } else if l == "G40" {
+                        assert!(comp && code[i - 1].starts_with("G0 "), "{:?}", &code[i - 3..i + 2]);
+                        comp = false;
+                    }
+                    assert!(!(comp && l.starts_with("G05.1")), "{l}");
+                }
+                assert!(!comp);
+                if !arcs && set.is_none() {
+                    let i = code.iter().position(|l| l.starts_with("G41 ") || l.starts_with("G42 ")).unwrap();
+                    let o = code.iter().position(|l| l == "G40").unwrap();
+                    eprintln!("{}\n…\n{}", code[i - 6..i + 6].join("\n"), code[o - 4..o + 3].join("\n"));
+                }
+                eprintln!("{post} arcs {arcs}: {} left, {} right", on("G41 "), on("G42 "));
+            }
+        }
+        for id in two {
+            s.cam_engine.operation_mut(id).unwrap().cutter_comp = Some(0.01);
+        }
+    }
+    s.cam.tool_library.machine = m.clone();
+    // Refused by name.
     s.cam.tool_library.machine.nc_unit = crate::cam::nc_post::NcUnit::Inch;
     let e = export(&mut s, "export.program").unwrap_err();
     assert!(e.contains("Millimetern"), "{e}");

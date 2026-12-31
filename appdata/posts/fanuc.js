@@ -39,6 +39,7 @@ var capabilities = {
   arcs: true,
   rigidTapping: true,
   floatingTapping: false,
+  cutterCompensation: true, // G41 D.. / G42 D.. for the wear, in the table
   rotary: true,
   simultaneous: false,
   decimalPoint: true,
@@ -79,6 +80,8 @@ var properties = {
     description: { de: "Nur wählen, wenn die Steuerung die Option hat. Vor Bohrzyklen, Gewinden und Rückzügen wird sie ausgeschaltet.", en: "Only when the control has the option. It is switched off before drilling cycles, threads and retracts." } },
   radiusArcs: { title: { de: "Bögen mit R", en: "Arcs with R" }, type: "boolean", value: false,
     description: { de: "Bögen bis 90° mit R, größere weiter mit I und J.", en: "Arcs up to 90° with R, larger ones still with I and J." } },
+  compensationOffset: { title: { de: "D-Nummer der Radiuskorrektur: Werkzeugnummer plus", en: "D number of the radius compensation: tool number plus" }, type: "integer", min: 0, max: 900, value: 50,
+    description: { de: "Aus T5 wird D55. In diesem D steht nur die Abweichung, nie der Fräserradius. Mit 0 ist D die Werkzeugnummer; dort kann der Radius oder, bei einer gemeinsamen Tabelle für H und D, die Werkzeuglänge stehen.", en: "T5 becomes D55. This D holds the deviation only, never the cutter radius. With 0, D is the tool number; the radius may stand there or, with one table for H and D, the tool length." } },
   tapPerRev: { title: { de: "Gewinde mit G95", en: "Tapping with G95" }, type: "boolean", value: false,
     description: { de: "F ist dann die Steigung je Umdrehung statt mm/min; eine Steigung mit mehr als 4 Nachkommastellen bleibt je Minute.", en: "F is then the pitch per turn instead of mm/min; a pitch that needs more than 4 decimals stays per minute." } },
 };
@@ -244,6 +247,33 @@ function onCoolant(e) {
 }
 function onOverrides(e) { refuse("Fanuc: tapping only with a spindle encoder (rigid, M29 G84)"); }
 
+// ---- radius compensation --------------------------------------------------
+
+// For the wear only: the path is the one of the tool's centre. On with the
+// rapid across above the part (on its line), off above the part again.
+var comp = null, compTold = -1;
+function onCutterComp(e) {
+  // The contour control is not switched while it is on.
+  if (e.side) contourOn();
+  if (!e.side) { block("G40"); return; }
+  var s = program.sections[Math.max(sections, 0)];
+  var t = tool !== null ? tool : s && s.tool ? s.tool.number : null;
+  if (!given(t)) refuse("Fanuc: radius compensation needs a tool number");
+  var d = t + option("compensationOffset");
+  if (d < 1) refuse("Fanuc: radius compensation needs a D number");
+  if (compTold !== sections) note("T" + t + ": D" + d);
+  compTold = sections;
+  comp = (e.side === "left" ? "G41" : "G42") + " D" + d + " ";
+}
+// The compensation waiting for the line of its move.
+function compWord(e) {
+  if (comp === null) return "";
+  if (!(moves(x, e.x) || moves(y, e.y)) || moves(z, e.z)) refuse("Fanuc: radius compensation without a straight way in");
+  var c = comp;
+  comp = null;
+  return c;
+}
+
 // ---- moves ----------------------------------------------------------------
 
 // The contour control stands alone on its line and is on for cutting only.
@@ -279,14 +309,15 @@ function onRapid(e) {
   // fixtures any way in X/Y is free.
   var above = !mz && (z === null || (safe !== null && z >= safe - 1e-6));
   var straight = (mx ? 1 : 0) + (my ? 1 : 0) + (mz ? 1 : 0) <= 1;
-  if (straight || above || option("rapids") === "G0") block("G0" + axes(e) + speed(e));
+  if (straight || above || option("rapids") === "G0") block(compWord(e) + "G0" + axes(e) + speed(e));
   else {
     written = program.unit === "inch" ? RAPID_FEED / 25.4 : RAPID_FEED;
-    block("G1" + axes(e) + " F" + fixed(written, 3) + speed(e));
+    block(compWord(e) + "G1" + axes(e) + " F" + fixed(written, 3) + speed(e));
   }
   goTo(e, false);
 }
 function onLinear(e) {
+  if (comp !== null) refuse("Fanuc: radius compensation without a rapid across");
   contourOn();
   block("G1" + axes(e) + feedWord(e.f) + speed(e));
   goTo(e, true);
