@@ -50,8 +50,12 @@ impl CamSession {
         let breps = body_breps(doc, scene);
         engine.center_drill_first = self.tool_library.machine.center_drill_first;
         engine.outer_contour_order = self.tool_library.machine.outer_contour_order;
+        let at_hand = self.tools_at_hand();
+        if at_hand.is_empty() {
+            return Err(t!("commands.no_own_tools").into());
+        }
         let plan_summary = engine.run_automatic_plan_ex(
-            &tools,
+            &at_hand,
             self.wcs_origin,
             self.stock.as_ref(),
             (!breps.map.is_empty()).then_some(&breps.map),
@@ -242,7 +246,7 @@ impl CamSession {
             "engagement.outside_close",
             "engagement.helix_diameter",
         ];
-        let tools: Vec<CuttingToolSpec> = self.tools.values().cloned().collect();
+        let tools = self.tools_at_hand();
         let features = engine.features.clone();
         let mut out = Vec::new();
         for op in engine.operations.iter_mut() {

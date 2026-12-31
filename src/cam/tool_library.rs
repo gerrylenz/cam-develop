@@ -913,6 +913,126 @@ pub struct LibraryTool {
     /// own, cuts like every other cone. Not said: one with a single flute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engraving: Option<bool>,
+    /// The user's own tool (tree „Eigene“); else one that came with the
+    /// program or was imported (tree „Standard“).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own: bool,
+    /// Own tool that is there: only these the Auto-Plan takes.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub available: bool,
+    /// Work material it is meant for; not said: read from its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ToolWork>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+fn is_true(b: &bool) -> bool {
+    *b
+}
+fn yes() -> bool {
+    true
+}
+
+/// Work material a tool is meant for: only sorts the tool table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolWork {
+    Wood,
+    Plastic,
+    Aluminum,
+    Copper,
+    Steel,
+    Stainless,
+    CastIron,
+    Composite,
+    /// Titanium and heat-resistant alloys.
+    Titanium,
+    Hardened,
+    /// For several materials, or not known.
+    Any,
+}
+
+impl ToolWork {
+    pub const ALL: [ToolWork; 11] = [
+        Self::Wood,
+        Self::Plastic,
+        Self::Aluminum,
+        Self::Copper,
+        Self::Steel,
+        Self::Stainless,
+        Self::CastIron,
+        Self::Composite,
+        Self::Titanium,
+        Self::Hardened,
+        Self::Any,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wood => t!("material.group.wood"),
+            Self::Plastic => t!("material.group.plastic"),
+            Self::Aluminum => t!("tool_table.work_aluminum"),
+            Self::Copper => t!("material.group.copper"),
+            Self::Steel => t!("material.group.steel"),
+            Self::Stainless => t!("material.group.stainless"),
+            Self::CastIron => t!("material.group.cast_iron"),
+            Self::Composite => t!("material.group.composite"),
+            Self::Titanium => t!("tool_table.work_titanium"),
+            Self::Hardened => t!("material.group.hardened"),
+            Self::Any => t!("tool_table.work_any"),
+        }
+    }
+
+    /// The material named in `text`; several give [`Self::Any`], none `None`.
+    pub fn named_in(text: &str) -> Option<Self> {
+        let mut text = text.to_lowercase();
+        // Coatings, no work materials.
+        for coating in ["titanium nitride", "titannitrid"] {
+            text = text.replace(coating, " ");
+        }
+        let mut found: Vec<Self> = Vec::new();
+        for w in text.split(|c: char| !c.is_alphanumeric()) {
+            let starts = |l: &[&str]| l.iter().any(|s| w.starts_with(s));
+            let holds = |l: &[&str]| l.iter().any(|s| w.contains(s));
+            let m = if starts(&["edelstahl", "stainless", "inox", "rostfrei"]) {
+                Self::Stainless
+            } else if starts(&["gehärtet", "hardened"]) {
+                Self::Hardened
+            } else if holds(&["stahl"]) || w == "steel" || w == "steels" {
+                Self::Steel
+            } else if starts(&["alu"]) {
+                Self::Aluminum
+            } else if holds(&["holz", "hölzer", "wood"]) || starts(&["mdf", "laminat"]) {
+                Self::Wood
+            } else if starts(&["kunststoff", "plastic", "acryl", "acetal", "pmma"]) {
+                Self::Plastic
+            } else if starts(&["messing", "kupfer", "bronze", "brass", "copper"]) {
+                Self::Copper
+            } else if starts(&["gusseisen", "grauguss", "iron"]) {
+                Self::CastIron
+            } else if starts(&["cfk", "gfk", "cfrp", "gfrp", "graphit"]) {
+                Self::Composite
+            } else if starts(&["titan", "inconel"]) {
+                Self::Titanium
+            } else {
+                continue;
+            };
+            if !found.contains(&m) {
+                found.push(m);
+            }
+        }
+        // „Stainless Steel“, „hardened steel“: one material, not two.
+        if found.iter().any(|m| matches!(m, Self::Stainless | Self::Hardened)) {
+            found.retain(|m| *m != Self::Steel);
+        }
+        match found[..] {
+            [] => None,
+            [one] => Some(one),
+            _ => Some(Self::Any),
+        }
+    }
 }
 
 /// The standard table for new installations (`appdata/standard/cam_tools.json`):
@@ -945,6 +1065,14 @@ impl LibraryTool {
         self.kind == ToolKind::ChamferMill && self.engraving.unwrap_or(self.flutes == 1)
     }
 
+    /// The work material it is listed under.
+    pub fn work_material(&self) -> ToolWork {
+        self.work
+            .or_else(|| ToolWork::named_in(&self.name))
+            .or_else(|| ToolWork::named_in(&self.description))
+            .unwrap_or(ToolWork::Any)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         validate_number(self.number)?;
         if self.name.trim().is_empty() || self.name.len() > 128 {
@@ -958,20 +1086,6 @@ impl LibraryTool {
             return Err(t!("tool_library.corner_radius_range").into());
         }
         Ok(())
-    }
-
-    pub fn tree_label(&self) -> String {
-        let kind = self.kind.normalize(self.corner_radius);
-        if self.vendor.trim().is_empty() || self.is_engraving_point() {
-            format!("{} · Ø{}", self.name, trim_float(self.diameter))
-        } else {
-            format!(
-                "{} · {} Ø{}",
-                self.vendor.trim(),
-                kind.short_label(),
-                trim_float(self.diameter)
-            )
-        }
     }
 
     pub fn to_cutting_spec(&self, cuts: &CutValues) -> CuttingToolSpec {
@@ -1047,7 +1161,7 @@ impl LibraryTool {
     }
 }
 
-fn trim_float(v: f64) -> String {
+pub(crate) fn trim_float(v: f64) -> String {
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -1544,7 +1658,8 @@ impl ToolLibrary {
                 t.name == tool.name && t.kind == tool.kind && t.diameter == tool.diameter
             }
         };
-        if let Some(t) = self.tools.iter().find(|t| same(t)) {
+        // An own copy of it does not count.
+        if let Some(t) = self.tools.iter().filter(|t| !t.own).find(|t| same(t)) {
             return Some(t!("tool_library.already_present", number = t.number));
         }
         let mut probe = tool.clone();
@@ -1581,6 +1696,57 @@ impl ToolLibrary {
             }
         }
         report
+    }
+
+    /// Numbers of the tools the Auto-Plan takes: the own ones that are there.
+    /// `None`: no own tool yet — it takes the whole table.
+    pub fn numbers_at_hand(&self) -> Option<std::collections::HashSet<u32>> {
+        let own = || self.tools.iter().filter(|t| t.own);
+        own().next()?;
+        Some(own().filter(|t| t.available).map(|t| t.number).collect())
+    }
+
+    /// Copies tool `number` to the user's own ones, under a free number,
+    /// which is returned.
+    pub fn copy_to_own(&mut self, number: u32) -> Result<u32, String> {
+        let mut tool = self.find(number).cloned().ok_or_else(|| t!("tool_table.bad_number").to_string())?;
+        if tool.kind == ToolKind::PlasmaTorch {
+            return Err(t!("tool_table.torch_not_copied").into());
+        }
+        if self.free_slots() == 0 {
+            return Err(t!("tool_library.library_full", n = MAX_TOOLS));
+        }
+        tool.number = free_number(&self.tools, tool.kind).ok_or_else(|| t!("tool_library.no_free_number").to_string())?;
+        (tool.own, tool.available) = (true, true);
+        let n = tool.number;
+        self.upsert(tool)?;
+        Ok(n)
+    }
+
+    /// Puts `tool` into the table in place of number `was` (`None`: a new
+    /// one). An own tool takes its number from a standard one, which moves to
+    /// a free number (returned: from → to); never from another own tool.
+    pub fn put(&mut self, tool: LibraryTool, was: Option<u32>) -> Result<Option<(u32, u32)>, String> {
+        tool.validate()?;
+        let n = tool.number;
+        let mut next = self.clone();
+        if let Some(w) = was.filter(|w| *w != n) {
+            next.tools.retain(|t| t.number != w);
+        }
+        let mut moved = None;
+        if was != Some(n) && let Some(there) = next.find(n).cloned() {
+            if !tool.own || there.own || there.kind == ToolKind::PlasmaTorch {
+                return Err(t!("tool_table.number_taken", n = n));
+            }
+            let to = free_number(&next.tools, there.kind).ok_or_else(|| t!("tool_library.no_free_number").to_string())?;
+            if let Some(t) = next.find_mut(n) {
+                t.number = to;
+            }
+            moved = Some((n, to));
+        }
+        next.upsert(tool)?;
+        *self = next;
+        Ok(moved)
     }
 
     pub fn next_free_for_kind(&self, kind: ToolKind) -> u32 {
@@ -1732,6 +1898,9 @@ fn migrate_library_json(value: Value) -> ToolLibrary {
                 shank_diameter: 0.0,
                 spindle_rpm: 0.0,
                 engraving: None,
+                own: false,
+                available: true,
+                work: None,
             };
             if entry.validate().is_ok() {
                 lib.tools.push(entry);
@@ -1898,6 +2067,19 @@ fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
             }
         });
 
+    // Cutting data for one material only: meant for it.
+    let presets: Vec<Option<ToolWork>> = item
+        .pointer("/start-values/presets")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.pointer("/material/query").and_then(|v| v.as_str()).filter(|q| !q.is_empty()).or_else(|| p.get("name").and_then(|v| v.as_str())))
+        .map(ToolWork::named_in)
+        .collect();
+    let work = ToolWork::named_in(&name)
+        .or_else(|| ToolWork::named_in(&description))
+        .or_else(|| presets.first().copied().flatten().filter(|w| presets.iter().all(|p| *p == Some(*w))));
+
     let number = item
         .pointer("/post-process/number")
         .and_then(|v| v.as_u64())
@@ -1938,6 +2120,9 @@ fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
         shank_diameter,
         spindle_rpm: 0.0,
         engraving: None,
+        own: false,
+        available: true,
+        work,
     })
 }
 
@@ -2168,6 +2353,9 @@ fn mill_tool(number: u32, diameter: f64) -> LibraryTool {
         shank_diameter: 0.0,
         spindle_rpm: 0.0,
         engraving: None,
+        own: false,
+        available: true,
+        work: None,
     }
 }
 
@@ -2219,6 +2407,9 @@ fn drill_tool(number: u32, name: &str, diameter: f64, kind: ToolKind) -> Library
         shank_diameter: 0.0,
         spindle_rpm: 0.0,
         engraving: None,
+        own: false,
+        available: true,
+        work: None,
     }
 }
 

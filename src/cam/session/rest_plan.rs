@@ -162,8 +162,8 @@ impl CamSession {
             .copied()
             .or_else(|| doc.bodies.first().map(|b| b.id))
             .ok_or_else(|| t!("session.no_body_rest_feature").to_string())?;
-        let tools: Vec<_> = self.tools.values().cloned().collect();
-        let tools = if tools.is_empty() {
+        let tools = self.tools_at_hand();
+        let tools = if self.tools.is_empty() {
             self.tool_library.to_session_tools(self.library_material)
         } else {
             tools

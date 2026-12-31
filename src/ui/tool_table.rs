@@ -3,7 +3,7 @@
 use crate::i18n::units::UnitField;
 use crate::app::state::AppState;
 use crate::cam::tool::ToolKind;
-use crate::cam::tool_library::{LibraryTool, Material};
+use crate::cam::tool_library::{LibraryTool, Material, ToolWork};
 use eframe::egui;
 
 #[derive(Debug, Clone)]
@@ -50,7 +50,12 @@ pub struct ToolTableState {
     /// Thread mill: fixed pitch (0 = single profile) and tooth rows.
     pub edit_thread_pitch: f64,
     pub edit_thread_rows: u32,
-    pub folder_open: [bool; ToolKind::ALL.len() + 1],
+    /// Own tool (new ones are), whether it is there, its work material.
+    pub edit_own: bool,
+    pub edit_available: bool,
+    pub edit_work: ToolWork,
+    /// Open the tree down to the picked tool in the next frame.
+    pub reveal: bool,
     pub confirm_delete: bool,
     /// Open import selection.
     pub import: Option<ImportState>,
@@ -87,7 +92,10 @@ impl Default for ToolTableState {
             edit_tip_dia: 0.0,
             edit_thread_pitch: 0.0,
             edit_thread_rows: 1,
-            folder_open: [true; ToolKind::ALL.len() + 1],
+            edit_own: true,
+            edit_available: true,
+            edit_work: ToolWork::Any,
+            reveal: true,
             confirm_delete: false,
             import: None,
         }
@@ -349,6 +357,7 @@ fn kind_at(i: usize) -> Option<ToolKind> {
 pub fn open_for_op(state: &mut AppState, current: Option<crate::scene::object_id::ToolId>) {
     state.tool_table.open = true;
     state.tool_table.pick_for_op = true;
+    state.tool_table.reveal = true;
     state.tool_table.chosen = None;
     if let Some(i) = current.and_then(|id| {
         state.cam.tool_library.tools.iter().position(|t| t.number as u64 == id.0)
@@ -405,6 +414,7 @@ impl ToolTableState {
             self.edit_tip_dia = t.tip_diameter;
             self.edit_thread_pitch = t.thread_pitch;
             self.edit_thread_rows = t.thread_rows.max(1);
+            (self.edit_own, self.edit_available, self.edit_work) = (t.own, t.available, t.work_material());
             self.confirm_delete = false;
         } else {
             let section = Section::at(self.new_kind).unwrap_or(Section { kind: ToolKind::EndMill, engraving: false });
@@ -432,6 +442,8 @@ impl ToolTableState {
             self.edit_tip_dia = 0.0;
             self.edit_thread_pitch = 0.0;
             self.edit_thread_rows = 1;
+            // The work material stays the one looked at last.
+            (self.edit_own, self.edit_available) = (true, true);
             if section.engraving {
                 self.edit_name = format!("{} Ø3.175", section.label());
                 (self.edit_diameter, self.edit_tip, self.edit_tip_dia) = (3.175, 30.0, 0.2);
@@ -554,11 +566,13 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
     ui.separator();
 
-    let tree_w = (ui.available_width() * 0.38).clamp(160.0, 260.0);
+    let tree_w = (ui.available_width() * 0.26).clamp(160.0, 340.0);
     let mut next_pick = state.tool_table.pick;
     let mut next_kind = None::<usize>;
     let mut do_delete = false;
     let mut do_import = false;
+    let mut do_copy = None::<u32>;
+    let mut do_available = None::<(u32, bool)>;
     let mut do_apply = false;
     // „Speichern“ = übernehmen und in die Datei schreiben; „Übernehmen“ nur
     // in den Speicher (Sitzung).
@@ -574,6 +588,13 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let can_del = next_pick < tools_snapshot.len();
         if crate::ui::chrome::icon_button_enabled(ui, can_del, "op_remove", t!("common.delete")).clicked() {
             do_delete = true;
+        }
+        let copied = tools_snapshot.get(next_pick).filter(|t| t.kind != ToolKind::PlasmaTorch).map(|t| t.number);
+        if crate::ui::chrome::icon_button_enabled(ui, copied.is_some(), "duplicate", t!("tool_table.copy_to_own"))
+            .on_hover_text(t!("tool_table.copy_hint"))
+            .clicked()
+        {
+            do_copy = copied;
         }
         if crate::ui::chrome::icon_button(ui, "import", t!("tool_table.import_dots")).clicked() {
             do_import = true;
@@ -628,47 +649,21 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
             egui::vec2(tree_w, full_h),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                egui::ScrollArea::vertical()
+                egui::ScrollArea::both()
                     .id_salt("tt_tree")
                     .auto_shrink([false, false])
                     .max_height(full_h)
                     .show(ui, |ui| {
-                        for (ki, section) in Section::all().enumerate() {
-                            let count = tools_snapshot
-                                .iter()
-                                .filter(|t| Section::of(t) == section)
-                                .count();
-                            let open = &mut state.tool_table.folder_open[ki];
-                            egui::CollapsingHeader::new(format!(
-                                "{} ({count})",
-                                section.label()
-                            ))
-                            .id_salt(("tt_folder", ki))
-                            .default_open(*open)
-                            .show(ui, |ui| {
-                                *open = true;
-                                for (i, tool) in tools_snapshot.iter().enumerate().filter(|(_, t)| {
-                                    Section::of(t) == section
-                                }) {
-                                    let selected = i == next_pick;
-                                    if ui
-                                        .selectable_label(selected, tool.tree_label())
-                                        .clicked()
-                                    {
-                                        next_pick = i;
-                                        next_kind = None;
-                                    }
-                                }
-                                let new_sel = next_pick >= tools_snapshot.len()
-                                    && state.tool_table.new_kind == ki;
-                                if ui
-                                    .selectable_label(new_sel, t!("tool_table.new"))
-                                    .clicked()
-                                {
-                                    next_pick = tools_snapshot.len();
-                                    next_kind = Some(ki);
-                                }
-                            });
+                        let reveal = std::mem::take(&mut state.tool_table.reveal);
+                        match paint_tree(ui, &tools_snapshot, next_pick, reveal) {
+                            Some(TreeClick::Pick(i)) => (next_pick, next_kind) = (i, None),
+                            Some(TreeClick::New(work, ki)) => {
+                                state.tool_table.edit_work = work;
+                                (next_pick, next_kind) = (tools_snapshot.len(), Some(ki));
+                            }
+                            Some(TreeClick::Copy(n)) => do_copy = Some(n),
+                            Some(TreeClick::Available(n, on)) => do_available = Some((n, on)),
+                            None => {}
                         }
                     });
             },
@@ -737,6 +732,24 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                 })
                                 .response
                                 .on_hover_text(t!("tool_table.kind_hint"));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(t!("tool_table.work")).on_hover_text(t!("tool_table.work_hint"));
+                            egui::ComboBox::from_id_salt("tt_work")
+                                .selected_text(state.tool_table.edit_work.label())
+                                .show_ui(ui, |ui| {
+                                    for w in ToolWork::ALL {
+                                        ui.selectable_value(&mut state.tool_table.edit_work, w, w.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text(t!("tool_table.work_hint"));
+                            if state.tool_table.edit_own {
+                                ui.checkbox(&mut state.tool_table.edit_available, t!("tool_table.available"))
+                                    .on_hover_text(t!("tool_table.available_hint"));
+                            } else {
+                                ui.label(egui::RichText::new(t!("tool_table.standard")).small().weak());
+                            }
                         });
                         ui.horizontal(|ui| {
                             ui.label("Ø");
@@ -1062,6 +1075,13 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
         reload_editor(state);
     }
 
+    if let Some(n) = do_copy {
+        copy_to_own(state, n);
+    }
+    if let Some((n, on)) = do_available {
+        set_available(state, n, on);
+    }
+
     if do_import {
         // Opens in the app's tools folder (Fusion libraries, 2026-12-18).
         let mut dialog = crate::ui::dialogs::file_dialog()
@@ -1208,6 +1228,13 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         shank_diameter: tt.edit_shank.max(0.0),
         spindle_rpm: tt.edit_rpm.max(0.0),
         engraving: Section::at(tt.edit_kind).filter(|s| s.kind == ToolKind::ChamferMill).map(|s| s.engraving),
+        own: tt.edit_own,
+        available: tt.edit_available,
+        // Only what the name does not say, or what was chosen.
+        work: match base {
+            Some(b) if b.work_material() == tt.edit_work && b.name == tt.edit_name => b.work,
+            _ => Some(tt.edit_work),
+        },
     })
 }
 
@@ -1240,11 +1267,16 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
     tool.validate()?;
     let n = tool.number;
     // A new tool or a new number never replaces another tool.
-    let own = state.tool_table.edit_base.as_ref().map(|b| b.number);
-    if own != Some(n) && state.cam.tool_library.find(n).is_some() {
-        return Err(t!("tool_table.number_taken", n = n));
+    let was = state.tool_table.edit_base.as_ref().map(|b| b.number).filter(|w| state.cam.tool_library.find(*w).is_some());
+    // Operations know their tool by its number.
+    if was != Some(n) {
+        let planned = |n: u32| state.cam_engine.operations.iter().any(|o| o.tool_id.is_some_and(|t| t.0 == u64::from(n)));
+        if let Some(p) = was.into_iter().chain([n]).find(|p| planned(*p)) {
+            return Err(t!("tool_table.number_in_plan", n = p));
+        }
     }
-    state.cam.tool_library.upsert(tool)?;
+    let moved = state.cam.tool_library.put(tool, was)?;
+    state.tool_table.reveal = true;
     // Select the upserted tool
     if let Some(i) = state
         .cam
@@ -1256,7 +1288,7 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
         state.tool_table.pick = i;
     }
     let lib = &state.cam.tool_library;
-    Ok(match lib.find(n).map(|t| lib.mount_of(t)) {
+    let msg = match lib.find(n).map(|t| lib.mount_of(t)) {
         Some(Err(why)) => t!("tool_table.saved_holder_inactive", n = n, why = why),
         Some(Ok(Some(m))) => {
             let note = lib
@@ -1266,7 +1298,142 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
             t!("tool_table.applied_holder_active", n = n, holder = m.holder, note = note)
         }
         _ => t!("tool_table.applied", n = n),
+    };
+    Ok(match moved {
+        Some((from, to)) => format!("{msg} · {}", t!("tool_table.standard_moved", from = from, to = to)),
+        None => msg,
     })
+}
+
+/// „Nach Eigene kopieren“: the copy is picked, the table saved.
+fn copy_to_own(state: &mut AppState, number: u32) {
+    match state.cam.tool_library.copy_to_own(number) {
+        Ok(n) => {
+            state.tool_table.pick = state.cam.tool_library.tools.iter().position(|t| t.number == n).unwrap_or(0);
+            state.tool_table.reveal = true;
+            let saved = state.cam.save_tool_library();
+            sync_tools(state);
+            state.meshes_dirty = true;
+            reload_editor(state);
+            state.status = match saved {
+                Ok(()) => t!("tool_table.copied", from = number, to = n),
+                Err(e) => t!("tool_table.not_saved", error = e),
+            };
+        }
+        Err(e) => state.status = t!("tool_table.tool_error", error = e),
+    }
+}
+
+/// The tick of an own tool: whether it is there. Saved at once; what is being
+/// typed in the editor stays.
+fn set_available(state: &mut AppState, number: u32, on: bool) {
+    let Some(t) = state.cam.tool_library.find_mut(number).filter(|t| t.own) else { return };
+    t.available = on;
+    if let Some(b) = state.tool_table.edit_base.as_mut().filter(|b| b.number == number) {
+        b.available = on;
+        state.tool_table.edit_available = on;
+    }
+    state.status = match state.cam.save_tool_library() {
+        Ok(()) if on => t!("tool_table.now_available", n = number),
+        Ok(()) => t!("tool_table.now_missing", n = number),
+        Err(e) => t!("tool_table.not_saved", error = e),
+    };
+}
+
+/// What was clicked in the tree.
+enum TreeClick {
+    Pick(usize),
+    New(ToolWork, usize),
+    Copy(u32),
+    Available(u32, bool),
+}
+
+/// Two trees, „Eigene“ and „Standard“: work material, then kind of tool.
+/// Only folders with something in them.
+fn paint_tree(ui: &mut egui::Ui, tools: &[LibraryTool], pick: usize, reveal: bool) -> Option<TreeClick> {
+    let mut click = None;
+    let shown = tools.get(pick);
+    for own in [true, false] {
+        let of_tree: Vec<(usize, &LibraryTool)> = tools.iter().enumerate().filter(|(_, t)| t.own == own).collect();
+        let title = if own { t!("tool_table.own") } else { t!("tool_table.standard") };
+        let here = |t: &LibraryTool| t.own == own;
+        egui::CollapsingHeader::new(egui::RichText::new(format!("{title} ({})", of_tree.len())).strong())
+            .id_salt(("tt_tree", own))
+            .default_open(true)
+            .open((reveal && shown.is_some_and(here)).then_some(true))
+            .show(ui, |ui| {
+                if own && of_tree.is_empty() {
+                    ui.label(egui::RichText::new(t!("tool_table.own_empty")).small().weak());
+                }
+                for work in ToolWork::ALL {
+                    let of_work: Vec<_> = of_tree.iter().filter(|(_, t)| t.work_material() == work).collect();
+                    if of_work.is_empty() {
+                        continue;
+                    }
+                    let here = |t: &LibraryTool| t.own == own && t.work_material() == work;
+                    egui::CollapsingHeader::new(format!("{} ({})", work.label(), of_work.len()))
+                        .id_salt(("tt_work", own, work))
+                        .default_open(false)
+                        .open((reveal && shown.is_some_and(here)).then_some(true))
+                        .show(ui, |ui| {
+                            for (ki, section) in Section::all().enumerate() {
+                                let of_kind: Vec<_> = of_work.iter().filter(|(_, t)| Section::of(t) == section).collect();
+                                if of_kind.is_empty() {
+                                    continue;
+                                }
+                                let here = |t: &LibraryTool| here(t) && Section::of(t) == section;
+                                egui::CollapsingHeader::new(format!("{} ({})", section.label(), of_kind.len()))
+                                    .id_salt(("tt_kind", own, work, ki))
+                                    .default_open(true)
+                                    .open((reveal && shown.is_some_and(here)).then_some(true))
+                                    .show(ui, |ui| {
+                                        for (i, tool) in of_kind {
+                                            if let Some(c) = paint_leaf(ui, *i, tool, *i == pick, reveal) {
+                                                click = Some(c);
+                                            }
+                                        }
+                                        if own && ui.selectable_label(false, t!("tool_table.new")).clicked() {
+                                            click = Some(TreeClick::New(work, ki));
+                                        }
+                                    });
+                            }
+                        });
+                }
+            });
+    }
+    click
+}
+
+fn paint_leaf(ui: &mut egui::Ui, i: usize, tool: &LibraryTool, selected: bool, reveal: bool) -> Option<TreeClick> {
+    let mut click = None;
+    ui.horizontal(|ui| {
+        if tool.own {
+            let mut on = tool.available;
+            if ui.checkbox(&mut on, "").on_hover_text(t!("tool_table.available_hint")).changed() {
+                click = Some(TreeClick::Available(tool.number, on));
+            }
+        }
+        let mut text = egui::RichText::new(format!("T{} · Ø{} · {}", tool.number, crate::cam::tool_library::trim_float(tool.diameter), tool.name));
+        if tool.own && !tool.available {
+            text = text.weak();
+        }
+        let r = ui.selectable_label(selected, text).on_hover_text(&tool.name);
+        if selected && reveal {
+            r.scroll_to_me(Some(egui::Align::Center));
+        }
+        if r.clicked() {
+            click = Some(TreeClick::Pick(i));
+        }
+        if tool.kind != ToolKind::PlasmaTorch {
+            r.context_menu(|ui| {
+                if ui.button(t!("tool_table.copy_to_own")).clicked() {
+                    click = Some(TreeClick::Copy(tool.number));
+                    ui.close_menu();
+                }
+            });
+        }
+    });
+    click
 }
 
 #[cfg(test)]
@@ -1424,6 +1591,97 @@ mod tests {
         assert!(imp.visible().is_empty());
     }
 
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        fn go(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|x| go(x, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| go(&c.shape, &mut out));
+        out
+    }
+
+    /// 2026-12-31: two trees, „Eigene“ and „Standard“, sorted by the work
+    /// material and then by kind; a copy goes to the own ones and is seen.
+    #[test]
+    fn own_and_standard_tools_by_work_material() {
+        let mut s = AppState::new();
+        s.cam.tool_library =
+            crate::cam::tool_library::ToolLibrary::load_from_path(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/standard/cam_tools.json")).unwrap_or_default();
+        let lib = &mut s.cam.tool_library;
+        let named = |n: u32, name: &str| -> LibraryTool {
+            serde_json::from_value(serde_json::json!({ "number": n, "name": name, "kind": "end_mill", "diameter": 6.0 })).unwrap()
+        };
+        lib.tools = vec![named(1, "Einschneider für Aluminium D6"), named(2, "Fräser für Holz D6"), named(3, "Schaftfräser D6")];
+        assert_eq!(lib.tools.iter().map(|t| t.work_material()).collect::<Vec<_>>(), [ToolWork::Aluminum, ToolWork::Wood, ToolWork::Any]);
+        assert!(lib.tools.iter().all(|t| !t.own && t.available), "an older table: all standard");
+        // Nothing of it in the file until it is set.
+        assert!(!serde_json::to_string(&lib.tools[0]).unwrap().contains("available"));
+
+        sync_tools(&mut s);
+        copy_to_own(&mut s, 1);
+        let own: Vec<_> = s.cam.tool_library.tools.iter().filter(|t| t.own).cloned().collect();
+        assert_eq!((own.len(), own[0].available), (1, true), "{}", s.status);
+        assert!(own[0].number > 3, "a free number");
+        assert_eq!(s.cam.tool_library.tools.len(), 4, "the standard one stays");
+        s.tool_table.open = true;
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            s.tool_table.reveal = true;
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            seen = texts(&ctx.run(input, |ctx| show(ctx, &mut s)).shapes);
+        }
+        let y = |t: &str| seen.iter().find(|x| x.0 == t).unwrap_or_else(|| panic!("{t}: {seen:?}")).1.top();
+        let kind = format!("{} (1)", ToolKind::EndMill.short_label());
+        assert!(y("Eigene (1)") < y("Aluminium (1)") && y("Aluminium (1)") < y(&kind), "{seen:?}");
+        let leaf = format!("T{} · Ø6 · Einschneider für Aluminium D6", own[0].number);
+        assert!(y(&kind) < y(&leaf) && y(&leaf) < y("Standard (3)"));
+
+        // Its own T number: the standard tool there makes room.
+        s.tool_table.edit_number = "2".into();
+        let msg = apply_edits(&mut s).unwrap();
+        let lib = &s.cam.tool_library;
+        assert!(lib.find(2).unwrap().own && lib.tools.len() == 4, "{msg}");
+        assert_eq!(lib.tools.iter().filter(|t| t.name.contains("Holz")).count(), 1);
+        // Not while an operation cuts with it.
+        let mut op = crate::cam::operations::defaults_for_kind(crate::scene::object_id::OperationId(7), crate::scene::object_id::FeatureId(1), crate::cam::OperationKind::PocketMilling);
+        op.tool_id = Some(crate::scene::object_id::ToolId(3));
+        s.cam_engine.operations.push(op);
+        s.tool_table.edit_number = "3".into();
+        assert!(apply_edits(&mut s).is_err());
+        // Ticked off and saved: read back the same.
+        set_available(&mut s, 2, false);
+        assert_eq!(s.cam.tool_library.numbers_at_hand(), Some(Default::default()));
+        let dir = tempfile::tempdir().unwrap();
+        s.cam.tool_library.save_to_path(&dir.path().join("t.json")).unwrap();
+        let back = crate::cam::tool_library::ToolLibrary::load_from_path(&dir.path().join("t.json")).unwrap();
+        assert_eq!(back.tools, s.cam.tool_library.tools);
+        // The standard one cannot be ticked.
+        set_available(&mut s, 1, false);
+        assert!(s.cam.tool_library.find(1).unwrap().available);
+    }
+
+    #[test]
+    fn work_material_from_the_name() {
+        for (text, w) in [
+            ("VHM-Fräser für Hartholz", Some(ToolWork::Wood)),
+            ("303 Stainless Steel", Some(ToolWork::Stainless)),
+            ("6061 Aluminum", Some(ToolWork::Aluminum)),
+            ("Werkzeugstahl", Some(ToolWork::Steel)),
+            ("Alu und Messing", Some(ToolWork::Any)),
+            ("Titanium nitride coated, best value", None),
+            ("Drill 6", None),
+        ] {
+            assert_eq!(ToolWork::named_in(text), w, "{text}");
+        }
+    }
+
     #[test]
     fn new_tool_never_replaces_another() {
         let mut s = AppState::new();
@@ -1435,13 +1693,28 @@ mod tests {
         s.tool_table.pick = s.cam.tool_library.tools.len();
         reload_editor(&mut s);
         s.tool_table.edit_number = a.number.to_string();
-        assert!(apply_edits(&mut s).is_err());
-        s.tool_table.pick = 0;
-        reload_editor(&mut s);
-        s.tool_table.edit_number = b.number.to_string();
-        assert!(apply_edits(&mut s).is_err());
-        assert_eq!(s.cam.tool_library.find(a.number), Some(&a));
-        assert_eq!(s.cam.tool_library.find(b.number), Some(&b));
+        // A standard tool gives its number to an own one and stays in the
+        // table under another (2026-12-31).
+        let n = s.cam.tool_library.tools.len();
+        apply_edits(&mut s).unwrap();
+        let lib = &s.cam.tool_library;
+        assert_eq!(lib.tools.len(), n + 1);
+        assert!(lib.find(a.number).unwrap().own);
+        let moved = lib.tools.iter().find(|t| t.name == a.name && !t.own).unwrap();
+        assert_eq!(LibraryTool { number: a.number, ..moved.clone() }, a);
+        // No other tool does: neither standard nor own.
+        for from in [b.number, a.number] {
+            let other = s.cam.tool_library.tools.iter().find(|t| t.number != from && (from == b.number || t.own)).map_or(b.number, |t| t.number);
+            if from == a.number {
+                s.cam.tool_library.find_mut(other).unwrap().own = true;
+            }
+            let before = s.cam.tool_library.tools.clone();
+            s.tool_table.pick = before.iter().position(|t| t.number == from).unwrap();
+            reload_editor(&mut s);
+            s.tool_table.edit_number = other.to_string();
+            assert!(apply_edits(&mut s).is_err(), "T{from} → T{other}");
+            assert_eq!(s.cam.tool_library.tools, before);
+        }
     }
 
     /// A holder change says whether it counts, keeps the path's tool on screen

@@ -919,18 +919,37 @@ Arbeitsraum passen. Im NC-Programm steht dann ein Hinweis.
 
 ### 6.2 Die Werkzeuge
 
-Klicke im Reiter VORBEREITEN auf **Tabelle…**. Das Fenster zeigt alle
-Werkzeuge mit Nummer, Typ, Durchmesser, Schneidenlänge und Halter.
+Klicke im Reiter VORBEREITEN auf **Tabelle…**. Links stehen zwei Bäume:
 
-- Prüfe, ob die Werkzeuge zu deinen echten Werkzeugen passen. Wichtig sind
-  Durchmesser, Schneidenlänge und Auskragung aus dem Halter.
-- Die Nummer ist die T-Nummer im NC-Programm.
-- Mit dem Import kannst du Werkzeuge aus einer Fusion-360-Bibliothek
-  übernehmen. Der Dialog öffnet den Ordner `tools` des Datenordners.
-- Speichere die Tabelle. Sie liegt in `~/.config/cambene/cam_tools.json`.
+- **Standard** enthält die mitgelieferten und die importierten Werkzeuge.
+- **Eigene** enthält deine Werkzeuge.
 
-Der Auto-Plan nimmt nur Werkzeuge aus dieser Tabelle. Fehlt ein passendes
-Werkzeug, meldet er es mit Vorschlägen.
+Beide sind zuerst nach dem Werkstoff geordnet, für den das Werkzeug gedacht ist,
+und dann nach der Art. Werkzeuge für mehrere Werkstoffe stehen unter
+**Alle Werkstoffe**. Mit **Für Werkstoff** ordnest du ein Werkzeug anders ein.
+
+So legst du deine Werkzeuge an:
+
+1. Klicke unter **Standard** ein Werkzeug an und wähle **Nach Eigene
+   kopieren**, auch mit der rechten Maustaste. Mit **Hinzufügen** legst du ein
+   ganz neues an.
+2. Prüfe Durchmesser, Schneidenlänge und Auskragung aus dem Halter.
+3. Trage deine T-Nummer ein. Sie steht so im NC-Programm. Hat ein
+   Standard-Werkzeug diese Nummer, bekommt es eine andere. Nummern von
+   Werkzeugen, die im Plan benutzt werden, lassen sich nicht ändern.
+4. Klicke auf **Speichern**. Die Tabelle liegt in
+   `~/.config/cambene/cam_tools.json`.
+
+Das Häkchen vor einem eigenen Werkzeug heißt **Vorhanden**. Der Auto-Plan nimmt
+nur eigene Werkzeuge mit Häkchen. Fehlt ein passendes, meldet er es. Solange
+**Eigene** leer ist, nimmt er alle Werkzeuge der Tabelle.
+
+Wählst du eine Bearbeitung selbst, nimmt das Programm zuerst ein vorhandenes
+eigenes Werkzeug und sonst eines aus **Standard**. Im Fenster der Operation
+kannst du jedes Werkzeug wählen.
+
+Mit dem Import übernimmst du Werkzeuge aus einer Fusion-360-Bibliothek. Der
+Dialog öffnet den Ordner `tools` des Datenordners.
 
 ### 6.3 Werkzeuglänge am Sensor messen
 

@@ -95,6 +95,13 @@ impl CamSession {
         Ok(())
     }
 
+    /// The tools the program may choose by itself: the own ones that are
+    /// there; the whole table while there is no own tool.
+    pub fn tools_at_hand(&self) -> Vec<CuttingToolSpec> {
+        let at_hand = self.tool_library.numbers_at_hand();
+        self.tools.values().filter(|t| at_hand.as_ref().is_none_or(|n| n.iter().any(|n| u64::from(*n) == t.id.0))).cloned().collect()
+    }
+
     pub fn save_tool_library(&mut self) -> Result<(), String> {
         self.tool_library.save_user_file()?;
         self.tool_library_unsaved = false;

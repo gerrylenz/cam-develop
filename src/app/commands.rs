@@ -1385,9 +1385,13 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
         return None;
     }
     s.meshes_dirty = true;
-    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
-    if tools.is_empty() {
+    if s.cam.tools.is_empty() {
         s.status = t!("commands.no_tools_in_table").into();
+        return None;
+    }
+    let tools = s.cam.tools_at_hand();
+    if tools.is_empty() {
+        s.status = t!("commands.no_own_tools").into();
         return None;
     }
     let before = op_ids(s);
@@ -1643,7 +1647,12 @@ fn auto_plan_take(
         msg = format!("{}: {msg}", names.join(", "));
     }
     let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
-    s.cam_engine.validate_all(tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    // What stays may have a tool chosen by hand.
+    let all: Vec<_> = s.cam.tools.values().cloned().collect();
+    s.cam_engine.validate_all(&all, s.cam.stock.as_ref(), body_bb.as_ref());
+    if s.cam.tool_library.numbers_at_hand().is_some() {
+        msg = format!("{msg} · {}", t!("commands.own_tools_only", n = tools.len()));
+    }
     for k in kept {
         if let Some(o) = s.cam_engine.operation_mut(k.id) {
             (o.feasibility, o.feasibility_before_paths, o.strategy_notes) = (k.feasibility, k.feasibility_before_paths, k.strategy_notes);
@@ -1842,6 +1851,37 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
 
 /// Plans `kind` for `marked` as the strategy tile does (replacing their
 /// operations by its rules). Returns the ids of the new operations.
+/// Tools for an operation asked for by hand, in turn: the own ones at hand
+/// (with those the plan has already), then the whole table — what is chosen by
+/// hand is not refused for want of an own tool.
+fn tool_pools(s: &AppState) -> Vec<Vec<crate::cam::tool::CuttingToolSpec>> {
+    let all: Vec<_> = s.cam.tools.values().cloned().collect();
+    let mut own = s.cam.tools_at_hand();
+    if own.is_empty() || own.len() == all.len() {
+        return vec![all];
+    }
+    let planned = |t: &crate::cam::tool::CuttingToolSpec| s.cam_engine.operations.iter().any(|o| o.tool_id == Some(t.id));
+    let more: Vec<_> = all.iter().filter(|t| planned(t) && !own.iter().any(|o| o.id == t.id)).cloned().collect();
+    own.extend(more);
+    vec![own, all]
+}
+
+/// `plan` with each of the [`tool_pools`] until one does it; else the last
+/// reason.
+fn with_tool_pools<T>(
+    s: &mut AppState,
+    plan: impl Fn(&mut AppState, &[crate::cam::tool::CuttingToolSpec]) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut last = Err(t!("commands.no_tools_in_table").to_string());
+    for pool in tool_pools(s) {
+        last = plan(s, &pool);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
 pub(crate) fn plan_strategy_for(
     s: &mut AppState,
     kind: crate::cam::OperationKind,
@@ -1864,14 +1904,24 @@ pub(crate) fn plan_strategy_for(
     s.cam_engine.center_drill_first = s.cam.tool_library.machine.center_drill_first;
     s.cam_engine.outer_contour_order = s.cam.tool_library.machine.outer_contour_order;
     s.cam_engine.last_refusals.clear();
-    let msg = s.cam_engine.run_scoped_plan_ex(
-        &tools,
-        origin,
-        s.cam.stock.as_ref(),
-        marked,
-        kind,
-        (!breps.map.is_empty()).then_some(&breps.map),
-    );
+    // With the tools at hand; when none of them does it, with any.
+    let findings = s.cam_engine.machine_findings.clone();
+    let mut msg = String::new();
+    for pool in tool_pools(s) {
+        s.cam_engine.last_refusals.clear();
+        s.cam_engine.machine_findings = findings.clone();
+        msg = s.cam_engine.run_scoped_plan_ex(
+            &pool,
+            origin,
+            s.cam.stock.as_ref(),
+            marked,
+            kind,
+            (!breps.map.is_empty()).then_some(&breps.map),
+        );
+        if op_ids(s) != before {
+            break;
+        }
+    }
     let new: Vec<_> = op_ids(s).into_iter().filter(|id| !before.contains(id)).collect();
     // Refused, the plan is as it was: also what the paths said about it.
     if op_ids(s) != before {
@@ -1909,7 +1959,7 @@ fn r_strat_mantle(s: &mut AppState, _: &mut CommandCtx) {
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
     s.cam_engine.last_refusals.clear();
-    match crate::app::part_pose::plan_mantles(s, &tools) {
+    match with_tool_pools(s, crate::app::part_pose::plan_mantles) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
             let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
@@ -1934,7 +1984,7 @@ fn r_strat_turning(s: &mut AppState, _: &mut CommandCtx) {
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
     s.cam_engine.last_refusals.clear();
-    match crate::app::part_pose::plan_turning(s, &tools) {
+    match with_tool_pools(s, crate::app::part_pose::plan_turning) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
             let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
@@ -1959,7 +2009,7 @@ fn r_strat_round_mesh(s: &mut AppState, _: &mut CommandCtx) {
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
     s.cam_engine.last_refusals.clear();
-    match crate::app::part_pose::plan_round_mesh(s, &tools) {
+    match with_tool_pools(s, crate::app::part_pose::plan_round_mesh) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
             let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
@@ -1984,7 +2034,7 @@ fn r_strat_tube_end(s: &mut AppState, _: &mut CommandCtx) {
     let tools: Vec<_> = s.cam.tools.values().cloned().collect();
     let before = op_ids(s);
     s.cam_engine.last_refusals.clear();
-    match crate::app::part_pose::plan_tube_end(s, &tools) {
+    match with_tool_pools(s, crate::app::part_pose::plan_tube_end) {
         Ok(msg) => {
             apply_formula_cuts_to_new(s, &before);
             let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
@@ -2030,7 +2080,7 @@ fn r_strat_rough3d_part(s: &mut AppState, _: &mut CommandCtx) {
     let several = s.document.as_ref().is_some_and(|d| d.bodies.len() > 1);
     let planned = match s.cam.stock.clone() {
         _ if several => Err(t!("rough3d.several_bodies").to_string()),
-        Some(stock) => s.cam_engine.plan_part_roughing(&tools, &stock),
+        Some(stock) => with_tool_pools(s, |s, tools| s.cam_engine.plan_part_roughing(tools, &stock)),
         None => Err(t!("commands.why.no_stock").to_string()),
     };
     match planned {
@@ -2076,7 +2126,14 @@ fn r_strat_pencil(s: &mut AppState, _: &mut CommandCtx) {
     let before = op_ids(s);
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
     s.cam_engine.last_refusals.clear();
-    let msg = s.cam_engine.plan_pencil(&tools, &marked, (!breps.map.is_empty()).then_some(&breps.map));
+    let mut msg = String::new();
+    for pool in tool_pools(s) {
+        s.cam_engine.last_refusals.clear();
+        msg = s.cam_engine.plan_pencil(&pool, &marked, (!breps.map.is_empty()).then_some(&breps.map));
+        if op_ids(s) != before {
+            break;
+        }
+    }
     if op_ids(s) == before {
         s.show_refused(&t!("planning.pencil_op"), &msg);
     } else {

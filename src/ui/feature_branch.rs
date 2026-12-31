@@ -292,7 +292,8 @@ fn thread_in_core_hole(state: &mut AppState, f: &CamFeature, series: crate::cam:
         .machine_findings
         .retain(|m| !(m.feature_id == f.id && m.operation == Some(OperationKind::ThreadMilling)));
     let des = crate::cam::thread::designation_of(series, d, p, op.thread.right_hand);
-    match crate::cam::thread::pick_tool(&op.thread, &site, &tools) {
+    let own = state.cam.tools_at_hand();
+    match crate::cam::thread::pick_tool(&op.thread, &site, &own).or_else(|| crate::cam::thread::pick_tool(&op.thread, &site, &tools)) {
         Some(t) => {
             if let Some(tool) = state.cam.tools.get(&t) {
                 crate::cam::cutting_data::change_tool(
@@ -342,7 +343,7 @@ fn tap_in_core_hole(
         ..Default::default()
     };
     let tools: Vec<_> = state.cam.tools.values().cloned().collect();
-    let Some(tap) = ap::tap_for(&tools, f, &spec).cloned() else {
+    let Some(tap) = ap::tap_for(&state.cam.tools_at_hand(), f, &spec).or_else(|| ap::tap_for(&tools, f, &spec)).cloned() else {
         return false;
     };
     state.cam_engine.select_feature_only(f.id);
