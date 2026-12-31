@@ -4884,6 +4884,37 @@ fn round_tube_with_openings() -> opencascade::primitives::Shape {
     tube
 }
 
+/// 2026-12-31: a round tube on the rotary axis got the form last used, a
+/// block, and so was shown solid. The dialog opens with a round tube for it;
+/// the next part starts from the form the user chose. A square tube and a
+/// solid shaft keep that form.
+#[test]
+fn a_round_tube_on_the_axis_gets_round_stock() {
+    use crate::cam::stock_spec::StockForm;
+    use crate::ui::stock_dialog::{StockDialog, accept};
+    use opencascade::primitives::Shape;
+    let square: Shape = Shape::box_from_corners(DVec3::new(0.0, -30.0, -30.0), DVec3::new(200.0, 30.0, 30.0))
+        .subtract(&Shape::box_from_corners(DVec3::new(-1.0, -27.0, -27.0), DVec3::new(201.0, 27.0, 27.0)))
+        .into();
+    let shaft = Shape::cylinder(DVec3::ZERO, 30.0, DVec3::X, 200.0);
+    for (what, part, round) in [("tube", round_tube_with_openings(), true), ("square", square, false), ("shaft", shaft, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = clamped_for_plasma(part, dir.path(), None);
+        assert_eq!(s.stock_spec.form, StockForm::Rect);
+        let bb = crate::app::commands::stock_aabb_from_model(&s).unwrap();
+        let d = StockDialog::open(&s, bb);
+        assert_eq!(d.spec.form == StockForm::Round, round, "{what}");
+        accept(&mut s, &d).unwrap();
+        assert_eq!(s.cam.stock.as_ref().unwrap().bore() > 26.9, round, "{what}");
+        assert_eq!((s.stock_spec.form, s.stock_spec.wall), (StockForm::Rect, 0.0), "{what}");
+        if round {
+            // Not clamped: as last used.
+            s.cam.rotary_mount = None;
+            assert_eq!(StockDialog::open(&s, bb).spec.form, StockForm::Rect);
+        }
+    }
+}
+
 /// 2026-12-17: a round tube on the rotary axis was planned as a flat plate
 /// (cuts along its middle, the axis standing). Now its openings are cut with
 /// the tube turning under the torch: always straight over the axis, at one

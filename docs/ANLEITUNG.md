@@ -1443,9 +1443,9 @@ jeden Strich einmal in der Mitte ab, breite Stellen räumt es nicht aus.
 
 1. Spanne das Rohr unter VORBEREITEN mit **4. Achse**. Das Ende, das du fräsen
    willst, zeigt vom Futter weg.
-2. Stell das Rohteil auf **rund**, mit dem Durchmesser des Rohrs, und auf der
-   freien Seite länger als das Teil, zum Beispiel um 30 mm. Bei
-   **Wandstärke** steht schon die dünnste Wand, in die das Teil passt. Ist dein
+2. Leg das Rohteil an. Für ein rundes Rohr auf der 4. Achse ist **Rund** schon
+   gewählt. Gib ihm den Durchmesser des Rohrs und mach es auf der freien Seite
+   länger als das Teil, zum Beispiel um 30 mm. Bei **Wandstärke** steht schon die dünnste Wand, in die das Teil passt. Ist dein
    Rohr dicker, trage seine Wand ein.
 3. Ein schräges oder geformtes Ende plant **Auto-Plan** von selbst. Für ein
    gerades Ende klicke auf PLANEN → 4. Achse → **Rohrende**.

@@ -26,6 +26,9 @@ pub struct StockDialog {
     /// The wall follows the part (a tube is made of a tube) until the user
     /// enters one.
     pub wall_auto: bool,
+    /// The form last used, while the dialog itself has chosen round for a
+    /// round tube on the rotary axis.
+    pub form_before: Option<StockForm>,
     /// Workpiece material (all operations take their cutting values from it).
     pub material: Material,
     pub error: Option<String>,
@@ -39,7 +42,9 @@ impl StockDialog {
     pub fn open(state: &AppState, part: Aabb) -> Self {
         let mut d = Self::with(state, part, state.stock_spec.clone());
         d.wall_auto = d.spec.wall == 0.0;
-        d.follow_tube(state.cam.rotary_mount.map(|m| m.axis));
+        let clamped = state.cam.rotary_mount.map(|m| m.axis);
+        d.round_for_tube(clamped);
+        d.follow_tube(clamped);
         d
     }
 
@@ -69,6 +74,26 @@ impl StockDialog {
         let k = self.spec.resolved_axis(&self.part, clamped);
         let bare = StockSpec { sizing: StockSizing::PartOnly, ..self.spec.clone() };
         self.outer_radius(&bare, clamped).is_some_and(|r| self.inner[k] >= 0.6 * r && self.part.size()[k] >= 2.0 * r)
+    }
+
+    /// A round tube on the rotary axis is made of a round tube, whatever form
+    /// was used last (a block has no bore and corners all round to mill off).
+    fn round_for_tube(&mut self, clamped: Option<glam::DVec3>) {
+        use crate::cam::stock_spec::RoundAxis;
+        let Some(axis) = clamped.filter(|_| self.spec.form != StockForm::Round) else { return };
+        let was = self.spec.clone();
+        (self.spec.form, self.spec.round_axis, self.spec.per_part) = (StockForm::Round, RoundAxis::Auto, false);
+        let k = self.spec.resolved_axis(&self.part, clamped);
+        let size = self.part.size();
+        let half = 0.5 * (0..3).filter(|i| *i != k).map(|i| size[i]).fold(0.0, f64::max);
+        let bare = StockSpec { sizing: StockSizing::PartOnly, ..self.spec.clone() };
+        // A square tube reaches farther out at its corners.
+        let round = self.outer_radius(&bare, Some(axis)).is_some_and(|r| r <= 1.02 * half);
+        if round && self.is_tube(clamped) {
+            self.form_before = Some(was.form);
+        } else {
+            self.spec = was;
+        }
     }
 
     /// Keeps the wall that of the tube the part is, else 0 (solid).
@@ -107,7 +132,7 @@ impl StockDialog {
             Some(_) => 1,
             None => state.cam.stock_groups(&state.scene).map_or(1, |g| g.len()),
         };
-        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, inner, wall_auto: false, material: state.cam.library_material, error: None, edited: None }
+        Self { spec, part, parts, offsets: crate::app::commands::work_offsets(state), verts, inner, wall_auto: false, form_before: None, material: state.cam.library_material, error: None, edited: None }
     }
 }
 
@@ -309,8 +334,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         }
         ui.horizontal(|ui| {
             ui.label(t!("stock_dialog.form"));
-            ui.selectable_value(&mut spec.form, StockForm::Rect, t!("stock_dialog.rect"));
-            ui.selectable_value(&mut spec.form, StockForm::Round, t!("stock_dialog.round"));
+            let rect = ui.selectable_value(&mut spec.form, StockForm::Rect, t!("stock_dialog.rect")).clicked();
+            let round = ui.selectable_value(&mut spec.form, StockForm::Round, t!("stock_dialog.round")).clicked();
+            if rect || round {
+                dlg.form_before = None;
+            }
         });
         // Round: axis X / Y / Z (2026-12-06); automatic = the rotary axis
         // the part is clamped on, else its longest side.
@@ -467,6 +495,9 @@ pub(crate) fn accept(state: &mut AppState, dlg: &StockDialog) -> Result<usize, S
             crate::app::commands::create_stock_from_spec(s).map(|()| {
                 // The wall belongs to this part; the next one may be solid.
                 s.stock_spec.wall = 0.0;
+                if let Some(form) = dlg.form_before {
+                    s.stock_spec.form = form;
+                }
                 s.set_workpiece_material(dlg.material)
             })
         });
