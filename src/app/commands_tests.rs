@@ -1957,6 +1957,56 @@ fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
     assert!(s.cam_engine.features.iter().any(|f| f.stable_key == plate.stable_key));
 }
 
+/// The upper and the lower rim of the same walls are one contour, whichever
+/// is picked first; the underside's outer edge is the part's outer contour,
+/// not an opening (2026-12-31).
+#[test]
+fn both_rims_of_a_wall_are_one_contour() {
+    use crate::viewport::viewport::HoverChain;
+    use glam::DVec3;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("platte.step");
+    // A plate 80 × 40 × 10, a pocket 20 × 10 × 6 deep, a window 15 × 10
+    // through it and a boss 10 × 12 × 5 on top.
+    let cut = |s: Shape, a: DVec3, b: DVec3| -> Shape { s.subtract(&Shape::box_from_corners(a, b)).into() };
+    let mut part = Shape::box_from_corners(DVec3::ZERO, DVec3::new(80.0, 40.0, 10.0));
+    part = part.union(&Shape::box_from_corners(DVec3::new(60.0, 14.0, 5.0), DVec3::new(70.0, 26.0, 15.0))).into();
+    part = cut(part, DVec3::new(5.0, 15.0, 4.0), DVec3::new(25.0, 25.0, 20.0));
+    part = cut(part, DVec3::new(35.0, 15.0, -5.0), DVec3::new(50.0, 25.0, 20.0));
+    Shape::write_all_step(&[part], &step).unwrap();
+    for from_below in [false, true] {
+        let mut s = headless_state();
+        let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+        s.replace_model(doc, scene);
+        assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+        let obj = s.scene.objects.iter().find(|o| o.cad_body_id.is_some() && o.mesh_id.is_some()).unwrap().clone();
+        let mesh = obj.mesh_id.unwrap();
+        let lines = s.scene.edge_lines.get(&mesh).unwrap().clone();
+        let mut chains: Vec<_> =
+            (0..lines.len()).filter_map(|i| crate::cam::feature_recognition::edge_chain::chain_from_edge(&lines, i, DVec3::Z)).collect();
+        chains.sort_by(|a, b| if from_below { a.height.total_cmp(&b.height) } else { b.height.total_cmp(&a.height) });
+        let world = s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY);
+        for chain in chains {
+            let hc = HoverChain { body_id: obj.cad_body_id.unwrap(), mesh_id: mesh, world, up_local: DVec3::Z, chain, edge_run: false };
+            s.apply_chain_pick(&hc, false);
+            assert_eq!(s.cam_engine.marked_features().len(), 1, "{}", s.status);
+        }
+        let mut made: Vec<(i64, i64, i64, bool)> = s
+            .cam_engine
+            .features
+            .iter()
+            .filter(|f| f.stable_key.starts_with("chain."))
+            .map(|f| {
+                let r = |v: f64| (v * 10.0).round() as i64;
+                (r(f.dimensions.primary), r(f.dimensions.secondary), r(f.dimensions.depth), f.inner_contour)
+            })
+            .collect();
+        made.sort();
+        assert_eq!(made, [(120, 100, 50, false), (150, 100, 100, true), (200, 100, 60, true), (800, 400, 100, false)], "from below: {from_below}");
+    }
+}
+
 /// A chain round a window in a tube's top wall is the contour of an opening:
 /// Konturfräsen runs inside it with a cutter that fits its width, says the
 /// radius its corners keep, and the path is not refused for cutting into the

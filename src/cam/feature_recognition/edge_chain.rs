@@ -387,8 +387,9 @@ pub fn contour_from_chain(
     // An opening (window, cut-out, pocket rim): the part lies outside the
     // chain. The flat face along the chain lies inside it for an outer
     // contour seen from above and outside it for an opening; a floor (walls
-    // above the chain) the other way round.
-    let opening = chain.closed && carrier_inside(body, chain, up).is_some_and(|inside| inside == walls_above);
+    // above the chain) the other way round. A face looking down (the part's
+    // underside) has its material above: the other way round again.
+    let opening = chain.closed && carrier_inside(body, chain, up).is_some_and(|(inside, looks_up)| inside == (walls_above == looks_up));
     let lowest = |f: &crate::cad::geometry::CadFace| {
         f.bounding_box.map_or(f.center.dot(up), |b| {
             (0..8)
@@ -459,9 +460,9 @@ pub fn contour_from_chain(
 }
 
 /// Whether the flat face along a closed chain (across `up`) lies inside the
-/// chain: probed just beside its longest segment on both sides. `None`: no
-/// such face or no clear side.
-fn carrier_inside(body: &crate::cad::geometry::CadBody, chain: &EdgeChain, up: DVec3) -> Option<bool> {
+/// chain: probed just beside its longest segment on both sides; and whether
+/// the face looks along `up`. `None`: no such face or no clear side.
+fn carrier_inside(body: &crate::cad::geometry::CadBody, chain: &EdgeChain, up: DVec3) -> Option<(bool, bool)> {
     let carrier = chain
         .carrier_faces
         .iter()
@@ -500,12 +501,37 @@ fn carrier_inside(body: &crate::cad::geometry::CadBody, chain: &EdgeChain, up: D
     let left = up.cross(b - a).normalize_or_zero();
     let inward = if area > 0.0 { left } else { -left };
     let m = (a + b) * 0.5;
+    let looks_up = carrier.normal.dot(up) > 0.0;
     const PROBE_MM: f64 = 0.1;
     match (in_face(xy(m + inward * PROBE_MM)), in_face(xy(m - inward * PROBE_MM))) {
-        (true, false) => Some(true),
-        (false, true) => Some(false),
+        (true, false) => Some((true, looks_up)),
+        (false, true) => Some((false, looks_up)),
         _ => None,
     }
+}
+
+/// Whether two contours from chains are the same cut: the upper and the lower
+/// rim of the same walls give the same outline, top and depth.
+pub fn same_cut(a: &crate::cam::feature::CamFeature, b: &crate::cam::feature::CamFeature) -> bool {
+    const SAME_MM: f64 = 0.05;
+    let up = a.orientation.normalize_or_zero();
+    let chain = |f: &crate::cam::feature::CamFeature| f.stable_key.starts_with("chain.") && f.boundary_polyline.len() >= 3;
+    let on = |p: DVec3, ring: &[DVec3]| {
+        (0..ring.len()).any(|i| {
+            let (s, e) = (ring[i], ring[(i + 1) % ring.len()]);
+            let d = e - s;
+            let t = if d.length_squared() > 0.0 { ((p - s).dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+            (s + d * t).distance(p) <= SAME_MM
+        })
+    };
+    chain(a)
+        && chain(b)
+        && a.body_id == b.body_id
+        && a.inner_contour == b.inner_contour
+        && b.orientation.normalize_or_zero().dot(up) > 1.0 - 1e-6
+        && (a.dimensions.depth - b.dimensions.depth).abs() <= SAME_MM
+        && a.boundary_polyline.iter().all(|p| on(*p, &b.boundary_polyline))
+        && b.boundary_polyline.iter().all(|p| on(*p, &a.boundary_polyline))
 }
 
 /// Stable key of a chain: body and its sorted edge indices.

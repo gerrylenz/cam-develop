@@ -603,8 +603,8 @@ impl CamEngine {
     }
 
     /// Contour from a chain selection ([`crate::cam::feature_recognition::edge_chain`]):
-    /// the same chain (stable key) is the existing feature, else `make` builds
-    /// it with a new id. Returns its id.
+    /// the same chain (stable key), or the other rim of the same walls, is the
+    /// existing feature, else `make` builds it with a new id. Returns its id.
     pub fn add_chain_feature(
         &mut self,
         stable_key: &str,
@@ -623,6 +623,10 @@ impl CamEngine {
             return Ok(self.features[i].id);
         }
         let feat = make(FeatureId(self.ids.next()))?;
+        // The other rim of walls picked before: the same contour.
+        if let Some(f) = self.features.iter().find(|f| crate::cam::feature_recognition::edge_chain::same_cut(f, &feat)) {
+            return Ok(f.id);
+        }
         let id = feat.id;
         self.features.push(feat);
         Ok(id)
