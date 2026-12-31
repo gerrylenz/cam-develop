@@ -68,6 +68,18 @@ impl CamSession {
         })
     }
 
+    /// The rotary axis with the chuck as it holds the part (`None`: not
+    /// clamped on it).
+    pub fn rotary_place(&self, scene: &Scene) -> Option<crate::cam::plasma::RotaryPlace> {
+        let m = self.rotary_mount?;
+        let limits_deg = match self.tool_library.machine.kinematics.rotary {
+            crate::cam::machine_kinematics::RotaryConfig::Configured(a) => a.travel_theta(),
+            _ => None,
+        };
+        let axis = crate::cam::wrap::WrapAxis::new(m.jaw_end(), m.axis, DVec3::Z)?;
+        Some(crate::cam::plasma::RotaryPlace { axis, limits_deg, jaw_r: self.jaw_reach(scene, &m) })
+    }
+
     /// How far the jaws reach out from the rotary axis [mm], in front of the
     /// chuck's face: from the chuck model as shown (closed onto what is
     /// clamped), else the chuck's Ø.

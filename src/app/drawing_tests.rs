@@ -1806,3 +1806,146 @@ fn the_laser_engraves_a_text_in_its_own_program() {
         assert!(commands::build_program(&mut s, false).is_err());
     }
 }
+
+/// 2026-12-31: the laser engraves round a tube and a solid shaft in the
+/// chuck: on the surface, within the drawing, the head straight over every
+/// spot, in a program of its own; before the part is clamped it says so.
+#[test]
+fn the_laser_engraves_round_a_tube_and_a_shaft() {
+    use crate::cad::shapes::ShapeKind;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryChuck, RotaryConfig};
+    use crate::cam::plasma::{ENGRAVE_DEPTH_MM, TubeProgram, machine_position};
+    use crate::cam::stock_spec::{StockForm, StockSpec};
+    use crate::cam::toolpath::MoveRole;
+    let dir = tempfile::tempdir().unwrap();
+    let berlin = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/vorlagen/schild.svg");
+    for (kind, areas, limits) in [(ShapeKind::Tube, false, None), (ShapeKind::Tube, true, Some((-180.0, 180.0))), (ShapeKind::Shaft, true, None)] {
+        let what = format!("{kind:?} areas {areas}");
+        let step = shapes::make(&ShapeSpec { kind, diameter: 50.0, tube_wall: 5.0, length: 150.0, ..Default::default() }, dir.path()).unwrap();
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.cam.tool_library.machine.process = MachineProcess::Laser;
+        let chuck = RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true };
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis { name: RotaryAxisName::A, axis_machine: DVec3::X, limits_deg: limits, center_wcs: None, reversed: false, chuck: Some(chuck) });
+        s.cam_engine.machine_kinematics.postprocessor_rotary_output = true;
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        import(&mut s, &step, None);
+        let wall = if kind == ShapeKind::Tube { 5.0 } else { 0.0 };
+        commands::create_stock(&mut s, StockSpec { form: StockForm::Round, radial: 0.0, wall, ..Default::default() }).unwrap();
+        // Laid on before it is clamped: planned only in the chuck.
+        s.open_drawing(&berlin, DrawingUse::Engrave).unwrap();
+        let d = s.template_dialog.take().unwrap();
+        s.lay_drawing(&d).unwrap();
+        run(&mut s, "laser.engrave");
+        assert!(s.cam_engine.operations.is_empty() && s.status == t!("drawing.laser_clamp_first"), "{}", s.status);
+        let (change, mount) = crate::app::part_pose::mount_on_rotary_pose(&s, 10.0, false).unwrap();
+        assert!(s.request_mount(change, mount, |_| true));
+        let (path, pose, _) = s.pending_reimport.take().unwrap();
+        import(&mut s, &path, Some(pose));
+        for f in s.cam_engine.features.iter_mut().filter(|f| crate::cam::engrave_template::is_template(f)) {
+            f.enabled = false;
+        }
+        // Laid on in the chuck, as in the window.
+        s.open_drawing(&berlin, DrawingUse::Engrave).unwrap();
+        let mut d = s.template_dialog.take().unwrap();
+        d.follow_lines = !areas;
+        d.place.width = 60.0;
+        s.drawing_check(&d).unwrap();
+        let mut flat = s.template_dialog.take().unwrap_or_else(|| { s.open_drawing(&berlin, DrawingUse::Engrave).unwrap(); s.template_dialog.take().unwrap() });
+        flat.wind = false;
+        assert!(s.drawing_check(&flat).is_err(), "flat on a round part in the chuck");
+        for u in [DrawingUse::Through, DrawingUse::CutOut, DrawingUse::Pocket] {
+            assert!(s.drawing_refused(u).is_some());
+        }
+        let fid = s.lay_drawing(&d).unwrap();
+        run(&mut s, "laser.engrave");
+        assert_eq!(s.cam_engine.operations.len(), 1, "{what}: {}", s.status);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations[0].clone();
+        assert_eq!(op.feature_id, fid);
+        let tp = s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{what}: {:?} {}", op.strategy_notes, s.status))].clone();
+        eprintln!("{what}: {:?} {:?}", op.feasibility, op.strategy_notes);
+        assert!(op.feasibility != crate::cam::FeasibilityStatus::Infeasible);
+
+        let g = s.cam_engine.feature(fid).unwrap().wrap.clone().unwrap();
+        let ax = tp.rotary.unwrap();
+        let rings: Vec<Vec<(f64, f64)>> =
+            crate::cam::wrap::rings_on_axis(&g, &ax).unwrap().iter().map(|r| r.iter().map(|p| (p.0, p.1 * 25.0)).collect()).collect();
+        let edge = |p: DVec3| {
+            let (u, phi, _) = ax.cylindrical(p);
+            [-1.0, 0.0, 1.0].map(|k| (u, (phi + k * std::f64::consts::TAU) * 25.0))
+        };
+        let mut starts = 0;
+        for w in tp.points.windows(2) {
+            let (p, a) = (&w[1], w[1].rotary_deg.unwrap());
+            assert!(limits.is_none_or(|l: (f64, f64)| a >= l.0 - 1e-6 && a <= l.1 + 1e-6), "{what}: A{a}");
+            // On top of the bar, the head straight over it.
+            let q = machine_position(&tp, p) - ax.point;
+            assert!((q - ax.dir * q.dot(ax.dir)).normalize().dot(DVec3::Z) > 1.0 - 1e-9, "{what}: {q:?}");
+            starts += usize::from(p.role == MoveRole::Plunge);
+            if p.role == MoveRole::RapidTraverse {
+                let mid = ax.cylindrical(0.5 * (w[0].position + p.position)).2;
+                assert!(mid > 25.0, "{what}: a rapid through the part at {mid}");
+            }
+            if p.role != MoveRole::Cut {
+                continue;
+            }
+            for k in 0..=4 {
+                let q = w[0].position.lerp(p.position, k as f64 / 4.0);
+                let rho = ax.cylindrical(q).2;
+                assert!((rho - (25.0 - ENGRAVE_DEPTH_MM)).abs() < 0.011, "{what}: {rho}");
+                use crate::cam::toolpath_gen::engraving::{edge_dist, inside};
+                let off = edge(q).map(|q| edge_dist(&rings, q));
+                if areas {
+                    let in_it = (0..3).any(|i| inside(&rings, edge(q)[i]) && off[i] > 0.09);
+                    assert!(in_it, "{what}: {q:?} {off:?}");
+                } else {
+                    assert!(off.iter().any(|d| *d < 0.01), "{what}: {off:?}");
+                }
+            }
+        }
+        assert!(starts > 0);
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        assert!(report.hits.is_empty(), "{what}: {}: {:?}", report.summary(), report.hits);
+
+        // The tube mode: the nozzle at the engraving's height over Ø 50.
+        let height = s.cam.tool_library.machine.laser.material().unwrap().engraving().cut_height;
+        let n = commands::build_program(&mut s, false).unwrap();
+        eprintln!("{}", n.lines().take(45).collect::<Vec<_>>().join("\n"));
+        assert_eq!(n.matches("M3 $0 S1").count(), starts);
+        let probes = n.matches("G38.2").count();
+        eprintln!("{what}: {starts} starts, {probes} probings");
+        assert!(probes >= 1 && probes <= starts && (!areas || probes < starts));
+        assert!(n.contains("Leistung 10 Prozent") && n.contains(&format!("G1 Z[#<top>+{height:.3}]")), "{what}");
+        // The engraving's feed on the surface, whatever the axis does.
+        let feed = s.cam.tool_library.machine.laser.material().unwrap().engraving().feed;
+        let word = |l: &str, c: char| l.split_whitespace().find_map(|w| w.strip_prefix(c)?.parse::<f64>().ok());
+        let (mut x, mut a, mut inverse, mut turned) = (0.0, 0.0, false, 0);
+        for l in n.lines() {
+            inverse = if l == "G93" { true } else { inverse && l != "G94" };
+            let (nx, na) = (word(l, 'X').unwrap_or(x), word(l, 'A').unwrap_or(a));
+            if l.starts_with("G1 X") {
+                let way = (nx - x).hypot((na - a).to_radians() * 25.0);
+                let f = word(l, 'F').unwrap() * if inverse { way } else { 1.0 };
+                assert!(way < 0.05 || (f / feed - 1.0).abs() < 0.05, "{what}: {l} → {f}");
+                turned += usize::from(inverse);
+            }
+            (x, a) = (nx, na);
+        }
+        assert!(turned > 0);
+        s.cam.tool_library.machine.laser.tube_program = TubeProgram::HeightControl;
+        let n = commands::build_program(&mut s, false).unwrap();
+        assert!(n.matches("M3 $0 S1").count() == starts && !n.lines().any(|l| l.starts_with('G') && l.contains('Z')), "{what}");
+        assert!(n.contains("G93\nG1"), "{what}");
+
+        // „Plan“: the plain part has nothing to cut but maybe its ends.
+        s.cam.tool_library.machine.laser.materials[0].thickness = 5.0;
+        run(&mut s, "plan.auto");
+        eprintln!("{what}: {}", s.status);
+        assert!(s.cam_engine.operations[0].laser_engrave);
+        assert_eq!(s.cam_engine.operations.len() == 1, kind == ShapeKind::Shaft, "{what}: {}", s.status);
+        // Under the plasma no engraving.
+        run(&mut s, "process.plasma");
+        assert!(s.drawing_refused(DrawingUse::Engrave).is_some());
+    }
+}

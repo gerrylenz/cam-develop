@@ -418,8 +418,9 @@ This page lists every limitation the code shows.
 - The program does not switch power, gas, pressure, focus or pulse frequency.
   They are text in the program header.
 - Piercing knows height and time only, no power steps.
-- Texts and drawings laid on are engraved on flat faces from above; no tubes,
-  shafts or photos. Engraving and cutting go into two programs. The depth is not
+- Texts and drawings laid on are engraved on flat faces from above and round
+  round tubes and shafts in the chuck; no square tubes in the chuck and no
+  photos. Engraving and cutting go into two programs. The depth is not
   calculated.
 - QtPlasmaC treats every engraved line like a cut with a start of its own. Many
   short lines therefore take long.

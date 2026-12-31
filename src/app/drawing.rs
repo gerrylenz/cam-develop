@@ -361,7 +361,7 @@ impl AppState {
     /// Why `what` cannot be done here at all.
     pub fn drawing_refused(&self, what: DrawingUse) -> Option<&'static str> {
         if what == DrawingUse::Engrave {
-            return if self.cam.is_laser() && self.cam.rotary_mount.is_some() {
+            return if self.cam.is_laser() && self.cam.rotary_mount.is_some() && self.drawing_mantles().is_empty() {
                 Some(t!("drawing.laser_flat_only"))
             } else if self.cam.is_plasma() && !self.cam.is_laser() {
                 Some(t!("drawing.why_plasma"))
@@ -402,8 +402,8 @@ impl AppState {
             return Err(t!("drawing.too_deep", h = format!("{:.2} mm", d.part.size().z)).into());
         }
         let (lo, hi) = d.template.placed_extent(&d.place).ok_or(t!("template.no_outline"))?;
-        if d.mantle().is_some() && self.cam.is_laser() {
-            return Err(t!("drawing.laser_flat_only").into());
+        if d.what == DrawingUse::Engrave && d.mantle().is_none() && self.cam.is_laser() && self.cam.rotary_mount.is_some() {
+            return Err(t!("drawing.laser_wind").into());
         }
         if let Some(m) = d.mantle() {
             let (min, max) = m.area();

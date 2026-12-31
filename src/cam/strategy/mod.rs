@@ -197,6 +197,16 @@ pub fn evaluate_operation(feature: &CamFeature, op: &crate::cam::operations::Cam
         d.push(StrategyVerdict::Suitable, t!("strategy.plasma.tube_ok"));
         return d;
     }
+    // The laser round a tube or a bar: the rotary axis turns the drawing up.
+    if let Some(w) = feature.wrap.as_ref().filter(|_| op.laser_engrave) {
+        let mut d = StrategyDecision::suitable();
+        if w.axis_dir.dot(tool_axis.normalize_or_zero()).abs() > SIDE_FACE_MAX_COS {
+            d.push(StrategyVerdict::Unsuitable, t!("strategy.wrap.axis"));
+        } else {
+            d.push(StrategyVerdict::Suitable, t!("strategy.plasma.engrave_round"));
+        }
+        return d;
+    }
     evaluate_strategy(feature, op.kind, tool_axis)
 }
 

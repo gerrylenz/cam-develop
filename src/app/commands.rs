@@ -1016,7 +1016,7 @@ fn plate_thicknesses(s: &AppState) -> Vec<f64> {
 
 /// Under the laser the drawings laid on are engraved before the cuts;
 /// `only_engrave`: nothing but those.
-fn plan_plasma(s: &mut AppState, only_engrave: bool) -> String {
+fn plan_plasma(s: &mut AppState, mut only_engrave: bool) -> String {
     let settings = s.cam.tool_library.machine.cutter().clone();
     let Some(m) = settings.material().cloned() else {
         return t!("plasma.no_material").into();
@@ -1043,12 +1043,32 @@ fn plan_plasma(s: &mut AppState, only_engrave: bool) -> String {
     if targets.is_empty() {
         return t!("plasma.no_part").into();
     }
+    // The drawings and texts laid on, engraved first: the part still hangs in
+    // the sheet. With: wound round a tube or a bar.
+    let engravings: Vec<(crate::scene::object_id::FeatureId, String, bool)> = if s.cam.is_laser() {
+        s.cam_engine
+            .features
+            .iter()
+            .filter(|f| f.enabled && (f.kind == crate::cam::FeatureKind::Engraving || f.wrap.is_some()) && crate::cam::engrave_template::is_template(f))
+            .map(|f| (f.id, f.drawn.as_ref().map_or_else(|| f.name.clone(), |d| d.name.clone()), f.wrap.is_some()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if s.cam.rotary_mount.is_none() && engravings.iter().any(|e| e.2) {
+        return t!("drawing.laser_clamp_first").into();
+    }
     // One plasma cutting per contour (accepted 2026-12-13), in cutting
     // order, each to switch off on its own; a body whose contours cannot be
     // read: one cutting of all of them.
     let tube = match (s.cam.rotary_mount, s.document.as_ref()) {
         (Some(_), Some(d)) => match s.cam.plasma_tube(&s.scene, d) {
             Some(t) => Some(t),
+            // A solid bar: nothing to cut, but the laser engraves round it.
+            None if s.cam.is_laser() && engravings.iter().any(|e| e.2) => {
+                only_engrave = true;
+                None
+            }
             // Clamped, but nothing the torch can cut there.
             None => return t!("plasma.not_a_tube").into(),
         },
@@ -1109,18 +1129,6 @@ fn plan_plasma(s: &mut AppState, only_engrave: bool) -> String {
             note = Some(t!("plasma.selection_planned", n = n, all = all).into());
         }
     }
-    // The drawings and texts laid on, engraved first: the part still hangs in
-    // the sheet.
-    let engravings: Vec<(crate::scene::object_id::FeatureId, String)> = if s.cam.is_laser() {
-        s.cam_engine
-            .features
-            .iter()
-            .filter(|f| f.enabled && f.kind == crate::cam::FeatureKind::Engraving && crate::cam::engrave_template::is_template(f))
-            .map(|f| (f.id, f.drawn.as_ref().map_or_else(|| f.name.clone(), |d| d.name.clone())))
-            .collect()
-    } else {
-        Vec::new()
-    };
     if only_engrave {
         if engravings.is_empty() {
             return t!("plasma.nothing_to_engrave").into();
@@ -1180,12 +1188,14 @@ fn plan_plasma(s: &mut AppState, only_engrave: bool) -> String {
             Err(e) => return e,
         };
         let feed = m.engraving().feed;
-        for (fid, name) in &engravings {
+        for (fid, name, _) in &engravings {
             let id = s.cam_engine.add_operation(*fid, crate::cam::OperationKind::PlasmaCutting, Some(engraver), Some(setup));
             if let Some(op) = s.cam_engine.operation_mut(id) {
                 op.feed_rate = feed;
                 op.spindle_rpm = 0.0;
                 op.laser_engrave = true;
+                // (They tell of a cut through the plate.)
+                op.strategy_notes.clear();
                 op.name = t!("plasma.engrave_op", what = name).into();
             }
         }
@@ -2110,9 +2120,10 @@ fn r_text(s: &mut AppState, _: &mut CommandCtx) {
 /// Zeichnung auflegen…: to mill or cut it; what exactly is asked there.
 fn r_drawing_place(s: &mut AppState, ctx: &mut CommandCtx) {
     use crate::app::drawing::DrawingUse as U;
-    let what = if s.cam.is_plasma() {
+    let round = !s.drawing_mantles().is_empty();
+    let what = if s.cam.is_plasma() && !(round && s.cam.is_laser()) {
         U::CutOut
-    } else if s.drawing_mantles().is_empty() {
+    } else if !round {
         U::Pocket
     } else {
         // Round: only an engraving goes round it.
@@ -4482,7 +4493,7 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool, part: Option<boo
     let mode = state.cam.tool_library.machine.cutter().tube_program;
     let rotary = match &state.cam_engine.machine_kinematics.rotary {
         crate::cam::machine_kinematics::RotaryConfig::Configured(a) if on_tube => {
-            Some(crate::cam::plasma::TubeOut { letter: a.name.label(), reversed: a.reversed, tube: tube.as_ref(), mode })
+            Some(crate::cam::plasma::TubeOut { letter: a.name.label(), reversed: a.reversed, tube: tube.as_ref(), mode, engraved: refs.iter().find_map(|tp| tp.rotary).filter(|_| engrave) })
         }
         _ => None,
     };

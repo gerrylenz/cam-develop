@@ -726,8 +726,8 @@ be edited, excluded or added by hand in the browser.
 - **Set at the laser:** power, cutting gas, pressure, nozzle, focus and pulse
   frequency are kept per material and written as text into the program header.
   The program does not switch them; that is up to the control or the operator.
-- **Engraving:** texts and drawings laid on the plate, along their lines or filled,
-  with values of their own and in a program of their own.
+- **Engraving:** texts and drawings laid on the plate or wound round a round tube
+  or shaft in the chuck, along their lines or filled, with values of their own and in a program of their own.
 - **Program for QtPlasmaC:** as for plasma, with closer path blending
   (`G64 P0.05`). On slow stretches the height control stays on, because a
   distance sensor does not depend on the speed.

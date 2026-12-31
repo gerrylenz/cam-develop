@@ -828,6 +828,10 @@ engrave_op = "Engraving · {what}"
 nothing_to_engrave = "Nothing to engrave: first lay on a text or a drawing as an engraving under Shapes"
 engraving_planned = "Laser: only engraving planned, {material} — “Toolpaths” computes the lines"
 engravings_planned = "{n} engraving(s), before the cuts and with a program of their own"
+engrave_limits = "Engraving: a line needs the rotary axis from {a}° to {b}°, its travel is only {lo}° to {hi}°. Turn or move the drawing, or clamp the part turned differently"
+engrave_round = "all round"
+engrave_jaws = "Caution: the engraving begins {reach} mm in front of the jaws, the laser head needs {needed} mm there. Move the drawing outwards or clamp the part shorter"
+engrave_stock = "The stock stands {over} mm over the surface of the engraving. The laser engraves on the surface of the part: make the stock without allowance"
 two_programs = "Laser: engraving and cutting need different power and go into two programs. Please write them with Export → NC program"
 same_file = "Engraving and cutting need two different files. The cutting program was not written"
 stem_engrave = "engrave"
@@ -3738,6 +3742,7 @@ wrong_feature = "Mantle clearing only on a mantle — the feature is {kind}"
 [strategy.plasma]
 ok = "Plasma cutting: plate from above, every contour through"
 tube_ok = "Plasma cutting: tube, the rotary axis turns every point up"
+engrave_round = "Engraving all round: the rotary axis turns every point up"
 
 [strategy.turning]
 ok = "Profile turning: the tool radial, the part turning, the cutter following the profile"
@@ -4167,7 +4172,9 @@ again = "Measure again"
 status = "{name}: {share} % of the surface at most 0.1 mm above the model, largest rest {max} mm"
 
 [drawing]
-laser_flat_only = "The laser engraves only flat faces from above, not tubes and shafts"
+laser_flat_only = "In the chuck the laser engraves only round tubes and shafts, else only flat faces from above"
+laser_wind = "In the chuck of the rotary axis the laser engraves only round the part: switch on “Wind round the mantle”"
+laser_clamp_first = "The engraving goes round the part: first clamp it with “4th axis” under PREPARE"
 wind = "Wind round the mantle"
 wind_hint = "The drawing follows the curve and is engraved on the 4th axis. Without the tick it lies flat on the top."
 unrolled = "Mantle Ø{d} unrolled, middle = top"
@@ -4186,7 +4193,7 @@ angle = "Rotation"
 mirror = "mirror"
 centre = "To the middle of the part"
 why_plasma = "not on the plasma cutter — it only cuts through"
-why_on_axis = "not for a part in the chuck of the rotary axis — lay it on the table first"
+why_on_axis = "not for a part in the chuck of the rotary axis. Round a round part only engraving works"
 why_clampings = "not with several clampings"
 why_relief = "not for a relief from an STL file"
 too_deep = "The pocket goes through the part ({h} high) — choose “Opening” for that"
@@ -5990,7 +5997,7 @@ plasma_torch = "Laser head"
 plasma_torch = "Laser head"
 
 [laser.drawing.note]
-engrave = "Lies on the top as an engraving; then “Plan”: it is engraved before the cuts, with a program of its own."
+engrave = "Lies on the top as an engraving or round a round part; then “Plan”: it is engraved before the cuts, with a program of its own."
 
 [laser.template]
 added = "Engraving template {name} laid on the part — now choose “Plan” (with cutting) or “Engrave” (without cutting)"

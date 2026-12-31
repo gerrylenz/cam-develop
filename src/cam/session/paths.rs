@@ -93,9 +93,11 @@ impl CamSession {
                     // Clamped on the rotary axis: a tube, cut side by side.
                     settings.tube = self.plasma_tube(scene, doc);
                     settings.on_axis = self.rotary_mount.is_some();
+                    settings.mount = self.rotary_place(scene);
                     // One operation per contour (none: the whole part).
                     settings.contour = engine.operation(job.operation_id).and_then(|o| o.plasma_contour);
                     settings.engrave = engine.operation(job.operation_id).is_some_and(|o| o.laser_engrave);
+                    settings.wound = engine.feature(job.feature.feature_id).filter(|_| settings.engrave).and_then(|f| f.wrap.clone());
                     job.plasma = Some(settings);
                 }
                 if !matches!(

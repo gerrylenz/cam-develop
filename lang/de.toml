@@ -828,6 +828,10 @@ engrave_op = "Gravur · {what}"
 nothing_to_engrave = "Nichts zu gravieren: unter Formen zuerst einen Text oder eine Zeichnung als Gravur auflegen"
 engraving_planned = "Laser: nur Gravieren geplant, {material} — „Bahnen“ berechnet die Linien"
 engravings_planned = "{n} Gravur(en), vor dem Schneiden und mit eigenem Programm"
+engrave_limits = "Gravur: eine Linie braucht die Drehachse von {a}° bis {b}°, ihr Weg geht nur von {lo}° bis {hi}°. Zeichnung drehen oder verschieben oder das Teil anders gedreht einspannen"
+engrave_round = "rundum"
+engrave_jaws = "Achtung: Die Gravur beginnt {reach} mm vor den Spannbacken, der Laserkopf braucht dort {needed} mm Abstand. Zeichnung weiter nach außen schieben oder kürzer einspannen"
+engrave_stock = "Das Rohteil steht {over} mm über die Oberfläche der Gravur. Der Laser graviert auf der Oberfläche des Teils: Rohteil ohne Aufmaß anlegen"
 two_programs = "Laser: Gravieren und Schneiden brauchen verschiedene Leistung und kommen in zwei Programme. Bitte über Export → NC-Programm schreiben"
 same_file = "Gravieren und Schneiden brauchen zwei verschiedene Dateien. Das Schneidprogramm wurde nicht geschrieben"
 stem_engrave = "gravieren"
@@ -3738,6 +3742,7 @@ wrong_feature = "Mantel abtragen nur an einem Mantel — Feature ist {kind}"
 [strategy.plasma]
 ok = "Plasmaschneiden: Platte von oben, alle Konturen durch"
 tube_ok = "Plasmaschneiden: Rohr, die Drehachse dreht jede Stelle nach oben"
+engrave_round = "Gravur rundum: die Drehachse dreht jede Stelle nach oben"
 
 [strategy.turning]
 ok = "Profil drehfräsen: Werkzeug radial, das Teil dreht sich, der Fräser folgt dem Profil"
@@ -4167,7 +4172,9 @@ again = "Neu messen"
 status = "{name}: {share} % der Fläche höchstens 0.1 mm über dem Modell, größter Rest {max} mm"
 
 [drawing]
-laser_flat_only = "Der Laser graviert nur ebene Flächen von oben, nicht auf Rohren und Wellen"
+laser_flat_only = "Der Laser graviert im Futter nur rund um runde Rohre und Wellen, sonst nur ebene Flächen von oben"
+laser_wind = "Im Futter der Drehachse graviert der Laser nur rund um das Teil: „Um den Mantel wickeln“ einschalten"
+laser_clamp_first = "Die Gravur liegt rund um das Teil: zuerst unter VORBEREITEN mit „4. Achse“ spannen"
 wind = "Um den Mantel wickeln"
 wind_hint = "Die Zeichnung folgt der Rundung und wird auf der 4. Achse graviert. Ohne Haken liegt sie eben auf der Oberseite."
 unrolled = "Mantel Ø{d} abgewickelt, oben = Mitte"
@@ -4186,7 +4193,7 @@ angle = "Drehung"
 mirror = "spiegeln"
 centre = "Mittig auf das Teil"
 why_plasma = "nicht mit der Plasmaanlage — sie schneidet nur durch"
-why_on_axis = "nicht für ein Teil im Futter der Drehachse — zuerst auf den Tisch legen"
+why_on_axis = "nicht für ein Teil im Futter der Drehachse. Rund um ein rundes Teil geht nur Gravieren"
 why_clampings = "nicht mit mehreren Einspannungen"
 why_relief = "nicht für ein Relief aus einer STL-Datei"
 too_deep = "Die Tasche geht durch das Teil ({h} hoch) — dafür „Durchbruch“ wählen"
@@ -5990,7 +5997,7 @@ plasma_torch = "Laserkopf"
 plasma_torch = "Laserkopf"
 
 [laser.drawing.note]
-engrave = "Liegt als Gravur auf der Oberseite; danach „Plan“: graviert wird vor dem Schneiden, mit eigenem Programm."
+engrave = "Liegt als Gravur auf der Oberseite oder rund um ein rundes Teil; danach „Plan“: graviert wird vor dem Schneiden, mit eigenem Programm."
 
 [laser.template]
 added = "Gravurvorlage {name} auf das Bauteil gelegt — jetzt „Plan“ (mit Schneiden) oder „Gravieren“ (ohne Schneiden) wählen"

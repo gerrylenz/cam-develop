@@ -386,7 +386,7 @@ type P = (f64, f64);
 
 /// The rings (u, φ) of a feature with several outlines side by side, one set
 /// for each (its holes with it), on a short way; else all as they are.
-fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<Vec<Vec<P>>> {
+pub(crate) fn letters(rings: Vec<Vec<P>>, full_round: bool, r: f64, endless: bool) -> Vec<Vec<Vec<P>>> {
     use crate::cam::toolpath_gen::engraving::{characters, on_a_short_way};
     let flat: Vec<Vec<P>> = rings.iter().map(|g| g.iter().map(|p| (p.0, p.1 * r)).collect()).collect();
     let chars = if full_round {

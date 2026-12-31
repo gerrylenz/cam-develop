@@ -434,8 +434,9 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Leistung, Gas, Druck, Fokus und Pulsfrequenz schaltet das Programm nicht. Sie
   stehen als Text im Programmkopf.
 - Das Einstechen kennt nur Höhe und Zeit, keine Leistungsstufen.
-- Graviert werden aufgelegte Texte und Zeichnungen auf ebenen Flächen von oben,
-  keine Rohre, Wellen und Fotos. Gravieren und Schneiden kommen in zwei
+- Graviert werden aufgelegte Texte und Zeichnungen auf ebenen Flächen von oben
+  und rund um runde Rohre und Wellen im Futter, keine Vierkantrohre im Futter
+  und keine Fotos. Gravieren und Schneiden kommen in zwei
   Programme. Die Tiefe wird nicht berechnet.
 - QtPlasmaC behandelt jede gravierte Linie wie einen Schnitt mit eigenem Start.
   Viele kurze Linien dauern deshalb lange.

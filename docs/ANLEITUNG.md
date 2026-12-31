@@ -376,7 +376,21 @@ davon unberührt.
    eine zum Gravieren und eine zum Schneiden. Fahre zuerst die Gravur, stelle
    dann den Laser um und fahre das Schneidprogramm. Der Nullpunkt bleibt.
 
-Graviert werden nur ebene Flächen von oben, keine Rohre und Wellen.
+**Rund um ein Rohr oder eine Welle gravieren**
+
+1. Das Teil unter VORBEREITEN mit **4. Achse** ins Futter spannen. Das
+   Rohteil ohne Aufmaß anlegen, denn graviert wird auf der Oberfläche des
+   Teils.
+2. Unter FORMEN den Text oder die Zeichnung auflegen, **Gravieren** und **Um
+   den Mantel wickeln** wählen. Die Ansicht zeigt den Mantel abgewickelt.
+3. Unter PLANEN **Gravieren** und dann **Bahnen** wählen. Die Drehachse dreht
+   jede Stelle nach oben unter den Laserkopf.
+
+Im Tube-Modus (LinuxCNC 2.10) tastet das Programm die Oberfläche am Anfang an
+und wieder, wenn eine Linie mehr als 10 mm von der letzten Antastung entfernt
+beginnt. Beim Export für 2.9 regelt QtPlasmaC die Höhe.
+
+Vierkantrohre im Futter und andere gewölbte Flächen werden nicht graviert.
 
 Nach dem Wechsel zwischen Plasma und Laser musst du neu planen, denn
 Schnittspalt und Vorschub sind andere. Alte Bahnen werden nicht exportiert.
