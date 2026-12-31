@@ -6,6 +6,8 @@
 //!   spindle starts;
 //! - M6: `T… M6` and `G43 H…` (lengths from the control's tool table); the
 //!   `G43` can be left out when the control's M6 applies the length itself;
+//!   by hand with a tool length sensor: the program measures the tool after
+//!   the stop (see `tool_sensor`);
 //! - `G64 P… Q0`: path blending limited to the tolerance, no segment merging
 //!   (without P LinuxCNC may round corners without limit);
 //! - dwell after the spindle start;
@@ -50,6 +52,9 @@ pub struct LinuxCncPost {
     pub arcs: bool,
     /// Radius compensation for the wear round these moves.
     pub comp: Option<crate::cam::cutter_comp::Plan>,
+    /// Change by hand: measure the tool on the sensor after the stop; the
+    /// text says which way a wide cutter's edge has to point.
+    pub measure: Option<(crate::cam::tool_sensor::Block, Option<&'static str>)>,
 }
 
 /// Largest number of moves one arc replaces (bounds the search).
@@ -374,10 +379,18 @@ impl LinuxCncPost {
                 header = true;
                 out.push_str(&format!("G64 P{PATH_TOLERANCE_MM:.4} Q0\n"));
                 match self.tool_change {
-                    crate::cam::tool_library::ToolChangeMode::ManualTouchOff => out.push_str(&format!(
-                        "(MSG, {})\nM0\n",
-                        t!("post.manual_change_msg", tool = comment_text(&self.tool_label))
-                    )),
+                    crate::cam::tool_library::ToolChangeMode::ManualTouchOff => {
+                        let tool = comment_text(&self.tool_label);
+                        let msg = match &self.measure {
+                            None => t!("post.manual_change_msg", tool = tool),
+                            Some((_, None)) => t!("post.sensor_change_msg", tool = tool),
+                            Some((_, Some(edge))) => t!("post.sensor_change_edge_msg", tool = tool, edge = edge),
+                        };
+                        out.push_str(&format!("(MSG, {})\nM0\n", comment_text(&msg)));
+                        if let Some((b, _)) = &self.measure {
+                            out.push_str(&b.text());
+                        }
+                    }
                     crate::cam::tool_library::ToolChangeMode::M6ToolTable => {
                         let Some(n) = self.tool_number else {
                             return Err(t!("post.m6_needs_t").into());
@@ -423,6 +436,7 @@ mod tests {
             drill_cycles: false,
             arcs: false,
             comp: None,
+            measure: None,
         }
     }
 

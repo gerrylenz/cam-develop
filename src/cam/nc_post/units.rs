@@ -69,13 +69,21 @@ pub fn to_inches(text: &str, clamp: &str, unclamp: &str) -> Result<String, Strin
     let own = |l: &str| [clamp, unclamp].iter().any(|c| !c.trim().is_empty() && l == c.trim());
     let mut out = String::with_capacity(text.len() + text.len() / 8);
     let mut inverse = false;
+    let mut sensor = false;
     for (i, raw) in text.lines().enumerate() {
         let l = raw.trim_start();
         let bad = || t!("nc_post.canonical_line", line = i + 1, text = l.trim());
         out.push_str(&raw[..raw.len() - l.len()]);
         let l = l.trim_end();
         let value = |v: &str| v.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(bad);
-        if l.starts_with('(') {
+        if sensor || l == crate::cam::tool_sensor::START {
+            // The sensor is measured in mm (`G21` of its own), then back.
+            sensor = l != crate::cam::tool_sensor::END;
+            out.push_str(l);
+            if !sensor {
+                out.push_str("\nG20 (inch)");
+            }
+        } else if l.starts_with('(') {
             out.push_str(&note(l));
         } else if own(l) {
             out.push_str(l);

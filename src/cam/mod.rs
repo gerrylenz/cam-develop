@@ -338,6 +338,7 @@ pub mod tool_anyway;
 pub mod tool_assembly_cad;
 pub mod tool_library;
 pub mod tool_mesh;
+pub mod tool_sensor;
 pub mod toolpath;
 pub mod toolpath_arc;
 pub mod toolpath_export;

@@ -737,6 +737,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
     let table_size = state.cam.table_size();
     let m = &mut state.cam.tool_library.machine;
     let mut commit = false;
+    let mut measuring_program = false;
     let value = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, suffix: &str, speed: f64| -> bool {
         let r = ui.add(egui::DragValue::new(v).range(lo..=hi).unit(suffix).speed(speed));
         r.drag_stopped() || r.lost_focus()
@@ -842,6 +843,65 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             ui.vertical(|ui| {
                 commit |= ui.checkbox(&mut m.m6_g43, t!("setup.m6_g43")).changed();
                 note(ui, t!("setup.m6_g43_note"));
+            });
+            ui.end_row();
+        }
+        if m.tool_change == crate::cam::tool_library::ToolChangeMode::ManualTouchOff {
+            sub_param(ui, "setup.sensor");
+            ui.vertical(|ui| {
+                commit |= ui.checkbox(&mut m.tool_sensor.on, t!("setup.sensor_on")).changed();
+                note(ui, t!("setup.sensor_note"));
+                if m.tool_sensor.on {
+                    if let Some(x) = post_scripts().into_iter().flatten().find(|x| x.name == m.post && !x.tool_sensor()) {
+                        ui.colored_label(ui.visuals().warn_fg_color, t!("tool_sensor.not_here", c = x.description.as_str()));
+                    }
+                }
+            });
+            ui.end_row();
+        }
+        if m.measures_tools() {
+            let s = &mut m.tool_sensor;
+            sub_param(ui, "setup.sensor_at");
+            ui.horizontal(|ui| {
+                for (name, v) in [("X", &mut s.x), ("Y", &mut s.y)] {
+                    ui.label(name);
+                    commit |= value(ui, v, -10_000.0, 10_000.0, " mm", 0.5);
+                }
+            });
+            ui.end_row();
+            sub_param(ui, "setup.sensor_down");
+            commit |= value(ui, &mut s.rapid_down, 0.0, 2000.0, " mm", 0.5);
+            ui.end_row();
+            sub_param(ui, "setup.sensor_reach");
+            commit |= value(ui, &mut s.reach, 1.0, 2000.0, " mm", 0.5);
+            ui.end_row();
+            sub_param(ui, "setup.sensor_feeds");
+            ui.horizontal(|ui| {
+                commit |= value(ui, &mut s.fast, 1.0, 2000.0, " mm/min", 5.0);
+                ui.label("/");
+                commit |= value(ui, &mut s.slow, 1.0, 500.0, " mm/min", 1.0);
+            });
+            ui.end_row();
+            sub_param(ui, "setup.sensor_reference");
+            commit |= value(ui, &mut s.reference_z, -2000.0, 2000.0, " mm", 0.5);
+            ui.end_row();
+            sub_param(ui, "setup.sensor_wide");
+            ui.horizontal(|ui| {
+                commit |= value(ui, &mut s.wide_from, 0.0, 500.0, " mm", 0.5);
+                if s.wide_from > 0.0 {
+                    ui.label(t!("setup.sensor_edge"));
+                    for e in crate::cam::tool_sensor::EdgeSide::ALL {
+                        commit |= ui.radio_value(&mut s.edge, e, e.label()).changed();
+                    }
+                }
+            });
+            ui.end_row();
+            sub_label(ui, "");
+            ui.vertical(|ui| {
+                if let Err(e) = m.sensor_block(0.0, 0.0) {
+                    ui.colored_label(ui.visuals().warn_fg_color, e);
+                }
+                measuring_program = ui.button(t!("setup.sensor_program")).on_hover_text(t!("setup.sensor_program_tip")).clicked();
             });
             ui.end_row();
         }
@@ -1203,6 +1263,9 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
     let chuck_file = m.chuck_step != before.chuck_step;
     if commit || changed_kin || chuck_file {
         library_changed(state);
+    }
+    if measuring_program {
+        crate::app::commands::save_measuring_program(state, &mut crate::app::commands::NativeDialogs);
     }
     // The order follows at once (no new plan needed).
     if outer_order != before.outer_contour_order {

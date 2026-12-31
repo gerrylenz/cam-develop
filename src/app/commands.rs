@@ -3627,6 +3627,15 @@ fn linuxcnc_post_for(
         crate::cam::tool_library::ToolChangeMode::M6ToolTable if machine.m6_g43 && !caps.length_offset => return Err(t!("nc_post.no_g43", c = control)),
         _ => {}
     }
+    let measure = if machine.measures_tools() {
+        if !script.tool_sensor() {
+            return Err(t!("tool_sensor.not_here", c = control));
+        }
+        let b = machine.sensor_block(tool.diameter, tool.corner_radius)?;
+        Some((b, machine.tool_sensor.is_wide(tool.diameter).then(|| machine.tool_sensor.edge.label())))
+    } else {
+        None
+    };
     let number = tool.pocket.map_or(String::new(), |n| format!("T{n} "));
     let mount = tool.mount.as_ref().map_or(String::new(), |m| {
         t!("commands.export.tool_mount", holder = &m.holder, stickout = format!("{:.1}", m.stickout))
@@ -3643,6 +3652,7 @@ fn linuxcnc_post_for(
         drill_cycles: machine.drill_cycles && caps.drill_cycles && tool.kind.is_drill(),
         arcs: machine.arcs && caps.arcs,
         comp: cutter_comp_for(state, id, prep, frame, tool, script)?,
+        measure,
     })
 }
 
@@ -4404,6 +4414,31 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
     }
 }
 
+/// The program that measures the tool in the spindle on the length sensor
+/// (Setup → tool change), into a file the user names.
+pub(crate) fn save_measuring_program(state: &mut AppState, dialogs: &mut dyn FileDialogs) {
+    let made = post_script(state).and_then(|script| {
+        let m = &state.cam.tool_library.machine;
+        if !script.tool_sensor() {
+            return Err(t!("tool_sensor.not_here", c = script.description.as_str()));
+        }
+        Ok(m.sensor_block(0.0, 0.0)?.program())
+    });
+    let text = match made {
+        Ok(t) => t,
+        Err(e) => {
+            state.show_notice(t!("tool_sensor.no_program"), e.clone());
+            state.status = one_line(&e);
+            return;
+        }
+    };
+    let Some(out) = dialogs.save_program(t!("tool_sensor.stem"), nc_extension(&state.cam.tool_library.machine)) else { return };
+    state.status = match crate::cam::toolpath_export::write_gcode_atomic(&out, &text) {
+        Ok(()) => t!("tool_sensor.saved", path = out.display()),
+        Err(e) => e.to_string(),
+    };
+}
+
 /// What the enabled operations of the thermal cutter do, in the order of the
 /// programs: `true` engrave, `false` cut.
 fn cutter_parts(s: &AppState, only_setup: bool) -> Vec<bool> {
@@ -4731,6 +4766,7 @@ pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<St
             title: op.name.clone(),
             text,
             comp: post.comp.clone(),
+            measure: post.measure.map(|(b, _)| b),
             wcs_points: prep.wcs_points().to_vec(),
             slot: Some(slot),
             rotary: if simultaneous {

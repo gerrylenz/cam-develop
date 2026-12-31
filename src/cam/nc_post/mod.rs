@@ -51,6 +51,9 @@ pub struct Capabilities {
     pub m6: bool,
     /// `G43 H…` after M6.
     pub length_offset: bool,
+    /// LinuxCNC's own lines that measure a tool on the length sensor
+    /// (see [`Script::tool_sensor`]).
+    pub tool_sensor: bool,
     pub drill_cycles: bool,
     pub arcs: bool,
     /// Tapping with a spindle encoder (`G33.1` in the checked form).
@@ -93,6 +96,7 @@ impl Default for Capabilities {
             manual_tool_change: true,
             m6: false,
             length_offset: false,
+            tool_sensor: false,
             drill_cycles: false,
             arcs: false,
             rigid_tapping: false,
@@ -239,6 +243,13 @@ pub fn script_from(name: &str, source: &str) -> Result<Script, String> {
 }
 
 impl Script {
+    /// The control measures tools on the length sensor (`G38.2`, `G43.1`,
+    /// parameters): what the script says; LinuxCNC's own always, its script
+    /// from before this was a capability writes the lines as well.
+    pub fn tool_sensor(&self) -> bool {
+        self.caps.tool_sensor || self.name == DEFAULT
+    }
+
     /// How many work offsets the control has: what the script says; else six
     /// (G54 to G59), and the nine of RS274NGC for LinuxCNC, whose script from
     /// before this was a capability writes them as well.

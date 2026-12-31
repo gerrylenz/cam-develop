@@ -1032,6 +1032,76 @@ fn nc_program_export() {
     assert!(s.status.contains("Achsgrenzen"), "{}", s.status);
 }
 
+/// 2026-12-31: the tool length sensor, off unless switched on: after the
+/// stop the program measures the tool; single export and program, mm and
+/// inches; refused without a position, outside the travel and on a control
+/// that does not know the lines; the program that only measures.
+#[test]
+fn a_tool_is_measured_on_the_length_sensor() {
+    use crate::cam::tool_sensor::{Block, END, START};
+    let mut s = state_with_path(HARMLESS);
+    s.cam.tools.get_mut(&ToolId(9_101)).unwrap().pocket = Some(7);
+    let run = |s: &mut AppState, cmd: &str| -> Option<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("o.nc");
+        let mut d = SaveTo(out.clone());
+        match cmd {
+            "measure" => commands::save_measuring_program(s, &mut d),
+            _ => {
+                commands::run(cmd, s, &mut CommandCtx::new(&mut d, false));
+            }
+        }
+        std::fs::read_to_string(&out).ok()
+    };
+    let off = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
+    assert!(!off.contains("G38.2") && !off.contains("G43") && off.contains("Z angetastet?"), "{off}");
+    s.cam.tool_library.machine.tool_sensor.on = true;
+    for cmd in ["export.program", "export.wcs", "measure"] {
+        assert!(run(&mut s, cmd).is_none(), "{cmd}: no position");
+        assert!(s.status.contains("Position fehlt"), "{}", s.status);
+    }
+    (s.cam.tool_library.machine.tool_sensor.x, s.cam.tool_library.machine.tool_sensor.y) = (410.0, 15.0);
+    let mm = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
+    let block = s.cam.tool_library.machine.sensor_block(6.0, 0.0).unwrap().text();
+    assert!(mm.contains(&format!("M0\n{block}")) && mm.is_ascii() && !mm.contains("Z angetastet?"), "{mm}");
+    // Without the measuring it is the program from before.
+    let msg = |p: &str| p.replace(&block, "").lines().filter(|l| !l.starts_with("(MSG") && !l.starts_with("(Teil:")).collect::<Vec<_>>().join("\n");
+    assert_eq!(msg(&mm), msg(&off));
+    // A feed after it is written with its own F, not the probing one.
+    let after = &mm[mm.find(END).unwrap()..];
+    assert!(after.lines().find(|l| l.starts_with("G1 ")).is_none_or(|l| l.contains('F')), "{after}");
+    let single = run(&mut s, "export.wcs").unwrap_or_else(|| panic!("{}", s.status));
+    assert!(single.contains(&block), "{single}");
+    s.cam.tool_library.machine.nc_unit = crate::cam::nc_post::NcUnit::Inch;
+    let inch = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
+    assert!(inch.contains(&format!("{block}G20 (inch)\n")), "{inch}");
+    s.cam.tool_library.machine.nc_unit = crate::cam::nc_post::NcUnit::Mm;
+    let only = run(&mut s, "measure").unwrap_or_else(|| panic!("{}", s.status));
+    let lines: Vec<&str> = only.lines().skip_while(|l| *l != START).collect();
+    assert!(Block::read(&lines).is_some() && only.ends_with("M2\n"), "{only}");
+    // A wide cutter: beside the sensor, the message says how.
+    s.cam.tool_library.machine.tool_sensor.wide_from = 0.5;
+    let wide = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
+    assert!(wide.contains("Schneide nach X+ gedreht") && !wide.contains("G53 G0 X410.0000"), "{wide}");
+    s.cam.tool_library.machine.tool_sensor.wide_from = 0.0;
+    // Outside the travel; another control.
+    s.cam.tool_library.machine.machine_zero = Some([0.0; 3]);
+    s.cam.tool_library.machine.work_envelope = Some(crate::cam::tool_library::WorkEnvelope { x_min: 0.0, x_max: 400.0, y_min: 0.0, y_max: 400.0, z_min: -150.0, z_max: 0.0 });
+    assert!(run(&mut s, "export.program").is_none());
+    assert!(s.status.contains("außerhalb des Arbeitsraums"), "{}", s.status);
+    s.cam.tool_library.machine.work_envelope = None;
+    s.cam.tool_library.machine.machine_zero = None;
+    s.cam.tool_library.machine.post = "mach4".into();
+    for cmd in ["export.program", "measure"] {
+        assert!(run(&mut s, cmd).is_none());
+        assert!(s.status.contains("nur für LinuxCNC"), "{}", s.status);
+    }
+    // With M6 the control measures: nothing of it in the program.
+    s.cam.tool_library.machine.tool_change = crate::cam::tool_library::ToolChangeMode::M6ToolTable;
+    let m6 = run(&mut s, "export.program").unwrap_or_else(|| panic!("{}", s.status));
+    assert!(!m6.contains("G38.2"), "{m6}");
+}
+
 /// 2026-12-19: other controls: post scripts in the data folder. The
 /// program and the single export are written by the script, read back and
 /// compared; what a control cannot do is refused by name.

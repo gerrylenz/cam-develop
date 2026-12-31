@@ -133,6 +133,10 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
   - „Manuell: anhalten, einspannen, Z antasten“: Das Programm hält mit `M0`
     an. Eine Meldung nennt das nächste Werkzeug. Du spannst es ein und tastest
     Z an. Das ist die Grundeinstellung.
+  - **Längensensor:** Nur bei „Manuell“ und nur für LinuxCNC. Mit dem Haken
+    „Werkzeuglänge am Sensor messen“ misst das Programm jedes Werkzeug nach
+    dem Einspannen selbst. Ab Werk ist er aus. Alles dazu steht in
+    [6.3](#63-werkzeuglänge-am-sensor-messen).
   - „M6 Werkzeugwechsel“: Das Programm schreibt `T… M6`. Die Länge kommt aus
     der Werkzeugtabelle der Steuerung.
 - **Befehl:** Nur bei M6. Ein eigener M-Code statt `M6`, zum Beispiel `M106`
@@ -140,7 +144,9 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
   Leer heißt: `M6`.
 - **Werkzeuglänge:** Nur bei M6. „G43 H… nach M6 schreiben“ schreibt nach
   jedem Wechsel die Längenkorrektur. Schalte es aus, wenn das M6 deiner
-  Steuerung die Länge selbst setzt (Remap).
+  Steuerung die Länge selbst setzt (Remap). Wie M6 und ein
+  Werkzeuglängensensor zusammenarbeiten, steht in
+  [6.4](#64-messen-mit-m6-und-einem-eigenen-messmakro).
 
 **Bögen und Bohren**
 
@@ -899,6 +905,8 @@ Klicke oben auf **Setup** und wähle links **Maschine und Achsen**.
      an. Eine Meldung sagt, welches Werkzeug du einspannen sollst.
    - „M6 Werkzeugwechsel“: Das Programm schreibt `T… M6` und `G43 H…`. Die
      Längen kommen aus der Werkzeugtabelle der Steuerung.
+   - Hast du einen festen Werkzeuglängensensor, kann er bei jedem Wechsel
+     messen, siehe [6.3](#63-werkzeuglänge-am-sensor-messen).
 3. **Kreisbögen:** Schalte sie ein, wenn deine Steuerung `G2`/`G3` kann. Das
    Programm wird dann viel kürzer.
 4. **Bohrzyklen:** Schalte sie ein, wenn deine Steuerung `G81`/`G83` kann.
@@ -923,6 +931,156 @@ Werkzeuge mit Nummer, Typ, Durchmesser, Schneidenlänge und Halter.
 
 Der Auto-Plan nimmt nur Werkzeuge aus dieser Tabelle. Fehlt ein passendes
 Werkzeug, meldet er es mit Vorschlägen.
+
+### 6.3 Werkzeuglänge am Sensor messen
+
+Dieser Abschnitt ist für Maschinen mit LinuxCNC und einem fest montierten
+Werkzeuglängensensor. Das Messen ist freiwillig und ab Werk aus. Ohne Sensor
+tastest du Z bei jedem Werkzeug selbst an.
+
+Mit dem Sensor tastest du Z am Werkstück nur **einmal** an. Alle weiteren
+Werkzeuge misst das NC-Programm nach dem Einspannen selbst. Ein Makro in der
+Steuerung brauchst du dafür nicht.
+
+**Einmal einrichten**
+
+1. Schließe den Sensor an den Tastereingang der Steuerung an. Drücke ihn von
+   Hand und prüfe, ob LinuxCNC das Signal anzeigt.
+2. Referenziere die Maschine. Fahre die Spindel über die Mitte des Sensors und
+   lies X und Y in Maschinenkoordinaten (`G53`) ab.
+3. Öffne **Setup → Maschine und Achsen**. Lass den Werkzeugwechsel auf
+   „Manuell“ und setze den Haken „Werkzeuglänge am Sensor messen“.
+4. Trage die Werte ein:
+
+| Feld | Bedeutung |
+|---|---|
+| Position (Maschine) | Mitte des Sensors, X und Y in Maschinenkoordinaten |
+| Im Eilgang nach unten | So weit geht es über dem Sensor schnell nach unten, bevor langsam gemessen wird. 0 misst von ganz oben. Auch das längste Werkzeug darf den Sensor dabei nicht erreichen. |
+| Messweg höchstens | Löst der Sensor bis dahin nicht aus, hält die Steuerung mit einem Fehler an |
+| Messvorschub | erste schnelle und zweite genaue Berührung |
+| Bezugshöhe Z | Maschinen-Z, bei dem die Spindel ohne Werkzeug den Sensor auslösen würde. Dann zeigt die Steuerung die echte Werkzeuglänge. 0 geht auch. |
+| Seitlich ab Durchmesser | Für Planfräser, deren Mitte nicht schneidet: Ab diesem Durchmesser steht das Werkzeug neben dem Sensor und setzt mit einer Schneide auf. 0 heißt: alle mittig. |
+
+Klicke zum Schluss auf **Messprogramm speichern…**. Dieses kurze Programm misst
+nur das eingespannte Werkzeug. Du brauchst es bei jedem neuen Werkstück. Hast
+du Werte am Sensor geändert, speichere es neu und exportiere auch die
+NC-Programme neu.
+
+**Bei jedem neuen Werkstück**
+
+1. Maschine referenzieren, Werkstück spannen, X und Y antasten.
+2. Ein Werkzeug einspannen, das mittig misst, und das Messprogramm starten.
+3. Prüfen, ob die Steuerung jetzt eine Werkzeuglänge anzeigt. Steht dort 0,
+   taste Z noch nicht an.
+4. Mit diesem Werkzeug Z am Werkstück antasten und auf null setzen.
+5. Das NC-Programm starten.
+
+**Bei jedem Werkzeugwechsel**
+
+1. Das Programm fährt hoch und hält mit `M0` an. Die Meldung nennt das
+   Werkzeug.
+2. Du spannst es ein. Bei einem breiten Werkzeug drehst du eine Schneide in
+   die Richtung, die in der Meldung steht.
+3. Du drückst **Resume**. Die Maschine misst und fräst weiter. **Z tastest du
+   nicht mehr an.** Sonst stimmt der Nullpunkt für die anderen Werkzeuge nicht.
+
+Auch das erste Werkzeug im NC-Programm wird gemessen.
+
+**Achtung**
+
+- Der Weg zum Sensor geht in der Rückzugshöhe quer über den Tisch. Dort oben
+  darf nichts im Weg sein, auch nicht für das längste Werkzeug. CAMbene prüft
+  diesen Weg nicht.
+- CAMbene prüft, ob der Sensor im Arbeitsraum liegt. Das geht nur, wenn
+  Arbeitsraum und Maschinennullpunkt eingetragen sind.
+- Nach einem Werkzeugbruch startest du zuerst das Messprogramm.
+- Mach den ersten Lauf ohne Werkstück, mit kleinem Eilgang und der Hand am
+  Not-Aus. Drücke den Sensor beim ersten Messen einmal von Hand: Die Maschine
+  muss sofort anhalten und ein Stück zurückfahren. Danach meldet die
+  Steuerung einen Fehler, weil die zweite Berührung fehlt. Das ist richtig so.
+
+### 6.4 Messen mit M6 und einem eigenen Messmakro
+
+Diesen Abschnitt brauchst du nur, wenn die Steuerung bei `M6` selbst messen
+soll, zum Beispiel mit einem automatischen Wechsler. Für den Wechsel von Hand
+ist [6.3](#63-werkzeuglänge-am-sensor-messen) einfacher.
+
+CAMbene schreibt hier nur den Wechsel, zum Beispiel
+`T5 M6`. Das Messen übernimmt ein Makro in der Steuerung. Nur sie weiß, wo der
+Sensor steht und wie er geschaltet ist.
+
+**So läuft ein Wechsel ab**
+
+1. Das NC-Programm ruft `T5 M6` auf.
+2. Die Steuerung startet dafür dein Makro. Es fährt hoch und lässt das
+   Werkzeug wechseln.
+3. Das Makro fährt über den Sensor und misst mit `G38.2`.
+4. Es speichert die Länge oder setzt sie gleich.
+5. Das NC-Programm läuft weiter. Ist der Haken bei **Werkzeuglänge** gesetzt,
+   folgt zuerst `G43 H5`.
+
+**Einstellen in CAMbene**
+
+Wähle unter **Setup → Maschine und Achsen** den „M6 Werkzeugwechsel“. Der
+Haken „G43 H… nach M6 schreiben“ muss zu deinem Makro passen:
+
+| Was das Makro mit der Länge macht | Haken |
+|---|---|
+| Es schreibt sie in die Werkzeugtabelle (LinuxCNC: `G10 L1`) | an |
+| Es setzt sie nur direkt (LinuxCNC: `G43.1`), die Tabelle bleibt alt | aus |
+
+**Achtung:** Ist der Haken im zweiten Fall an, überschreibt `G43 H…` die
+gemessene Länge mit dem alten Wert aus der Tabelle. Das Werkzeug kann dann ins
+Teil oder in den Tisch fahren.
+
+Startet dein Makro mit einem eigenen M-Code, trage ihn bei **Befehl** ein.
+Dann steht zum Beispiel `T5 M106` im Programm.
+
+**Einrichten in LinuxCNC**
+
+Lege das Makro auf M6. Das geht mit einer Zeile in der INI-Datei der Maschine,
+im Abschnitt `[RS274NGC]`:
+
+```ini
+REMAP=M6 modalgroup=6 ngc=wechsel_messen
+```
+
+`wechsel_messen` ist hier der Name deiner Makrodatei `wechsel_messen.ngc`. Sie
+liegt in einem Ordner, der bei `SUBROUTINE_PATH` steht. Ein `M6` im Makro
+selbst ist der normale Wechsel der Steuerung.
+
+Darauf muss das Makro achten:
+
+- Es fährt vor jeder Bewegung zur Seite nach oben, in Maschinenkoordinaten
+  (`G53`).
+- Es bricht ab, wenn der Sensor nicht auslöst.
+- Es stellt am Ende `G90` und die Einheit wieder her. Sonst fährt das
+  NC-Programm falsch weiter.
+- Jedes Werkzeug steht mit derselben T-Nummer in der Werkzeugtabelle der
+  Steuerung und in CAMbene.
+
+Probe Basic bringt eine Messroutine mit: `tool_touch_off.ngc`. Sie schreibt die
+Länge mit `G10 L1` in die Werkzeugtabelle, der Haken bleibt also an. Sensor und
+Messwerte stellst du in Probe Basic ein. Ein gewöhnliches `M6` misst dort
+nicht von selbst. Dafür brauchst du ein Makro, das nach dem Wechsel die
+Messroutine aufruft.
+
+**Nullpunkt in Z**
+
+Taste Z am Werkstück erst an, wenn das Werkzeug gemessen und seine Länge aktiv
+ist. Danach gilt dieser Nullpunkt für alle gemessenen Werkzeuge. Hast du
+vorher mit „Manuell“ gearbeitet, taste Z neu an.
+
+**Erster Test**
+
+Schreibe ein kurzes Programm mit zwei Werkzeugen. Setze den Nullpunkt in Z
+weit über den Tisch und lass es ohne Werkstück laufen, mit kleinem Eilgang und
+der Hand am Not-Aus. Prüfe nach jedem Wechsel, ob die angezeigte
+Werkzeuglänge stimmt.
+
+**Andere Steuerungen:** Für Grbl 1.1 und FluidNC gibt CAMbene kein `M6` aus.
+Dort bleibt nur der Wechsel von Hand mit Antasten. Bei grblHAL geht `M6`, aber der Haken
+muss aus sein.
 
 ---
 
@@ -1816,6 +1974,7 @@ Die Zeilen bedeuten:
 | `G17` | Arbeitsebene XY |
 | `G64 P0.0100` | die Steuerung darf höchstens 0,01 mm von der Bahn abweichen |
 | `(MSG, …)` und `M0` | Werkzeugwechsel von Hand: Die Steuerung hält an und zeigt die Meldung |
+| `(CAMbene tool sensor: start)` bis `(… end)` | Die Maschine misst das Werkzeug am Längensensor (`G38.2`) und nimmt seine Länge (`G43.1`) |
 | `T11 M6` und `G43 H11` | Werkzeugwechsel mit M6: Werkzeug 11 holen und seine Länge nehmen |
 | `G54` | Nullpunkt G54 |
 | `S5000` und `M3` | Spindel mit 5000 1/min rechts herum starten |

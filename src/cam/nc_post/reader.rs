@@ -149,6 +149,20 @@ pub fn read_with(text: &str, clamp: &str, unclamp: &str, rotary_letter: char, di
             out.push(Effect { line: no, kind: Kind::Clamp(false), state: st });
             continue;
         }
+        // The tool length sensor: one step, word for word; then mm, no feed
+        // and no position known.
+        if l == crate::cam::tool_sensor::START {
+            let (b, n) = crate::cam::tool_sensor::Block::read(&lines[k - 1..]).ok_or_else(|| err(t!("tool_sensor.line")))?;
+            st.spindle = 0;
+            st.length = None;
+            st.feed = None;
+            st.inverse = false;
+            out.push(Effect { line: no, kind: Kind::Raw(b.text()), state: st });
+            (x, y, z, motion, cycle) = (None, None, None, None, None);
+            (mm, absolute) = (true, true);
+            k += n - 1;
+            continue;
+        }
         // The LinuxCNC first lift: o<n> if [#5422 LT z] / G0 Z z / o<n> endif.
         let low = l.to_ascii_lowercase();
         if low.starts_with('o') && low.contains(" if ") && low.contains("[#5422 lt ") {

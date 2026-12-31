@@ -259,6 +259,9 @@ pub struct MachineProfile {
     /// `M106` that calls the control's own change).
     #[serde(default = "default_m6_code")]
     pub m6_code: String,
+    /// Change by hand: the program measures the tool on a fixed sensor.
+    #[serde(default, skip_serializing_if = "is_default_sensor")]
+    pub tool_sensor: crate::cam::tool_sensor::ToolSensor,
     /// Travel of the tool tip (soft limits) in table coordinates; `None` = not
     /// entered (the work envelope is then not checked).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -349,6 +352,10 @@ fn post_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error>
         "" => default_post(),
         _ => s,
     })
+}
+
+fn is_default_sensor(s: &crate::cam::tool_sensor::ToolSensor) -> bool {
+    *s == Default::default()
 }
 
 fn default_m6_g43() -> bool {
@@ -465,6 +472,8 @@ struct MachineProfileFile {
     #[serde(default = "default_m6_code")]
     m6_code: String,
     #[serde(default)]
+    tool_sensor: crate::cam::tool_sensor::ToolSensor,
+    #[serde(default)]
     work_envelope: Option<WorkEnvelope>,
     #[serde(default)]
     machine_zero: Option<[f64; 3]>,
@@ -545,6 +554,7 @@ impl From<MachineProfileFile> for MachineProfile {
             tool_change: f.tool_change,
             m6_g43: f.m6_g43,
             m6_code: f.m6_code,
+            tool_sensor: f.tool_sensor,
             work_envelope,
             machine_zero,
             chuck_step: f.chuck_step,
@@ -665,6 +675,7 @@ impl Default for MachineProfile {
             tool_change: ToolChangeMode::default(),
             m6_g43: true,
             m6_code: default_m6_code(),
+            tool_sensor: Default::default(),
             work_envelope: None,
             machine_zero: None,
             chuck_step: String::new(),
@@ -687,6 +698,18 @@ impl Default for MachineProfile {
 }
 
 impl MachineProfile {
+    /// The program measures every tool on the sensor.
+    pub fn measures_tools(&self) -> bool {
+        self.tool_sensor.on && self.tool_change == ToolChangeMode::ManualTouchOff && !self.process.is_cutter()
+    }
+
+    /// The measuring of a tool on the sensor, or why it cannot be. The travel
+    /// is in the machine's own coordinates once its zero is entered.
+    pub fn sensor_block(&self, diameter: f64, corner_radius: f64) -> Result<crate::cam::tool_sensor::Block, String> {
+        let travel = self.work_envelope.as_ref().filter(|e| self.machine_zero.is_some() && e.is_valid());
+        self.tool_sensor.block(self.retract_g53_z, diameter, corner_radius, travel)
+    }
+
     /// Spindle power [kW] the cutting values are calculated with; `None` when
     /// it is unknown.
     pub fn spindle_power(&self) -> Option<f64> {

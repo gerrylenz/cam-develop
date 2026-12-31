@@ -54,6 +54,8 @@ pub struct ProgramSection {
     pub tool_key: Option<u64>,
     /// Radius compensation for the wear, as released.
     pub comp: Option<crate::cam::cutter_comp::Plan>,
+    /// The tool is measured on the sensor after its change, this way.
+    pub measure: Option<crate::cam::tool_sensor::Block>,
 }
 
 /// Machine data of the program frame.
@@ -214,6 +216,10 @@ fn without_tool_change(body: &str) -> String {
         if lines[k].ends_with("M6") && lines.get(end).is_some_and(|l| l.starts_with("G43 H")) {
             end += 1;
         }
+        // Measured already.
+        if lines.get(end) == Some(&crate::cam::tool_sensor::START) {
+            end += crate::cam::tool_sensor::Block::read(&lines[end..]).map_or(0, |(_, n)| n);
+        }
     }
     if end == g64 + 1 {
         return body.to_string();
@@ -269,6 +275,8 @@ struct Parsed {
     comp_guard: bool,
     comp: Vec<crate::cam::cutter_comp::Run>,
     comp_on: Option<(usize, crate::cam::cutter_comp::Side)>,
+    /// The tool measured on the sensor.
+    measure: Option<crate::cam::tool_sensor::Block>,
 }
 
 fn word(token: &str, letter: char) -> Option<f64> {
@@ -289,12 +297,34 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
     let mut cycle_on = false;
     // Lines left of the compensation's guard.
     let mut guard_lines = 0usize;
+    // Lines left of the measuring on the tool length sensor.
+    let mut sensor_lines = 0usize;
     let a_letter = frame.rotary_axis.map(|n| n.label().chars().next().unwrap_or('A'));
     for (no, raw) in text.lines().enumerate() {
         let line_no = no + 1;
         let err = |m: String| t!("nc.line_error", line = line_no, m = m);
         if raw.trim_start().starts_with(SECTION_MARK) {
             parsed.push(Parsed::default());
+            continue;
+        }
+        if sensor_lines > 0 {
+            sensor_lines -= 1;
+            continue;
+        }
+        // The tool length sensor: word for word, right after the stop, the
+        // spindle off, before the section's first move.
+        if raw.trim() == crate::cam::tool_sensor::START {
+            let rest: Vec<&str> = text.lines().skip(no).collect();
+            let stopped = no > 0 && text.lines().nth(no - 1).is_some_and(|l| l.trim() == "M0");
+            let block = crate::cam::tool_sensor::Block::read(&rest).filter(|_| stopped && !spindle_on);
+            match (block, parsed.last_mut().filter(|p| p.points.is_empty() && p.measure.is_none())) {
+                (Some((b, n)), Some(p)) => {
+                    p.measure = Some(b);
+                    sensor_lines = n - 1;
+                    retracted = true;
+                }
+                _ => return Err(err(t!("tool_sensor.line").into())),
+            }
             continue;
         }
         // Radius compensation: its own lines, each word for word.
@@ -625,6 +655,11 @@ pub fn verify_program(text: &str, sections: &[ProgramSection], frame: &ProgramFr
         if !same_comp || p.comp_on.is_some() {
             return Err(t!("cutter_comp.section", n = n));
         }
+        // Every tool measured, unless it stays from the section before.
+        let stays = i > 0 && s.tool_key.is_some() && sections[i - 1].tool_key == s.tool_key;
+        if p.measure != s.measure.filter(|_| !stays) {
+            return Err(t!("tool_sensor.section", n = n));
+        }
         if s.slot.is_some() && p.slot != s.slot {
             return Err(t!("nc.section_offset", n = n, got = format!("{:?}", p.slot), want = format!("{:?}", s.slot)));
         }
@@ -661,7 +696,7 @@ mod tests {
             slot.label(),
             x0 + 10.0
         );
-        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, simultaneous: false, tool: Some(tool), tool_key: Some(tool as u64), comp: None }
+        ProgramSection { title: title.into(), text, wcs_points: pts, slot: Some(slot), rotary, simultaneous: false, tool: Some(tool), tool_key: Some(tool as u64), comp: None, measure: None }
     }
 
     fn frame(m6: bool) -> ProgramFrame {
@@ -674,6 +709,36 @@ mod tests {
             unclamp: "M65 P0".into(),
             m6,
         }
+    }
+
+    /// 2026-12-31: with a tool length sensor every changed tool is measured,
+    /// one that stays is not; a measuring missing, changed or elsewhere is
+    /// refused.
+    #[test]
+    fn every_changed_tool_is_measured() {
+        let f = frame(false);
+        let sensor = crate::cam::tool_sensor::ToolSensor { on: true, x: 400.0, y: 10.0, ..Default::default() };
+        let b = sensor.block(0.0, 6.0, 0.0, None).unwrap();
+        let secs = [(1, 0.0), (1, 5.0), (2, 9.0)].map(|(tool, x)| {
+            let mut s = section("A", x, WcsSlot::G54, Some(0.0), tool, false);
+            s.text = s.text.replace("M0\n", &format!("(MSG, T{tool})\nM0\n{}", b.text()));
+            s.measure = Some(b);
+            s
+        });
+        let text = compose_program(&secs, &f).unwrap();
+        verify_program(&text, &secs, &f).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!((text.matches("M0\n").count(), text.matches(&b.text()).count()), (2, 2), "{text}");
+        crate::cam::nc_post::events::parse(&text, &f.clamp, &f.unclamp).unwrap_or_else(|e| panic!("{e}"));
+        let refused = |t: String| assert!(verify_program(&t, &secs, &f).is_err(), "{t}");
+        refused(text.replacen(&b.text(), "", 1));
+        refused(text.replacen("X400.0000", "X401.0000", 1));
+        refused(text.replacen("M0\n", "", 1));
+        refused(text.replacen("G91\n", "", 1));
+        let i = text.rfind("S10000").unwrap();
+        refused(format!("{}M0\n{}{}", &text[..i], b.text(), &text[i..]));
+        // One the sections do not ask for.
+        let plain = secs.clone().map(|s| ProgramSection { measure: None, ..s });
+        assert!(verify_program(&text, &plain, &f).is_err());
     }
 
     #[test]
@@ -754,7 +819,7 @@ mod tests {
             ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(60.0)),
         ];
         let text = "( CAMbene export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A30.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A60.000 F38.1\nG94\nM5\nM2\n".to_string();
-        let b = ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None };
+        let b = ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None, measure: None };
         let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
         let secs = [a, b, c];
         let prog = compose_program(&secs, &f).unwrap();
@@ -801,7 +866,7 @@ mod tests {
                 ToolpathPoint::xyz(DVec3::new(1.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(deg)),
             ];
             let text = format!("( CAMbene export: Wickeln )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A{:.3} F38.1\nG94\nM5\nM2\n", -deg);
-            ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None }
+            ProgramSection { title: "Wickeln".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None, measure: None }
         };
         let at = |deg: f64| section("Fase", 5.0, WcsSlot::G54, Some(deg), 1, true);
         for (inside, word) in [([at(-90.0)], "G0 A90.000\n"), ([turning(-170.0)], " A170.000 F38.1")] {
@@ -833,7 +898,7 @@ mod tests {
             ToolpathPoint::xyz(DVec3::new(2.0, 0.0, 25.0), MotionType::Feed).with_rotary(Some(400.0)),
         ];
         let text = "( CAMbene export: Drehen )\nG21 (mm)\nG90 (absolute)\nG17 (XY)\nG54\nG64 P0.0100 Q0\nT2 M6\nG43 H2\no100 if [#5422 LT 40.0000]\n  G0 Z40.0000\no100 endif\nG0 X0.0000 Y0.0000 A0.000\nS10000\nM3\nG0 X0.0000 Y0.0000 Z30.0000 A0.000\nG1 X0.0000 Y0.0000 Z25.0000 A0.000 F500.000\nG93\nG1 X1.0000 Y0.0000 Z25.0000 A200.000 F38.1\nG1 X2.0000 Y0.0000 Z25.0000 A400.000 F38.1\nG94\nM5\nM2\n".to_string();
-        let b = ProgramSection { title: "Drehen".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None };
+        let b = ProgramSection { title: "Drehen".into(), text, wcs_points: pts, slot: Some(WcsSlot::G54), rotary: Some(0.0), simultaneous: true, tool: Some(2), tool_key: Some(2), comp: None, measure: None };
         let c = section("Fase", 5.0, WcsSlot::G54, Some(60.0), 3, true);
         let secs = [a, b, c];
         let prog = compose_program(&secs, &f).unwrap_or_else(|e| panic!("{e}"));

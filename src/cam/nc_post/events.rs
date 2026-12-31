@@ -99,7 +99,9 @@ pub enum Event {
     AllOff { raw: String },
     /// `#<name>=value`.
     Parameter { name: String, value: String, raw: String },
-    /// `o… if [ … ]` / `o… endif` (not the first lift).
+    /// `o… if [ … ]` / `o… endif` (not the first lift); also the whole
+    /// measuring on the tool length sensor (its lines, `tool_sensor`): lines
+    /// only LinuxCNC runs, written as they are.
     Condition { raw: String },
     /// `G38.2 Z… F…`: probe down to `z`.
     Probe { z: f64, f: f64, raw: String },
@@ -197,6 +199,12 @@ pub fn parse(text: &str, clamp: &str, unclamp: &str) -> Result<Vec<Event>, Strin
         if let Some(name) = l.strip_prefix("( CAMbene export:") {
             moved = false;
             out.push(Event::Operation { name: name.trim_end_matches(')').trim().into(), raw: r });
+            continue;
+        }
+        if l == crate::cam::tool_sensor::START {
+            let (_, n) = crate::cam::tool_sensor::Block::read(&lines[i - 1..]).ok_or_else(|| bad(i - 1, raw))?;
+            out.push(Event::Condition { raw: lines[i - 1..i - 1 + n].join("\n") });
+            i += n - 1;
             continue;
         }
         if l.starts_with('(') && l.ends_with(')') && !l[1..l.len() - 1].contains(['(', ')']) {
