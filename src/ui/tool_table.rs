@@ -508,6 +508,34 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     }
 }
 
+/// Where the width of the tree is kept (also over a restart).
+const TREE_WIDTH: &str = "tt_tree_width";
+const TREE_MIN_W: f32 = 160.0;
+/// The editor scrolls sideways below its full width.
+const EDITOR_MIN_W: f32 = 320.0;
+
+/// The line between tree and editor: dragged, it shares out the width; a
+/// double click puts it back.
+fn split_line(ui: &mut egui::Ui, id: egui::Id, height: f32, tree_w: f32) {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(8.0, height), egui::Sense::click_and_drag());
+    let r = r.on_hover_text(t!("tool_table.split_hint"));
+    let hot = r.hovered() || r.dragged();
+    if hot {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    let stroke = if hot { ui.visuals().widgets.hovered.fg_stroke } else { ui.visuals().widgets.noninteractive.bg_stroke };
+    ui.painter().vline(rect.center().x, rect.y_range(), stroke);
+    if r.double_clicked() {
+        ui.data_mut(|d| d.remove::<f32>(id));
+    } else if r.dragged() {
+        // (Asked for before: inside `data_mut` it would wait for itself.)
+        let dx = r.drag_delta().x;
+        if dx != 0.0 {
+            ui.data_mut(|d| d.insert_persisted(id, tree_w + dx));
+        }
+    }
+}
+
 fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     // Machine header
     ui.horizontal(|ui| {
@@ -578,7 +606,14 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
     ui.separator();
 
-    let tree_w = (ui.available_width() * 0.26).clamp(160.0, 340.0);
+    // Width of the tree: as the user drew the line beside it, else by the
+    // window's width.
+    let split = egui::Id::new(TREE_WIDTH);
+    let all_w = ui.available_width();
+    let tree_w = ui
+        .data_mut(|d| d.get_persisted::<f32>(split))
+        .unwrap_or_else(|| (all_w * 0.26).clamp(TREE_MIN_W, 340.0))
+        .clamp(TREE_MIN_W, (all_w - EDITOR_MIN_W).max(TREE_MIN_W));
     let mut do_delete = false;
     let mut do_import = false;
     let mut click = None::<TreeClick>;
@@ -690,7 +725,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
             },
         );
 
-        ui.separator();
+        split_line(ui, split, full_h, tree_w);
 
         ui.allocate_ui_with_layout(
             egui::vec2(
@@ -699,7 +734,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ),
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
-                egui::ScrollArea::vertical()
+                egui::ScrollArea::both()
                     .id_salt("tt_editor")
                     .auto_shrink([false, false])
                     .max_height(full_h)
@@ -2195,6 +2230,55 @@ mod tests {
         let r1 = rect(&ctx);
         assert!(r.height() - r1.height() > 50.0, "height {r:?} → {r1:?}");
         assert!((r1.width() - r.width()).abs() < 0.5, "width {r:?} → {r1:?}");
+    }
+
+    /// 2026-12-31: the line between tree and editor is dragged: one gets
+    /// wider, the other narrower, the window stays as it is.
+    #[test]
+    fn the_line_between_tree_and_editor_is_dragged() {
+        let mut s = AppState::new();
+        s.tool_table.open = true;
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let window = |ctx: &egui::Context| ctx.memory(|m| m.area_rect(egui::Id::new("Werkzeugtabelle"))).unwrap();
+        let mut now = 0.0;
+        let mut frame = |s: &mut AppState, events: Vec<egui::Event>| {
+            now += 0.5;
+            let input = egui::RawInput { screen_rect: Some(screen), events, time: Some(now), ..Default::default() };
+            texts(&ctx.run(input, |ctx| show(ctx, s)).shapes)
+        };
+        // Left edge of the editor.
+        let edge = |seen: &[(String, egui::Rect)]| seen.iter().find(|t| t.0 == t!("tool_table.geometry")).expect("the editor").1.left();
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            seen = frame(&mut s, vec![]);
+        }
+        let (size, first) = (window(&ctx), edge(&seen));
+        let mut at = first;
+        for (by, moved) in [(150.0, 150.0), (-220.0, -220.0), (2000.0, f32::NAN)] {
+            // The line lies just left of the editor.
+            let from = egui::pos2(at - 12.0, size.center().y);
+            let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(&mut s, vec![egui::Event::PointerMoved(from)]);
+            frame(&mut s, vec![button(from, true)]);
+            for k in 1..=10 {
+                frame(&mut s, vec![egui::Event::PointerMoved(from + egui::vec2(by * k as f32 / 10.0, 0.0))]);
+            }
+            frame(&mut s, vec![button(from + egui::vec2(by, 0.0), false)]);
+            for _ in 0..4 {
+                seen = frame(&mut s, vec![]);
+            }
+            let to = edge(&seen);
+            if moved.is_nan() {
+                // Never over the whole window: the editor stays in sight.
+                assert!(to > at + 200.0 && to < size.right() - EDITOR_MIN_W + 60.0, "{at} → {to}, {size:?}");
+            } else {
+                assert!((to - at - moved).abs() < 12.0, "by {by}: {at} → {to}");
+            }
+            assert!((window(&ctx).width() - size.width()).abs() < 1.0, "window {size:?} → {:?}", window(&ctx));
+            at = to;
+        }
     }
 
     /// 2026-12-28: „Auswählen“ for an operation hands the tool over and

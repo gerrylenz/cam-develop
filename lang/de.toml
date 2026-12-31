@@ -2318,6 +2318,7 @@ in_use = "Das Werkstück ist aus diesem Werkstoff: erst einen anderen wählen"
 delete_really = "Wirklich löschen?"
 
 [tool_table]
+split_hint = "Ziehen: Liste oder Eigenschaften breiter machen. Doppelklick: wie am Anfang."
 search_hint = "Mehrere Wörter möglich, z. B. „holz 6“ oder „T12“."
 n_picked = "{n} ausgewählt"
 pick_hint = "Strg / Umschalt: mehrere"

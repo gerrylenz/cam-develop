@@ -935,6 +935,9 @@ Mehrere Werkzeuge auf einmal:
 - Kopieren, Löschen und das Häkchen **Vorhanden** gelten für alle ausgewählten.
 - Das Suchfeld über den Bäumen nimmt mehrere Wörter, z. B. „holz 6“.
 
+Die Linie zwischen Liste und Eigenschaften lässt sich mit der Maus verschieben.
+Ein Doppelklick darauf stellt die ursprüngliche Breite wieder her.
+
 So legst du deine Werkzeuge an:
 
 1. Wähle unter **Standard** deine Werkzeuge aus und klicke auf **Nach Eigene

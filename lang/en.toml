@@ -2318,6 +2318,7 @@ in_use = "The workpiece is made of this material: choose another one first"
 delete_really = "Really delete?"
 
 [tool_table]
+split_hint = "Drag: make the list or the properties wider. Double click: as at first."
 search_hint = "Several words are possible, for example “wood 6” or “T12”."
 n_picked = "{n} selected"
 pick_hint = "Ctrl / Shift: several"
