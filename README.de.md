@@ -10,9 +10,8 @@
 > Personen wird keine Haftung übernommen (Abschnitte 7 und 8 der
 > [Lizenz](LICENSE)).
 
-Das Programm hieß bis Version 0.7.96 cam-develop; so heißen auch noch dessen
-Downloads. Werkzeuge und Einstellungen übernimmt CAMbene
-beim ersten Start.
+Das Programm hieß bis Version 0.7.96 cam-develop. Werkzeuge und Einstellungen
+übernimmt CAMbene beim ersten Start.
 
 *Am schönsten finde ich den Moment, wenn aus einer Idee etwas entsteht. So
 entstand auch CAMbene: ein CAM-Programm für CNC-Maschinen, das dabei
@@ -54,18 +53,18 @@ Ein Grundsatz zieht sich durch das ganze Programm: Wenn eine Prüfung nicht
 sicher sagen kann, dass eine Bahn in Ordnung ist, wird sie gesperrt. Das
 Programm gibt dann den Grund an, statt still eine Ersatzlösung zu wählen.
 
-**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cambene/releases/latest/download/cam-develop-x86_64.AppImage) – die neueste Version für
+**Download:** [CAMbene-x86_64.AppImage](https://github.com/gerrylenz/cambene/releases/latest/download/CAMbene-x86_64.AppImage) – die neueste Version für
 Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
-`chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
+`chmod +x CAMbene-x86_64.AppImage && ./CAMbene-x86_64.AppImage`.
 Ältere Versionen und Prüfsummen stehen unter
 [Releases](https://github.com/gerrylenz/cambene/releases). Für Windows
 liegt bei einigen Versionen ein portables ZIP dabei, zuletzt bei
-[v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96): entpacken und
-`cam-develop.exe` starten. Entwickelt und getestet wird unter Linux; die
+[v0.7.104](https://github.com/gerrylenz/cambene/releases/tag/v0.7.104): entpacken und
+`CAMbene.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96) liegt ein ZIP für Macs
-mit Apple-Chip ab macOS 13.3: entpacken und `cam-develop.app` starten. macOS
+**macOS (Versuch):** Bei [v0.7.104](https://github.com/gerrylenz/cambene/releases/tag/v0.7.104) liegt ein ZIP für Macs
+mit Apple-Chip ab macOS 13.3: entpacken und `CAMbene.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
 Import und Planen sind automatisch geprüft.
@@ -203,7 +202,8 @@ anlegen.
 ### Vorbereitung
 
 - **Rohteil:** quader- oder rundförmig, aus dem Modell mit Aufmaß, mit
-  festen Maßen oder aus einer Auswahl.
+  festen Maßen oder aus einer Auswahl. Mit einer Wandstärke ist ein rundes
+  Rohteil ein Rohr, auch in der Simulation innen hohl.
 - **Werkstücknullpunkte** G54–G59, bei LinuxCNC auch G59.1–G59.3: aus Auswahl, Rohteilecke oder
   Rohteilmitte. Ein Nullpunkt am Rohteil folgt einem neu angelegten Rohteil;
   im Futter der 4. Achse liegt er auf der Achse an dessen freier Stirnseite.

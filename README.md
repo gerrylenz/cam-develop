@@ -9,9 +9,8 @@
 > No liability is accepted for damage to machine, tool, workpiece or persons
 > (sections 7 and 8 of the [license](LICENSE)).
 
-Up to version 0.7.96 the program was called cam-develop; its downloads still are.
-CAMbene takes tools and settings over at its first
-start.
+Up to version 0.7.96 the program was called cam-develop. CAMbene takes
+tools and settings over at its first start.
 
 *The moment I love most is when an idea turns into something real. That's how
 CAMbene came about: a CAM program for CNC machines that helps bring ideas
@@ -56,18 +55,18 @@ One principle runs through the whole program: if a check cannot say for
 certain that a toolpath is fine, the toolpath is blocked. The program then
 states the reason instead of silently choosing a fallback.
 
-**Download:** [cam-develop-x86_64.AppImage](https://github.com/gerrylenz/cambene/releases/latest/download/cam-develop-x86_64.AppImage) – the newest version for
+**Download:** [CAMbene-x86_64.AppImage](https://github.com/gerrylenz/cambene/releases/latest/download/CAMbene-x86_64.AppImage) – the newest version for
 Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
-`chmod +x cam-develop-x86_64.AppImage && ./cam-develop-x86_64.AppImage`.
+`chmod +x CAMbene-x86_64.AppImage && ./CAMbene-x86_64.AppImage`.
 Older versions and checksums are under
 [Releases](https://github.com/gerrylenz/cambene/releases). Some
 versions come with a portable ZIP for Windows, most recently
-[v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96): unpack it and
-start `cam-develop.exe`. The program is developed and tested on Linux; the
+[v0.7.104](https://github.com/gerrylenz/cambene/releases/tag/v0.7.104): unpack it and
+start `CAMbene.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.96](https://github.com/gerrylenz/cambene/releases/tag/v0.7.96) has a ZIP for Macs with an
-Apple chip, macOS 13.3 or newer: unpack it and start `cam-develop.app`. macOS
+**macOS (experimental):** [v0.7.104](https://github.com/gerrylenz/cambene/releases/tag/v0.7.104) has a ZIP for Macs with an
+Apple chip, macOS 13.3 or newer: unpack it and start `CAMbene.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
 are checked automatically.
@@ -193,7 +192,8 @@ be edited, excluded or added by hand in the browser.
 ### Preparation
 
 - **Stock:** box or round, from the model with allowance, with fixed
-  dimensions or from a selection.
+  dimensions or from a selection. With a wall thickness a round stock is a
+  tube, hollow in the simulation as well.
 - **Work offsets** G54–G59, on LinuxCNC also G59.1–G59.3: from a selection, a stock corner or the stock
   center.
   A zero on the stock follows when the stock is made again; in the chuck of
