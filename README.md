@@ -65,7 +65,7 @@ versions come with a portable ZIP for Windows, most recently
 start `CAMbene.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.111](https://github.com/gerrylenz/cambene/releases/tag/v0.7.111) has a ZIP for Macs with an
+**macOS (experimental):** [v0.7.129](https://github.com/gerrylenz/cambene/releases/tag/v0.7.129) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `CAMbene.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning

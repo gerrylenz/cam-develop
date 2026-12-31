@@ -63,7 +63,7 @@ liegt bei einigen Versionen ein portables ZIP dabei, zuletzt bei
 `CAMbene.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.111](https://github.com/gerrylenz/cambene/releases/tag/v0.7.111) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.129](https://github.com/gerrylenz/cambene/releases/tag/v0.7.129) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `CAMbene.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
