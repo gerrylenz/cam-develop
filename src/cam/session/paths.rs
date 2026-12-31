@@ -88,13 +88,14 @@ impl CamSession {
             let plates = std::sync::Arc::new(plates);
             for job in &mut jobs {
                 if job.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting {
-                    let mut settings = self.tool_library.machine.plasma.clone();
+                    let mut settings = self.tool_library.machine.cutter().clone();
                     settings.plates = plates.clone();
                     // Clamped on the rotary axis: a tube, cut side by side.
                     settings.tube = self.plasma_tube(scene, doc);
                     settings.on_axis = self.rotary_mount.is_some();
                     // One operation per contour (none: the whole part).
                     settings.contour = engine.operation(job.operation_id).and_then(|o| o.plasma_contour);
+                    settings.engrave = engine.operation(job.operation_id).is_some_and(|o| o.laser_engrave);
                     job.plasma = Some(settings);
                 }
                 if !matches!(
@@ -235,7 +236,11 @@ impl CamSession {
             .iter()
             .find(|j| j.operation_kind == crate::cam::operations::OperationKind::PlasmaCutting)
             .and_then(|j| Some((j.brep_path.clone()?, j.plasma.clone()?, j.tool.diameter)))
-            .map(|(brep, s, kerf)| crate::cam::plasma::copy_offsets(&brep, &s, kerf))
+            .map(|(brep, s, d)| {
+                // The engraving's tool is as wide as its line, not the kerf.
+                let kerf = if s.engrave { s.material().map_or(d, |m| m.kerf) } else { d };
+                crate::cam::plasma::copy_offsets(&brep, &s, kerf)
+            })
             .unwrap_or_default();
         self.sync_part_copies(scene, &copies);
         if jobs.is_empty() {

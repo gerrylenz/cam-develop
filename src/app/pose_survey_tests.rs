@@ -4124,6 +4124,83 @@ fn plasma_plate_is_planned_cut_and_written() {
     assert_eq!(kind(&s), Some(crate::cam::tool::ToolKind::PlasmaTorch));
 }
 
+/// 2026-12-31: the laser is a process of its own on the plasma cutter's way:
+/// its own table (narrow kerf), its words, its header with what is set at the
+/// source; slower places without switching the height control off. The plasma
+/// settings and the plasma program stay as they are.
+#[test]
+fn laser_plate_is_planned_cut_and_written() {
+    use crate::cam::plasma::{MachineProcess, PlasmaMaterial};
+    let run = |s: &mut AppState, cmd: &'static str| {
+        crate::app::commands::run(cmd, s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        eprintln!("{cmd}: {}", s.status);
+    };
+    let (mut s, _dir) = dxf_plate_state(5.0);
+    s.cam.tool_library.machine.process = MachineProcess::Plasma;
+    crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let plasma = crate::app::commands::build_program(&mut s, false).unwrap();
+    let plasma_settings = s.cam.tool_library.machine.plasma.clone();
+
+    // The laser: the plasma's paths have the wrong kerf, they do not go out.
+    run(&mut s, "process.laser");
+    assert!(s.cam.is_plasma() && s.cam.is_laser());
+    assert!(s.status.contains("Laserschneiden") && s.status.contains("neu planen"), "{}", s.status);
+    assert!(crate::app::commands::build_program(&mut s, false).is_err(), "paths of the plasma");
+    // Its table has no line for 5 mm: no paths, the notice names its page.
+    run(&mut s, "plan.auto");
+    assert!(crate::app::commands::build_program(&mut s, false).is_err());
+    let why = s.cam.tool_library.machine.cutter().thickness_warning(5.0).unwrap();
+    assert!(crate::i18n::with_laser(true, || s.cam.tool_library.machine.cutter().thickness_warning(5.0)).unwrap().contains("Setup → Laser"), "{why}");
+    let mut line = PlasmaMaterial { thickness: 5.0, name: "Baustahl 5 mm".into(), ..PlasmaMaterial::laser_example() };
+    line.rules.corner_pct = 50.0;
+    // Paths there, but another line chosen since: refused as well.
+    s.cam.tool_library.machine.laser.materials.push(line);
+    s.cam.tool_library.machine.laser.active = 1;
+    crate::ui::setup_window::library_changed(&mut s);
+    let e = crate::app::commands::build_program(&mut s, false).expect_err("still the plasma's paths");
+    eprintln!("refused: {e}");
+    let t0 = std::time::Instant::now();
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    eprintln!("laser paths: {:?}", t0.elapsed());
+    assert_eq!(s.cam_engine.operations.len(), 3, "{}", s.status);
+    assert!(s.cam_engine.operations.iter().all(|o| o.name.starts_with("Laser")), "{}", s.cam_engine.operations[0].name);
+    let torch = s.cam.tools.get(&s.cam_engine.operations[0].tool_id.unwrap()).unwrap().clone();
+    assert!((torch.diameter - 0.2).abs() < 1e-9 && torch.name == "Laserkopf", "{} Ø{}", torch.name, torch.diameter);
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    eprintln!("{}", g.lines().take(40).collect::<Vec<_>>().join("\n"));
+    assert!(g.contains("(CAMbene Laser - QtPlasmaC - Baustahl 5 mm)") && g.contains("kw=0.200"), "{g}");
+    assert!(g.contains("Leistung 100 Prozent, Sauerstoff 1.0 bar") && g.contains("G64 P0.05"), "{g}");
+    assert_eq!(g.matches("M3 $0 S1").count(), 3);
+    assert!(g.contains("M67 E3 Q50") && !g.contains("P2\n"), "slower corners, height control on");
+    assert!(!g.lines().filter(|l| !l.starts_with('(')).any(|l| l.contains('Z')), "no Z");
+    let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+    assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+
+    // Back: the plasma as it was, its program the same but for the date.
+    run(&mut s, "process.plasma");
+    assert_eq!(s.cam.tool_library.machine.plasma.materials, plasma_settings.materials);
+    assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_none()), "the laser's paths are gone");
+    let e = crate::app::commands::build_program(&mut s, false).expect_err("paths of the laser");
+    eprintln!("refused: {e}");
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let again = crate::app::commands::build_program(&mut s, false).unwrap();
+    let body = |g: &str| g.lines().skip(1).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(body(&again), body(&plasma));
+    // Machine data from before the laser get its settings; saved ones stay.
+    let m = &s.cam.tool_library.machine;
+    let mut v = serde_json::to_value(m).unwrap();
+    let back: crate::cam::tool_library::MachineProfile = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(back.laser.materials, m.laser.materials);
+    v.as_object_mut().unwrap().remove("laser");
+    let old: crate::cam::tool_library::MachineProfile = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(old.laser.materials, crate::cam::plasma::PlasmaSettings::laser().materials);
+    assert!(!v["plasma"]["materials"].to_string().contains("laser"), "a plasma line as before");
+}
+
 /// 2026-12-13: faces picked before „Planen“ under the plasma plan only the
 /// contours they bound — a bore's wall its hole, a side wall the outline;
 /// the top face the whole plate.
@@ -4771,6 +4848,19 @@ fn a_tube_is_cut_side_by_side_on_the_rotary_axis() {
     s.cam.toolpaths.insert(tid, low);
     let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
     assert!(report.hits.iter().any(|h| h.kind == crate::cam::CollisionKind::RapidInsideStock), "{}: {:?}", report.summary(), report.hits);
+    // The same tube under the laser: its header, both programs read back.
+    let l = &mut s.cam.tool_library.machine.laser;
+    l.materials[0].thickness = 3.0;
+    for cmd in ["process.laser", "plan.auto", "plan.toolpaths"] {
+        crate::app::commands::run(cmd, &mut s, &mut crate::app::commands::CommandCtx::new(&mut NoDialogs, false));
+        eprintln!("{cmd}: {}", s.status);
+    }
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    assert!(g.contains("CAMbene Laser - QtPlasmaC") && g.contains("Am Laser einstellen") && g.contains("ohne Laserstrahl"), "{g}");
+    assert_eq!(g.matches("M3 $0 S1").count(), 4);
+    s.cam.tool_library.machine.laser.tube_program = crate::cam::plasma::TubeProgram::HeightControl;
+    let g = crate::app::commands::build_program(&mut s, false).unwrap();
+    assert!(g.contains("trifft der Laserkopf") && !g.lines().any(|l| l.starts_with("G") && l.contains('Z')), "{g}");
 }
 
 /// The number after the letter `c` in a program line (`None`: none, or an

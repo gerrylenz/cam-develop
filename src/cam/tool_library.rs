@@ -319,6 +319,9 @@ pub struct MachineProfile {
     /// Plasma: cut chart, leads, small holes.
     #[serde(default)]
     pub plasma: crate::cam::plasma::PlasmaSettings,
+    /// The same for the laser: a table and values of its own.
+    #[serde(default = "crate::cam::plasma::PlasmaSettings::laser")]
+    pub laser: crate::cam::plasma::PlasmaSettings,
 }
 
 /// Flange / collar of a holder as measured [mm] (mounts without a source).
@@ -493,6 +496,20 @@ struct MachineProfileFile {
     process: crate::cam::plasma::MachineProcess,
     #[serde(default)]
     plasma: crate::cam::plasma::PlasmaSettings,
+    #[serde(default = "crate::cam::plasma::PlasmaSettings::laser")]
+    laser: crate::cam::plasma::PlasmaSettings,
+}
+
+impl MachineProfile {
+    /// Settings of the thermal cutter in use: the laser's under the laser,
+    /// else the plasma's.
+    pub fn cutter(&self) -> &crate::cam::plasma::PlasmaSettings {
+        if self.process == crate::cam::plasma::MachineProcess::Laser { &self.laser } else { &self.plasma }
+    }
+
+    pub fn cutter_mut(&mut self) -> &mut crate::cam::plasma::PlasmaSettings {
+        if self.process == crate::cam::plasma::MachineProcess::Laser { &mut self.laser } else { &mut self.plasma }
+    }
 }
 
 impl From<MachineProfileFile> for MachineProfile {
@@ -502,7 +519,7 @@ impl From<MachineProfileFile> for MachineProfile {
             (None, Some(MachineClass::Industry)) => 100.0,
             (None, _) => f.hobby_power_pct.unwrap_or(100.0),
         };
-        let (machine_zero, work_envelope) = if f.table_at_zero || f.process == crate::cam::plasma::MachineProcess::Plasma {
+        let (machine_zero, work_envelope) = if f.table_at_zero || f.process.is_cutter() {
             (f.machine_zero, f.work_envelope)
         } else {
             from_table_middle(f.machine_zero, f.work_envelope, f.table_size)
@@ -544,6 +561,7 @@ impl From<MachineProfileFile> for MachineProfile {
             arcs: f.arcs,
             process: f.process,
             plasma: f.plasma,
+            laser: f.laser,
         }
     }
 }
@@ -663,6 +681,7 @@ impl Default for MachineProfile {
             arcs: false,
             process: Default::default(),
             plasma: Default::default(),
+            laser: crate::cam::plasma::PlasmaSettings::laser(),
         }
     }
 }
@@ -1111,7 +1130,7 @@ impl ToolLibrary {
         tool: &LibraryTool,
     ) -> Result<Option<crate::cam::tool::ToolMount>, String> {
         if tool.kind == ToolKind::PlasmaTorch {
-            return Ok(Some(self.torch_mount()));
+            return Ok(Some(self.torch_mount(tool)));
         }
         if self.default_holder.is_empty() {
             if tool.holder.is_empty() {
@@ -1127,15 +1146,22 @@ impl ToolLibrary {
     /// The plasma torch instead of holder and spindle: its nozzle at the cut
     /// height of the active material, the arc (the tool) down through the
     /// sheet.
-    pub fn torch_mount(&self) -> crate::cam::tool::ToolMount {
-        let p = &self.machine.plasma;
+    pub fn torch_mount(&self, tool: &LibraryTool) -> crate::cam::tool::ToolMount {
+        let p = self.machine.cutter();
         crate::cam::tool::ToolMount {
-            holder: t!("tool.kind.plasma_torch").into(),
+            holder: self.torch_name().into(),
             // The holder check keeps STICKOUT_ALLOWANCE_MM off the nozzle.
-            stickout: p.arc_length() + crate::cam::tool::ToolMount::STICKOUT_ALLOWANCE_MM,
+            // Engraving, the beam ends on the surface: as long as its tool.
+            stickout: if tool.product_id == LASER_ENGRAVER { tool.flute_length } else { p.arc_length() } + crate::cam::tool::ToolMount::STICKOUT_ALLOWANCE_MM,
             shank_diameter: 0.0,
             segments: p.torch_segments(),
         }
+    }
+
+    /// Name of the torch, under the laser of its head.
+    pub fn torch_name(&self) -> &'static str {
+        let laser = self.machine.process == crate::cam::plasma::MachineProcess::Laser;
+        crate::i18n::with_laser(laser, || t!("tool.kind.plasma_torch"))
     }
 
     /// Shank length held in the default holder when no stickout is entered
@@ -2068,6 +2094,9 @@ fn default_material(m: Material) -> MaterialProfile {
 fn default_materials() -> Vec<MaterialProfile> {
     Material::ALL.iter().map(|m| default_material(*m)).collect()
 }
+
+/// Marks the laser head's tool for engraving (beside the one for cutting).
+pub const LASER_ENGRAVER: &str = "cambene-laser-engraving";
 
 /// The plasma torch of a plasma machine: Ø = kerf, long enough for any
 /// plate (it only stands for the arc).

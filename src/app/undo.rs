@@ -125,7 +125,7 @@ impl AppState {
     fn plan_context(&self) -> u64 {
         let c = &self.cam;
         let m = &c.tool_library.machine;
-        let plasma = c.is_plasma().then(|| m.plasma.path_inputs());
+        let plasma = c.is_plasma().then(|| m.cutter().path_inputs());
         hash(&format!(
             "{:?}|{}|{}|{}|{:?}|{plasma:?}",
             (self.model_pose, c.table_top()),

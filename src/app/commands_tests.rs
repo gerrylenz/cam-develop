@@ -86,7 +86,7 @@ fn g1_registry_ids_unique_and_complete() {
         assert!(c.id.contains('.'), "id {} must be namespaced", c.id);
     }
     for tab in RibbonTab::ALL {
-        for (_, ids) in [ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab)].concat() {
+        for (_, ids) in [ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab), crate::ui::toolbar::laser_ribbon_layout(tab)].concat() {
             for id in ids {
                 assert!(
                     commands::find(id).is_some(),
@@ -108,7 +108,7 @@ fn g3_every_command_reachable() {
     let mut tabs = RibbonTab::ALL.to_vec();
     tabs.push(RibbonTab::Operation);
     for tab in tabs {
-        for (title, ids) in [ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab)].concat() {
+        for (title, ids) in [ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab), crate::ui::toolbar::laser_ribbon_layout(tab)].concat() {
             assert!(!title.is_empty(), "{tab:?} section without title");
             reachable.extend(ids.iter().copied());
         }

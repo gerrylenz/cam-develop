@@ -821,6 +821,26 @@ save_project = "Save CAM project"
 load_project = "Load CAM project"
 
 [plasma]
+paths_outdated = "The paths no longer fit the settings (cutting process, kerf …) — compute “Toolpaths” again"
+engraving = "Engraving"
+engraver = "Laser head engraving"
+engrave_op = "Engraving · {what}"
+nothing_to_engrave = "Nothing to engrave: first lay on a text or a drawing as an engraving under Shapes"
+engraving_planned = "Laser: only engraving planned, {material} — “Toolpaths” computes the lines"
+engravings_planned = "{n} engraving(s), before the cuts and with a program of their own"
+two_programs = "Laser: engraving and cutting need different power and go into two programs. Please write them with Export → NC program"
+same_file = "Engraving and cutting need two different files. The cutting program was not written"
+stem_engrave = "engrave"
+stem_cut = "cut"
+no_free_number = "No free tool number from 182 to 199 for the laser head"
+process_laser = "Laser cutting"
+short_laser = "Laser"
+gas_nitrogen = "Nitrogen"
+gas_oxygen = "Oxygen"
+gas_air = "Compressed air"
+laser_continuous = "continuous"
+nc_laser_values = "Set at the laser: power {power} percent, {gas} {pressure} bar, focus {focus} mm, nozzle {nozzle} mm, {mode}"
+example_laser = "Mild steel 2 mm oxygen – example values"
 contour_group = "Group of {n} parts, shared cuts"
 too_close = "Plasma: two parts lie closer together than the kerf ({kerf} mm), the cut would run into the other part. Lay the sheet out again with this material"
 not_a_tube = "Plasma: the part in the chuck is neither a round tube nor a square or rectangular one centred on the rotary axis — no cut. Clamp the tube centred or put the plate on the table"
@@ -1808,6 +1828,14 @@ short = "Milling"
 label = "Plasma — ribbon and planning for the plasma cutter"
 short = "Plasma"
 
+[cmd."process.laser"]
+label = "Laser — ribbon and planning for the laser cutter"
+short = "Laser"
+
+[cmd."laser.engrave"]
+label = "Engrave only (texts and drawings laid on, no cutting)"
+short = "Engrave"
+
 [cmd."plasma.chart"]
 label = "Cut chart (material, current, feed, kerf, lead-in)"
 short = "Chart"
@@ -1967,6 +1995,7 @@ report_saved = "Collision report saved: {path}"
 report_failed = "Report export failed: {err}"
 
 [commands.why]
+only_laser = "only with the process Laser"
 part_plan_table = "Only when milling on the table"
 select_part = "Select a part in the browser or in the view first"
 nothing_to_undo = "nothing to undo"
@@ -2386,7 +2415,7 @@ paths_outdated = "Setup changed: {n} toolpaths outdated — generate the toolpat
 controller = "Control"
 controller_tip = "The post processor the NC program is written with: a JavaScript file in the „posts“ folder of the data folder (shipped: LinuxCNC, Fanuc, Haas, Grbl 1.1, grblHAL, FluidNC, Mach3, Mach4, UCCNC; own files show up here). The program is always checked in CAMbene's own form; the script's output is read back and must do exactly the same, else the export is refused. What the control cannot do is switched off or refused with the reason. G53 needs a homed machine."
 nc_unit = "Unit of the NC program"
-nc_unit_tip = "The unit the written NC program is in. Planning and checking are always done in millimetres; for inches the checked program is converted (positions with 5 decimals, feed in inches/min), read back and compared with the checked one. For milling programs; plasma stays in millimetres."
+nc_unit_tip = "The unit the written NC program is in. Planning and checking are always done in millimetres; for inches the checked program is converted (positions with 5 decimals, feed in inches/min), read back and compared with the checked one. For milling programs; plasma and laser stay in millimetres."
 nc_unit_note = "Only affects the written file. The unit shown and entered: Setup → Language → Unit."
 post_yes = "yes"
 post_no = "no"
@@ -2436,8 +2465,8 @@ axis_from_to_tip = "Travel of the tool tip in {axis}: smallest and largest value
 z_to_tip = "Highest position of the tool tip above the machine floor (whole Z travel)."
 soft_limits_tip = "Whether paths are checked against the machine's travel and whether the travel is shown in the view."
 travel_tip = "Enter the machine's travel. Without it the export does not check whether paths lie outside."
-machine_zero_tip = "Where the machine's zero (X0 Y0 Z0 in machine coordinates, G53) lies, measured from the front left corner of the table, Z from its underside. Without an entry that corner is taken, under plasma the middle of the table. Plasma has no table height: Z counts from where the plate lies."
-machine_zero_z_plasma_tip = "Z of the machine zero above where the plate lies. Plasma has no table height; for milling the setup shows the same point from the underside of the table."
+machine_zero_tip = "Where the machine's zero (X0 Y0 Z0 in machine coordinates, G53) lies, measured from the front left corner of the table, Z from its underside. Without an entry that corner is taken, under plasma and laser the middle of the table. They have no table height: Z counts from where the plate lies."
+machine_zero_z_plasma_tip = "Z of the machine zero above where the plate lies. Plasma and laser have no table height; for milling the setup shows the same point from the underside of the table."
 machine_zero_axis_tip = "{axis} position of the machine zero, measured from the front left corner of the table (Z from its underside). Example: with the tool tip exactly there and the machine showing {axis} = a there, the value is −a."
 limits_tip = "The working space in effect in the view, as it is checked."
 safe_z_tip = "Safe height: the plane on which the tool moves in rapid between cuts. When on it applies to the rapids of all paths, also within an operation; a larger clearance of the operation goes first. Recalculate the paths afterwards. The plane can be shown in the view."
@@ -2902,6 +2931,8 @@ load_note = "The sheet is saved as a STEP file beside the first part and loaded.
 file_changed = "The file has changed since it was read: {path}"
 
 [setup.plasma]
+col_power = "Power"
+col_power_tip = "Laser power in percent of the source. It is named in the program header; it is set at the laser or in the control."
 control = "Control"
 post = "Post processor"
 post_tip = "The post processor of the plasma program: a JavaScript file in the „posts“ folder of the data folder (shipped: QtPlasmaC). Its output is read back and must do exactly what the checked program does."
@@ -2977,7 +3008,36 @@ overcut = "Over cut"
 overcut_note = "Torch off where the circle closes, it moves on this far (QtPlasmaC: 4 mm)"
 changed = "Plasma settings changed — recalculate the paths"
 
+[setup.laser]
+engrave = "Engraving · {name}"
+engrave_note = "Engraving and cutting go into two separate programs because the power differs. How deep the engraving gets depends on power and feed: try it on a piece of scrap."
+engrave_width = "Line width"
+engrave_width_tip = "Width of the engraved line in mm. In areas the lines lie this far apart."
+engrave_feed = "Feed"
+engrave_feed_tip = "Feed while engraving in mm/min."
+engrave_power = "Power"
+engrave_power_tip = "Power while engraving in percent of the source. It is only named in the program header and must be set at the laser."
+engrave_height = "Height"
+engrave_height_tip = "Distance of the nozzle from the sheet while engraving."
+engrave_delay = "Delay"
+engrave_delay_tip = "The beam stands still this long at the start of each line, in seconds. Mostly 0 for engraving."
+source = "Set at the laser · {name}"
+source_note = "The program writes these values and the power as text into its header. It switches neither power nor gas: the control does that, or you by hand."
+gas = "Cutting gas"
+gas_tip = "The gas used for cutting: oxygen, nitrogen or compressed air."
+pressure = "Pressure"
+pressure_tip = "Pressure of the cutting gas in bar."
+nozzle = "Nozzle"
+nozzle_tip = "Diameter of the nozzle opening in mm."
+focus = "Focus"
+focus_tip = "Place of the focal point against the top of the sheet in mm. Minus means inside the sheet."
+frequency = "Pulse frequency"
+frequency_tip = "Frequency the laser is pulsed with, in hertz. 0 means continuous."
+frequency_note = "0 = continuous"
+
 [setup.page]
+laser = "Laser"
+laser_sub = "Cut chart, gas and focus, leads and holes"
 plasma = "Plasma"
 plasma_sub = "Machine type, cut chart, leads and holes"
 machine = "Machine and axes"
@@ -4107,6 +4167,7 @@ again = "Measure again"
 status = "{name}: {share} % of the surface at most 0.1 mm above the model, largest rest {max} mm"
 
 [drawing]
+laser_flat_only = "The laser engraves only flat faces from above, not tubes and shafts"
 wind = "Wind round the mantle"
 wind_hint = "The drawing follows the curve and is engraved on the 4th axis. Without the tick it lies flat on the top."
 unrolled = "Mantle Ø{d} unrolled, middle = top"
@@ -5731,7 +5792,7 @@ offline = "App data: GitHub not reachable – compared with the program's own li
 [setup.preset]
 none = "Saved setups"
 empty = "none saved yet"
-combo_tip = "Settings of this window saved under a name of your own: machine (with axes, control, travel limits, plasma), default holder, safety, import, display and raster. Not included: sacrificial plate, clamping confirmation, WCS origin, language, update check."
+combo_tip = "Settings of this window saved under a name of your own: machine (with axes, control, travel limits, plasma, laser), default holder, safety, import, display and raster. Not included: sacrificial plate, clamping confirmation, WCS origin, language, update check."
 load = "Load"
 load_tip = "Takes the chosen setup over; the current settings are replaced (keep them first with “Save as…”)."
 loaded = "Setup “{name}” loaded"
@@ -5836,3 +5897,109 @@ over_nine = "{n} raw blocks with a zero point each are not possible: the RS274NG
 over_six = "{n} raw blocks with a zero point each are not possible: for {control} the program writes six zero points at most (G54 to G59). Take six parts at most, or switch off the own zero per block in the stock window. Then one common zero point counts for all."
 no_block = "There is no raw block for “{name}” and so no zero point."
 no_operation = "This path belongs to no operation. With own zero points per raw block it is not known which block it belongs to."
+
+# Texts that differ while the laser is the process: `laser.x` replaces `x`
+# (src/i18n/mod.rs, `set_laser`).
+
+[laser.plasma]
+too_close = "Laser: two parts lie closer together than the kerf ({kerf} mm), the cut would run into the other part. Lay the sheet out again with this material"
+not_a_tube = "Laser: the part in the chuck is neither a round tube nor a square or rectangular one centred on the rotary axis — no cut. Clamp the tube centred or put the plate on the table"
+nc_tube_dry_run = "First run without the beam; Z comes from the program, the height control is off"
+frame_tilted = "Laser: the G54 offset is tilted — the plate must be cut from above"
+milling_ops = "Laser machine: milling operations in the plan ({list}) — plan again with “Auto plan”"
+nothing_to_cut = "Laser: no cut path — calculate “Paths” first"
+no_material = "Laser: no line in the cut chart (Setup → Laser)"
+no_part = "Laser: no part loaded"
+planned = "Laser cutting planned: {n} plate(s), {material}, kerf {kerf} mm — “Paths” calculates the cuts"
+planned_tube = "Laser cutting planned: tube on the rotary axis, its openings turned up, {material}, kerf {kerf} mm — “Toolpaths” computes the cuts"
+no_brep = "Laser: no part geometry (B-Rep) for the section"
+no_contour = "Laser: no closed contour in the section through the plate"
+contour_missing = "The contour of this laser cut is no longer on the part (part changed or moved): plan again"
+op_name = "Laser · {what}"
+cuts_planned = "{n} laser cut(s), one per contour – each to switch on and off in the plan"
+nc_tube_safe_height = "Tube: QtPlasmaC Safe Height at least {h} mm, else the laser head hits the tube while the {axis} axis turns"
+tube_jaws_cut_off = "Tube: the parting cut at the clamped end lies with its lead-in {reach} mm in front of the jaws, the laser head needs {needed} mm there. Clamp length {now} mm → clamp at most {max} mm or more allowance at the clamped end"
+tube_jaws_cut_off_none = "Tube: the parting cut at the clamped end lies with its lead-in {reach} mm in front of the jaws, the laser head needs {needed} mm there. Even a clamp length below {now} mm does not free the laser head: a longer stock with more allowance at the clamped end"
+tube_jaws = "Tube: the nearest opening lies {reach} mm in front of the jaws, the laser head needs {needed} mm there. Clamp length {now} mm → clamp at most {max} mm (menu 'Chuck' or Setup → Machine → Rotary axis)"
+tube_jaws_none = "Tube: the nearest opening lies {reach} mm in front of the jaws, the laser head needs {needed} mm there. Even a clamp length below {now} mm does not free the laser head: clamp the other tube end or a longer tube with an allowance at the clamped end"
+chart_line_differs = "The part is {part} mm thick, the chosen cut chart line “{name}” is for {mat} mm. Feed ({feed} mm/min), power and kerf ({kerf} mm) therefore do not fit."
+chart_line_fits = "The line “{name}” fits the thickness: choose it under Setup → Laser."
+chart_line_missing = "Add a line for {part} mm under Setup → Laser, with the values from a test cut."
+thickness_differs = "Laser: part {part} mm thick, material “{name}” is for {mat} mm — no path, adjust the cut chart first"
+not_torch = "Tool “{name}” is not a laser head"
+
+[laser.dxf]
+chart_note = "Lines of the cut chart. Planning uses the chosen line too. Another thickness: add a line under Setup → Laser."
+
+[laser.toolbar]
+title_material_plasma_tip = "Active material of the cut chart: {m}. Power, feed, kerf and heights come from it. Click to choose another line of the cut chart."
+title_material_no_lines = "The cut chart is empty – Setup → Laser → Cut chart."
+
+[laser.toolbar.section]
+plasma = "Laser"
+
+[laser.cmd."plasma.chart"]
+label = "Cut chart (material, power, feed, kerf, lead-in)"
+
+[laser.commands.why]
+plasma_no_table = "laser: no machine table"
+
+[laser.setup.plasma]
+post_tip = "The post processor of the laser program: a JavaScript file in the „posts“ folder of the data folder (shipped: QtPlasmaC). Its output is read back and must do exactly what the checked program does."
+lead_in_tip = "Radius of the lead-in arc: the pierce is in the scrap, then the laser head moves onto the contour in a quarter circle. In holes it shrinks until it fits."
+hole_diameter_tip = "Round holes up to this diameter are cut slower."
+hole_speed_tip = "Feed for small round holes as a share of the cutting feed."
+overcut_tip = "At the end of the circle the beam goes off and the laser head moves on this far. Mostly 0 with a laser."
+torch_tip = "Greatest width of the laser head; the head model for display and the collision check is made from it. Please measure your own head."
+torch_len_tip = "Length of the laser head up to the mount; the nozzle sits below it."
+col_kerf_tip = "Kerf: width of the cut, with a laser mostly a few tenths. Measure it on a test cut. The path is offset by half of it so that the part keeps its size."
+col_pierce_height_tip = "Height of the laser head above the sheet when piercing."
+col_pierce_delay_tip = "Wait after ignition until the sheet is pierced, in seconds."
+col_cut_height_tip = "Height of the laser head above the sheet while cutting."
+rules_note = "Share of the cut feed, 100 % = off. The height control stays on. Small round holes have a speed of their own. The power follows the speed only if the control does that."
+tube_mode_note = "The program probes every pierce with G38.2 and moves to all heights itself; plasmac.probe-out must be connected to motion.probe-input. The height control is off."
+tube_height_control_note = "No Z in the program, as for plates. The QtPlasmaC manual does not provide for this with tubes on a rotary axis: check without the beam first, mind the safe height."
+machine = "Laser head"
+torch = "Laser head"
+torch_note = "Head up to the holder, please measure it; the nozzle sits below at cut height"
+chart_note = "A table of its own for the laser. The shipped line is an example: test cuts give the right values. The dot on the left picks the material the plan uses."
+feed_note = "Pierce height, pierce delay and cut height go into the program as the material; QtPlasmaC controls the height with the distance sensor. Power, gas and focus are text in the program header."
+hole_diameter_note = "Round holes up to this diameter"
+hole_speed_note = "Share of the cut feed; the height control stays on"
+overcut = "Run-on"
+overcut_note = "Beam off where the circle closes, the head moves on this far; mostly 0"
+changed = "Laser settings changed — recalculate the paths"
+
+[laser.arrange]
+why_plasma = "For laser cutting use: nest parts"
+
+[laser.operations.entry]
+plasma_detail = "The laser head pierces beside the contour in the scrap (inside holes, outside outlines) and runs on tangentially on a quarter arc."
+
+[laser.operations.kind]
+plasma = "Laser cutting"
+
+[laser.strategy.plasma]
+ok = "Laser cutting: plate from above, every contour through"
+tube_ok = "Laser cutting: tube, the rotary axis turns every point up"
+
+[laser.tool.kind]
+plasma_torch = "Laser head"
+
+[laser.tool.kind_short]
+plasma_torch = "Laser head"
+
+[laser.drawing.note]
+engrave = "Lies on the top as an engraving; then “Plan”: it is engraved before the cuts, with a program of its own."
+
+[laser.template]
+added = "Engraving template {name} laid on the part — now choose “Plan” (with cutting) or “Engrave” (without cutting)"
+added_lines = "Engraving template {name} laid on the part — now choose “Plan” (with cutting) or “Engrave” (without cutting)"
+
+[laser.drawing]
+engrave_lines_hint = "The laser runs exactly on the lines drawn."
+engrave_areas_hint = "The areas between the lines are filled with lines close together: for lettering."
+why_plasma = "not on the laser cutter — it only cuts through"
+
+[laser.nc_post]
+not_plasma = "{name} is a post processor for milling – choose one for the laser cutter under Setup → Laser → Control"

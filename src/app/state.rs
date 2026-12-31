@@ -1632,6 +1632,7 @@ impl AppState {
         self.cam_engine.workpiece_z = 0.0;
         // Copies belong to the part they were made for.
         self.cam.tool_library.machine.plasma.copies = 1;
+        self.cam.tool_library.machine.laser.copies = 1;
         self.viewport.fitted_once = false;
         self.meshes_dirty = true;
         self.error = None;
@@ -1769,6 +1770,7 @@ impl AppState {
         self.cam_engine.workpiece_xy = glam::DVec2::ZERO;
         self.cam_engine.workpiece_z = 0.0;
         self.cam.tool_library.machine.plasma.copies = 1;
+        self.cam.tool_library.machine.laser.copies = 1;
         self.last_path = None;
         self.pending_reimport = None;
         self.mount_offer = None;

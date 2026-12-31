@@ -45,6 +45,8 @@ pub fn for_command(id: &str) -> Option<&'static str> {
         "process.milling" => "strat_pocket",
         "plasma.copies" | "plasma.nest" | "part.arrange" => "nest",
         "process.plasma" | "plasma.chart" => "strat_contour",
+        "process.laser" => "laser",
+        "laser.engrave" => "strat_slot",
         "setup.add" => "setup_add",
         "clamping.turn_over" => "clamping_turn",
         "clamping.add" => "clamping_add",
@@ -312,7 +314,7 @@ mod tests {
         let mut tabs = RibbonTab::ALL.to_vec();
         tabs.push(RibbonTab::Operation);
         for tab in tabs {
-            for (title, sec) in [crate::ui::toolbar::ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab)].concat() {
+            for (title, sec) in [crate::ui::toolbar::ribbon_layout(tab), crate::ui::toolbar::plasma_ribbon_layout(tab), crate::ui::toolbar::laser_ribbon_layout(tab)].concat() {
                 if title == crate::ui::toolbar::ORIENTATION_SECTION || title == crate::ui::toolbar::TESS_SECTION {
                     continue;
                 }

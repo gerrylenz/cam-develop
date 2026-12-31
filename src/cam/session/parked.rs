@@ -319,7 +319,7 @@ impl CamSession {
             json(&engine.machine_kinematics),
             json(&(&m.spindle_mount, m.spindle_housing_d, m.spindle_nose_len, m.spindle_housing_len)),
             json(&self.tool_library.default_holder),
-            json(&(&m.process, &m.plasma)),
+            json(&(&m.process, m.cutter())),
             json(&(self.clearance_enabled, self.clearance_z, self.clearance_offset, self.entry_outside_clearance)),
             json(&(self.heightfield_resolution, self.occupancy_resolution, self.octree_max_depth)),
         ] {

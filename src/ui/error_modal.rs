@@ -297,7 +297,7 @@ pub fn show_dxf_import(ctx: &egui::Context, state: &mut AppState) -> Option<Opti
     let d = state.dxf_import.as_ref()?;
     let mut answer = None;
     let mut thickness = state.dxf_thickness;
-    let chart = &state.cam.tool_library.machine.plasma;
+    let chart = state.cam.tool_library.machine.cutter();
     let lines: &[crate::cam::plasma::PlasmaMaterial] = if state.cam.is_plasma() { &chart.materials } else { &[] };
     let mut line = d.line.unwrap_or(chart.active).min(lines.len().saturating_sub(1));
     if let Some(m) = lines.get(line) {
@@ -374,8 +374,8 @@ pub fn show_dxf_import(ctx: &egui::Context, state: &mut AppState) -> Option<Opti
     }
     // Loaded: planned with that line, too.
     if let (Some(Some(_)), Some(i)) = (answer, chosen) {
-        if state.cam.tool_library.machine.plasma.active != i {
-            state.cam.tool_library.machine.plasma.active = i;
+        if state.cam.tool_library.machine.cutter().active != i {
+            state.cam.tool_library.machine.cutter_mut().active = i;
             crate::ui::setup_window::library_changed(state);
         }
     }

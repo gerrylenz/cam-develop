@@ -428,6 +428,22 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
 - Rohrprogramme zuerst ohne Lichtbogen fahren.
 - Mit Plasma wird kein Maschinentisch dargestellt oder geprüft.
 
+## Laserschneiden
+
+- Der Laser nutzt die Planung vom Plasma; die Grenzen oben gelten auch hier.
+- Leistung, Gas, Druck, Fokus und Pulsfrequenz schaltet das Programm nicht. Sie
+  stehen als Text im Programmkopf.
+- Das Einstechen kennt nur Höhe und Zeit, keine Leistungsstufen.
+- Graviert werden aufgelegte Texte und Zeichnungen auf ebenen Flächen von oben,
+  keine Rohre, Wellen und Fotos. Gravieren und Schneiden kommen in zwei
+  Programme. Die Tiefe wird nicht berechnet.
+- QtPlasmaC behandelt jede gravierte Linie wie einen Schnitt mit eigenem Start.
+  Viele kurze Linien dauern deshalb lange.
+- Der kleinste Schnittspalt ist 0,1 mm.
+- Im Tube-Modus tastet das Programm das Rohr mit `G38.2` an. Dafür braucht der
+  Laserkopf ein Schaltsignal.
+- Die Werte ab Werk sind Beispiele, keine Angaben eines Herstellers.
+
 ## Kollision und Simulation
 
 - Werkzeuge, deren Schneidengeometrie nicht abgebildet ist, bekommen keine

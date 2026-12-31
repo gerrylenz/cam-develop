@@ -109,3 +109,27 @@ fn i18n_language_folder_overlays_and_adds() {
     assert!(by("xx.toml").error.is_some());
     assert!(by("Notes.toml").bad_name, "not a language code");
 }
+
+/// The laser's words: every `laser.x` replaces a text `x` with the same
+/// placeholders, is looked up only while the laser is on, and names neither
+/// plasma nor a torch.
+#[test]
+fn i18n_the_laser_has_its_own_words() {
+    for lang in Lang::BUILT_IN {
+        let t = table(lang);
+        let own: Vec<_> = t.iter().filter_map(|(k, v)| Some((k.strip_prefix("laser.")?, *v))).collect();
+        assert!(own.len() > 40, "{}", own.len());
+        for (k, v) in own {
+            let base = t.get(k).unwrap_or_else(|| panic!("laser.{k} replaces nothing"));
+            assert_eq!(placeholders(base), placeholders(v), "{k}");
+            let words = v.replace("QtPlasmaC", "").replace("plasmac.", "").to_lowercase();
+            for no in ["plasma", "brenner", "torch", "laserc", "lichtbogen"] {
+                assert!(!words.contains(no), "{no} in laser.{k}: {v}");
+            }
+        }
+    }
+    assert_eq!(tr("operations.kind.plasma"), "Plasmaschneiden");
+    assert_eq!(with_laser(true, || tr("operations.kind.plasma")), "Laserschneiden");
+    assert_eq!(with_laser(true, || tr("plasma.process_plasma")), "Plasmaschneiden", "the tile of the other process");
+    assert_eq!(tr("operations.kind.plasma"), "Plasmaschneiden");
+}

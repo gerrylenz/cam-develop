@@ -600,7 +600,10 @@ impl CamSession {
         format!("{:?}", self.wcs_origin).hash(&mut base);
         format!("{:?}", self.entry_outside_clearance).hash(&mut base);
         if self.is_plasma() {
-            self.tool_library.machine.plasma.path_inputs().hash(&mut base);
+            self.tool_library.machine.cutter().path_inputs().hash(&mut base);
+            if self.is_laser() {
+                "laser".hash(&mut base);
+            }
         }
         let mut chain = base.finish();
         let order: Vec<_> = if engine.operation_order.is_empty() {

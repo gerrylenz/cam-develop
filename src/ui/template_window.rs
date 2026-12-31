@@ -79,7 +79,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                 ui.horizontal_top(|ui| {
                     top_view(ui, &mut d, bad.is_some());
                     ui.add_space(8.0);
-                    fields(ui, &mut d, aspect);
+                    fields(ui, &mut d, aspect, state.cam.is_laser());
                 });
             });
             ui.add_space(4.0);
@@ -235,7 +235,7 @@ fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
     chosen
 }
 
-fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
+fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64, laser: bool) {
     let natural = d.template.size().x;
     let corner = d.area().0;
     egui::Grid::new("engrave_template_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
@@ -305,7 +305,8 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64) {
             });
             ui.end_row();
         }
-        if d.what.has_depth() {
+        // Under the laser power and feed decide how deep it gets.
+        if d.what.has_depth() && !laser {
             ui.label(t!("template.depth"));
             let r = ui.add(egui::DragValue::new(&mut d.depth).range(0.01..=500.0).speed(0.05).max_decimals(2).unit(" mm"));
             if d.what == DrawingUse::Engrave {

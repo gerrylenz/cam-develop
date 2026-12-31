@@ -821,6 +821,26 @@ save_project = "CAM-Projekt speichern"
 load_project = "CAM-Projekt laden"
 
 [plasma]
+paths_outdated = "Die Bahnen passen nicht mehr zu den Einstellungen (Schneidprozess, Schnittspalt …) — „Bahnen“ neu berechnen"
+engraving = "Gravur"
+engraver = "Laserkopf Gravur"
+engrave_op = "Gravur · {what}"
+nothing_to_engrave = "Nichts zu gravieren: unter Formen zuerst einen Text oder eine Zeichnung als Gravur auflegen"
+engraving_planned = "Laser: nur Gravieren geplant, {material} — „Bahnen“ berechnet die Linien"
+engravings_planned = "{n} Gravur(en), vor dem Schneiden und mit eigenem Programm"
+two_programs = "Laser: Gravieren und Schneiden brauchen verschiedene Leistung und kommen in zwei Programme. Bitte über Export → NC-Programm schreiben"
+same_file = "Gravieren und Schneiden brauchen zwei verschiedene Dateien. Das Schneidprogramm wurde nicht geschrieben"
+stem_engrave = "gravieren"
+stem_cut = "schneiden"
+no_free_number = "Keine freie Werkzeugnummer von 182 bis 199 für den Laserkopf"
+process_laser = "Laserschneiden"
+short_laser = "Laser"
+gas_nitrogen = "Stickstoff"
+gas_oxygen = "Sauerstoff"
+gas_air = "Druckluft"
+laser_continuous = "Dauerstrich"
+nc_laser_values = "Am Laser einstellen: Leistung {power} Prozent, {gas} {pressure} bar, Fokus {focus} mm, Düse {nozzle} mm, {mode}"
+example_laser = "Baustahl 2 mm Sauerstoff – Beispielwerte"
 contour_group = "Gruppe aus {n} Teilen, gemeinsame Schnitte"
 too_close = "Plasma: zwei Teile liegen näher beieinander als der Schnittspalt ({kerf} mm), der Schnitt ginge ins Nachbarteil. Die Tafel mit diesem Material neu anordnen"
 not_a_tube = "Plasma: das Teil im Futter ist weder ein rundes Rohr noch ein Vierkant- oder Rechteckrohr mittig auf der Drehachse — kein Schnitt. Rohr mittig spannen oder die Platte auf den Tisch legen"
@@ -1808,6 +1828,14 @@ short = "Fräsen"
 label = "Plasma — Ribbon und Planung für den Plasmaschneider"
 short = "Plasma"
 
+[cmd."process.laser"]
+label = "Laser — Ribbon und Planung für den Laserschneider"
+short = "Laser"
+
+[cmd."laser.engrave"]
+label = "Nur gravieren (aufgelegte Texte und Zeichnungen, ohne Schneiden)"
+short = "Gravieren"
+
 [cmd."plasma.chart"]
 label = "Schneidtabelle (Material, Strom, Vorschub, Fugenbreite, Anfahren)"
 short = "Tabelle"
@@ -1967,6 +1995,7 @@ report_saved = "Kollisionsbericht gespeichert: {path}"
 report_failed = "Bericht-Export fehlgeschlagen: {err}"
 
 [commands.why]
+only_laser = "nur mit dem Prozess Laser"
 part_plan_table = "Nur beim Fräsen auf dem Tisch"
 select_part = "Zuerst ein Teil im Browser oder in der Ansicht wählen"
 nothing_to_undo = "nichts rückgängig zu machen"
@@ -2436,8 +2465,8 @@ axis_from_to_tip = "Verfahrweg der Werkzeugspitze in {axis}: kleinster und grö�
 z_to_tip = "Größte Höhe der Werkzeugspitze über dem Maschinenboden (ganzer Z-Verfahrweg)."
 soft_limits_tip = "Ob Bahnen gegen den Verfahrbereich der Maschine geprüft werden und ob der Bereich in der Ansicht gezeigt wird."
 travel_tip = "Verfahrbereich der Maschine eintragen. Ohne Eintrag prüft der Export nicht, ob Bahnen außerhalb liegen."
-machine_zero_tip = "Wo der Nullpunkt der Maschine (X0 Y0 Z0 im Maschinensystem, G53) liegt, gemessen von der vorderen linken Tischecke, Z von der Tischunterseite. Ohne Eintrag gilt genau diese Ecke, bei Plasma die Tischmitte. Bei Plasma gibt es keine Tischhöhe: Z zählt dort ab der Auflage der Platte."
-machine_zero_z_plasma_tip = "Z-Lage des Maschinennullpunkts über der Auflage der Platte. Eine Tischhöhe gibt es bei Plasma nicht; beim Fräsen zeigt das Setup denselben Punkt ab der Tischunterseite."
+machine_zero_tip = "Wo der Nullpunkt der Maschine (X0 Y0 Z0 im Maschinensystem, G53) liegt, gemessen von der vorderen linken Tischecke, Z von der Tischunterseite. Ohne Eintrag gilt genau diese Ecke, bei Plasma und Laser die Tischmitte. Dort gibt es keine Tischhöhe: Z zählt dort ab der Auflage der Platte."
+machine_zero_z_plasma_tip = "Z-Lage des Maschinennullpunkts über der Auflage der Platte. Eine Tischhöhe gibt es bei Plasma und Laser nicht; beim Fräsen zeigt das Setup denselben Punkt ab der Tischunterseite."
 machine_zero_axis_tip = "{axis}-Lage des Maschinennullpunkts, gemessen von der vorderen linken Tischecke (Z von der Tischunterseite). Beispiel: Steht die Werkzeugspitze genau dort und zeigt die Maschine dort {axis} = a, ist der Wert −a."
 limits_tip = "Der wirksame Arbeitsraum in der Ansicht, wie er geprüft wird."
 safe_z_tip = "Sicherheitshöhe: Ebene, auf der das Werkzeug zwischen Bearbeitungen im Eilgang verfährt. Eingeschaltet gilt sie für die Eilgänge aller Bahnen, auch innerhalb einer Bearbeitung; ein größerer Sicherheitsabstand der Operation geht vor. Danach Bahnen neu berechnen. Die Ebene lässt sich in der Ansicht zeigen."
@@ -2902,6 +2931,8 @@ load_note = "Die Tafel wird als STEP-Datei neben dem ersten Teil gespeichert und
 file_changed = "Die Datei hat sich seit dem Einlesen geändert: {path}"
 
 [setup.plasma]
+col_power = "Leistung"
+col_power_tip = "Laserleistung in Prozent der Quelle. Sie steht im Programmkopf; eingestellt wird sie am Laser oder in der Steuerung."
 control = "Steuerung"
 post = "Postprozessor"
 post_tip = "Der Postprozessor des Plasma-Programms: eine JavaScript-Datei im Ordner „posts“ des Datenordners (mitgeliefert: QtPlasmaC). Seine Ausgabe wird zurückgelesen und muss genau dasselbe tun wie das geprüfte Programm."
@@ -2977,7 +3008,36 @@ overcut = "Überbrennen"
 overcut_note = "Brenner aus am Kreisende, so weit fährt er weiter (QtPlasmaC: 4 mm)"
 changed = "Plasma-Einstellungen geändert — Bahnen neu berechnen"
 
+[setup.laser]
+engrave = "Gravieren · {name}"
+engrave_note = "Gravieren und Schneiden kommen in zwei getrennte Programme, weil die Leistung verschieden ist. Wie tief die Gravur wird, hängt von Leistung und Vorschub ab: an einem Reststück ausprobieren."
+engrave_width = "Linienbreite"
+engrave_width_tip = "Breite der gravierten Linie in mm. Bei Flächen liegen die Linien so weit auseinander."
+engrave_feed = "Vorschub"
+engrave_feed_tip = "Vorschub beim Gravieren in mm/min."
+engrave_power = "Leistung"
+engrave_power_tip = "Leistung beim Gravieren in Prozent der Quelle. Sie steht nur im Programmkopf und muss am Laser eingestellt werden."
+engrave_height = "Höhe"
+engrave_height_tip = "Abstand der Düse zum Blech beim Gravieren."
+engrave_delay = "Wartezeit"
+engrave_delay_tip = "So lange steht der Strahl am Anfang jeder Linie still, in Sekunden. Beim Gravieren meist 0."
+source = "Am Laser einstellen · {name}"
+source_note = "Diese Werte und die Leistung schreibt das Programm als Text in den Kopf. Es schaltet weder Leistung noch Gas: das macht die Steuerung oder du von Hand."
+gas = "Schneidgas"
+gas_tip = "Gas, mit dem geschnitten wird: Sauerstoff, Stickstoff oder Druckluft."
+pressure = "Druck"
+pressure_tip = "Druck des Schneidgases in bar."
+nozzle = "Düse"
+nozzle_tip = "Durchmesser der Düsenöffnung in mm."
+focus = "Fokus"
+focus_tip = "Lage des Brennpunkts zur Blechoberseite in mm. Minus heißt: im Blech."
+frequency = "Pulsfrequenz"
+frequency_tip = "Frequenz, mit der der Laser gepulst wird, in Hertz. 0 heißt Dauerstrich."
+frequency_note = "0 = Dauerstrich"
+
 [setup.page]
+laser = "Laser"
+laser_sub = "Schneidtabelle, Gas und Fokus, Anfahren und Löcher"
 plasma = "Plasma"
 plasma_sub = "Maschinentyp, Schneidtabelle, Anfahren und Löcher"
 machine = "Maschine und Achsen"
@@ -4107,6 +4167,7 @@ again = "Neu messen"
 status = "{name}: {share} % der Fläche höchstens 0.1 mm über dem Modell, größter Rest {max} mm"
 
 [drawing]
+laser_flat_only = "Der Laser graviert nur ebene Flächen von oben, nicht auf Rohren und Wellen"
 wind = "Um den Mantel wickeln"
 wind_hint = "Die Zeichnung folgt der Rundung und wird auf der 4. Achse graviert. Ohne Haken liegt sie eben auf der Oberseite."
 unrolled = "Mantel Ø{d} abgewickelt, oben = Mitte"
@@ -5731,7 +5792,7 @@ offline = "App-Daten: GitHub nicht erreichbar – verglichen mit dem Stand des P
 [setup.preset]
 none = "Gespeicherte Setups"
 empty = "noch keines gespeichert"
-combo_tip = "Unter eigenem Namen gespeicherte Einstellungen dieses Fensters: Maschine (mit Achsen, Steuerung, Verfahrgrenzen, Plasma), Standardhalter, Sicherheit, Import, Ansicht und Raster. Nicht dabei: Opferplatte, Spannbestätigung, WCS-Nullpunkt, Sprache, Update-Suche."
+combo_tip = "Unter eigenem Namen gespeicherte Einstellungen dieses Fensters: Maschine (mit Achsen, Steuerung, Verfahrgrenzen, Plasma, Laser), Standardhalter, Sicherheit, Import, Ansicht und Raster. Nicht dabei: Opferplatte, Spannbestätigung, WCS-Nullpunkt, Sprache, Update-Suche."
 load = "Laden"
 load_tip = "Übernimmt das gewählte Setup; die jetzigen Einstellungen werden ersetzt (vorher mit „Speichern unter…“ sichern)."
 loaded = "Setup „{name}“ geladen"
@@ -5836,3 +5897,109 @@ over_nine = "{n} Rohteile mit eigenem Nullpunkt gehen nicht: Der RS274NGC-Standa
 over_six = "{n} Rohteile mit eigenem Nullpunkt gehen nicht: Für {control} schreibt das Programm höchstens sechs Nullpunkte (G54 bis G59). Nimm höchstens sechs Teile, oder schalte im Rohteil-Fenster „Eigener Nullpunkt je Block“ aus. Dann gilt ein gemeinsamer Nullpunkt für alle."
 no_block = "Für „{name}“ gibt es keinen Rohblock und damit keinen Nullpunkt."
 no_operation = "Diese Bahn gehört zu keiner Bearbeitung. Mit eigenen Nullpunkten je Rohblock ist nicht bekannt, zu welchem Block sie gehört."
+
+# Texts that differ while the laser is the process: `laser.x` replaces `x`
+# (src/i18n/mod.rs, `set_laser`).
+
+[laser.plasma]
+too_close = "Laser: zwei Teile liegen näher beieinander als der Schnittspalt ({kerf} mm), der Schnitt ginge ins Nachbarteil. Die Tafel mit diesem Material neu anordnen"
+not_a_tube = "Laser: das Teil im Futter ist weder ein rundes Rohr noch ein Vierkant- oder Rechteckrohr mittig auf der Drehachse — kein Schnitt. Rohr mittig spannen oder die Platte auf den Tisch legen"
+nc_tube_dry_run = "Erster Lauf ohne Laserstrahl; Z kommt aus dem Programm, die Höhenregelung ist aus"
+frame_tilted = "Laser: der Nullpunkt G54 ist gekippt — die Platte muss von oben geschnitten werden"
+milling_ops = "Laser-Maschine: Fräsoperationen im Plan ({list}) — mit „Plan automatisch“ neu planen"
+nothing_to_cut = "Laser: keine Schnittbahn — erst „Bahnen“ berechnen"
+no_material = "Laser: keine Zeile in der Schneidtabelle (Setup → Laser)"
+no_part = "Laser: kein Bauteil geladen"
+planned = "Laserschneiden geplant: {n} Platte(n), {material}, Schnittspalt {kerf} mm — „Bahnen“ berechnet die Schnitte"
+planned_tube = "Laserschneiden geplant: Rohr auf der Drehachse, die Ausschnitte nach oben gedreht, {material}, Schnittspalt {kerf} mm — „Bahnen“ berechnet die Schnitte"
+no_brep = "Laser: keine Bauteilgeometrie (B-Rep) für den Schnitt"
+no_contour = "Laser: keine geschlossene Kontur im Schnitt durch die Platte"
+contour_missing = "Die Kontur dieses Laserschnitts gibt es am Teil nicht mehr (Teil geändert oder verschoben): neu planen"
+op_name = "Laser · {what}"
+cuts_planned = "{n} Laserschnitt(e), einer je Kontur – im Plan einzeln ein- und ausschaltbar"
+nc_tube_safe_height = "Rohr: QtPlasmaC Safe Height mindestens {h} mm, sonst trifft der Laserkopf beim Drehen der {axis}-Achse das Rohr"
+tube_jaws_cut_off = "Rohr: der Trennschnitt am Spannende liegt mit seinem Anschnitt {reach} mm vor den Spannbacken, der Laserkopf braucht dort {needed} mm Abstand. Einspannlänge {now} mm → höchstens {max} mm einspannen oder mehr Zugabe am Spannende"
+tube_jaws_cut_off_none = "Rohr: der Trennschnitt am Spannende liegt mit seinem Anschnitt {reach} mm vor den Spannbacken, der Laserkopf braucht dort {needed} mm Abstand. Auch mit kürzerer Einspannlänge als {now} mm kommt der Laserkopf nicht frei: ein längeres Rohteil mit mehr Zugabe am Spannende"
+tube_jaws = "Rohr: der nächste Ausschnitt liegt {reach} mm vor den Spannbacken, der Laserkopf braucht dort {needed} mm Abstand. Einspannlänge {now} mm → höchstens {max} mm einspannen (Menü „Futter“ oder Setup → Maschine → Drehachse)"
+tube_jaws_none = "Rohr: der nächste Ausschnitt liegt {reach} mm vor den Spannbacken, der Laserkopf braucht dort {needed} mm Abstand. Auch mit kürzerer Einspannlänge als {now} mm kommt der Laserkopf nicht frei: das andere Rohrende spannen oder ein längeres Rohr mit Zugabe am Spannende"
+chart_line_differs = "Das Teil ist {part} mm dick, die gewählte Zeile „{name}“ der Schneidtabelle ist für {mat} mm. Vorschub ({feed} mm/min), Leistung und Schnittspalt ({kerf} mm) passen deshalb nicht."
+chart_line_fits = "Die Zeile „{name}“ passt zur Dicke: unter Setup → Laser auswählen."
+chart_line_missing = "Unter Setup → Laser eine Zeile für {part} mm anlegen, mit den Werten aus einem Probeschnitt."
+thickness_differs = "Laser: Bauteil {part} mm dick, Material „{name}“ ist für {mat} mm — keine Bahn, erst die Schneidtabelle anpassen"
+not_torch = "Werkzeug „{name}“ ist kein Laserkopf"
+
+[laser.dxf]
+chart_note = "Zeilen der Schneidtabelle. Mit der gewählten Zeile wird auch geplant. Andere Dicke: unter Setup → Laser eine Zeile anlegen."
+
+[laser.toolbar]
+title_material_plasma_tip = "Aktives Material der Schneidtabelle: {m}. Daraus kommen Leistung, Vorschub, Schnittspalt und Höhen. Klicken, um eine andere Zeile der Schneidtabelle zu wählen."
+title_material_no_lines = "Die Schneidtabelle ist leer – Setup → Laser → Schneidtabelle."
+
+[laser.toolbar.section]
+plasma = "Laser"
+
+[laser.cmd."plasma.chart"]
+label = "Schneidtabelle (Material, Leistung, Vorschub, Fugenbreite, Anfahren)"
+
+[laser.commands.why]
+plasma_no_table = "Laser: kein Maschinentisch"
+
+[laser.setup.plasma]
+post_tip = "Der Postprozessor des Laser-Programms: eine JavaScript-Datei im Ordner „posts“ des Datenordners (mitgeliefert: QtPlasmaC). Seine Ausgabe wird zurückgelesen und muss genau dasselbe tun wie das geprüfte Programm."
+lead_in_tip = "Radius des Anfahrbogens: eingestochen wird im Abfall, dann fährt der Laserkopf im Viertelkreis auf die Kontur. In Löchern wird er kleiner, bis er passt."
+hole_diameter_tip = "Runde Löcher bis zu diesem Durchmesser werden langsamer geschnitten."
+hole_speed_tip = "Vorschub für kleine runde Löcher als Anteil vom Schnittvorschub."
+overcut_tip = "Am Kreisende geht der Strahl aus und der Laserkopf fährt so weit weiter. Beim Laser meist 0."
+torch_tip = "Größte Breite des Laserkopfs; daraus entsteht das Kopfmodell für Anzeige und Kollisionsprüfung. Bitte am eigenen Kopf nachmessen."
+torch_len_tip = "Länge des Laserkopfs bis zur Halterung; die Düse sitzt darunter."
+col_kerf_tip = "Schnittspalt: Breite des Schnitts, beim Laser meist wenige Zehntel. Am Probeschnitt messen. Die Bahn wird um die Hälfte davon versetzt, damit das Teil maßhaltig wird."
+col_pierce_height_tip = "Höhe des Laserkopfs über dem Blech beim Einstechen."
+col_pierce_delay_tip = "Wartezeit nach dem Einschalten, bis das Blech durchstochen ist, in Sekunden."
+col_cut_height_tip = "Höhe des Laserkopfs über dem Blech beim Schneiden."
+rules_note = "Anteil vom Schnittvorschub, 100 % = aus. Die Höhenregelung bleibt an. Kleine runde Löcher haben ihre eigene Geschwindigkeit. Die Leistung folgt der Geschwindigkeit nur, wenn die Steuerung das macht."
+tube_mode_note = "Das Programm tastet jeden Einstich mit G38.2 an und fährt alle Höhen selbst; plasmac.probe-out muss mit motion.probe-input verbunden sein. Die Höhenregelung ist aus."
+tube_height_control_note = "Kein Z im Programm, wie bei Platten. Das Handbuch von QtPlasmaC sieht das für Rohre auf einer Drehachse nicht vor: erst ohne Laserstrahl prüfen, Safe Height beachten."
+machine = "Laserkopf"
+torch = "Laserkopf"
+torch_note = "Kopf bis zur Halterung, bitte nachmessen; die Düse sitzt darunter auf Schneidhöhe"
+chart_note = "Eigene Tabelle nur für den Laser. Die Zeile ab Werk ist ein Beispiel: die richtigen Werte ergeben Probeschnitte. Der Punkt links wählt das Material, mit dem geplant wird."
+feed_note = "Einstechhöhe, Einstechzeit und Schnitthöhe gehen als Material ins Programm; die Höhe regelt QtPlasmaC mit dem Abstandssensor. Leistung, Gas und Fokus stehen als Text im Programmkopf."
+hole_diameter_note = "Runde Löcher bis zu diesem Durchmesser"
+hole_speed_note = "Anteil des Schnittvorschubs; die Höhenregelung bleibt an"
+overcut = "Nachlauf"
+overcut_note = "Strahl aus am Kreisende, so weit fährt der Kopf weiter; meist 0"
+changed = "Laser-Einstellungen geändert — Bahnen neu berechnen"
+
+[laser.arrange]
+why_plasma = "Beim Laserschneiden: Teile verschachteln verwenden"
+
+[laser.operations.entry]
+plasma_detail = "Der Laserkopf sticht neben der Kontur im Abfall ein (bei Löchern innen, bei Außenkonturen außen) und fährt auf einem Viertelkreis tangential an."
+
+[laser.operations.kind]
+plasma = "Laserschneiden"
+
+[laser.strategy.plasma]
+ok = "Laserschneiden: Platte von oben, alle Konturen durch"
+tube_ok = "Laserschneiden: Rohr, die Drehachse dreht jede Stelle nach oben"
+
+[laser.tool.kind]
+plasma_torch = "Laserkopf"
+
+[laser.tool.kind_short]
+plasma_torch = "Laserkopf"
+
+[laser.drawing.note]
+engrave = "Liegt als Gravur auf der Oberseite; danach „Plan“: graviert wird vor dem Schneiden, mit eigenem Programm."
+
+[laser.template]
+added = "Gravurvorlage {name} auf das Bauteil gelegt — jetzt „Plan“ (mit Schneiden) oder „Gravieren“ (ohne Schneiden) wählen"
+added_lines = "Gravurvorlage {name} auf das Bauteil gelegt — jetzt „Plan“ (mit Schneiden) oder „Gravieren“ (ohne Schneiden) wählen"
+
+[laser.drawing]
+engrave_lines_hint = "Der Laser fährt genau auf den gezeichneten Linien."
+engrave_areas_hint = "Die Flächen zwischen den Linien werden mit dicht liegenden Linien gefüllt: für Schrift."
+why_plasma = "nicht mit der Laseranlage — sie schneidet nur durch"
+
+[laser.nc_post]
+not_plasma = "{name} ist ein Postprozessor fürs Fräsen – unter Setup → Laser → Steuerung einen für den Laserschneider wählen"

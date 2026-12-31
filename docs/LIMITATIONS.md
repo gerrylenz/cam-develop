@@ -411,6 +411,23 @@ This page lists every limitation the code shows.
 - Run tube programs without the arc first.
 - With Plasma no machine table is shown or checked.
 
+## Laser cutting
+
+- The laser uses the planning of the plasma cutter; the limits above hold here
+  too.
+- The program does not switch power, gas, pressure, focus or pulse frequency.
+  They are text in the program header.
+- Piercing knows height and time only, no power steps.
+- Texts and drawings laid on are engraved on flat faces from above; no tubes,
+  shafts or photos. Engraving and cutting go into two programs. The depth is not
+  calculated.
+- QtPlasmaC treats every engraved line like a cut with a start of its own. Many
+  short lines therefore take long.
+- The smallest kerf is 0.1 mm.
+- In tube mode the program probes the tube with `G38.2`. The laser head needs a
+  switching signal for that.
+- The shipped values are examples, not a maker's data.
+
 ## Collision and simulation
 
 - Tools whose cutting geometry is not modelled get no release.

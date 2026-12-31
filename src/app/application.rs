@@ -1563,7 +1563,7 @@ impl CamApplication {
         }
         self.pending_auto_plan = false;
         // Plasma machine: the plasma plan and its paths (stock = the plate).
-        if self.state.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
+        if self.state.cam.is_plasma() {
             if self.state.cam.stock.is_none() {
                 let _ = crate::app::commands::create_stock_from_spec(&mut self.state);
             }
@@ -1964,6 +1964,8 @@ impl eframe::App for CamApplication {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         crate::ui::dialogs::set_parent_window(frame);
+        // The texts name the cutter in use (plasma or laser).
+        crate::i18n::set_laser(self.state.cam.is_laser());
         // G6: one call per frame step; each step keeps its previous order.
         self.frame_window_prefs(ctx);
         self.frame_sent_again(ctx);

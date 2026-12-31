@@ -16,7 +16,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     let mut apply = false;
     let mut close = false;
     let key = egui::Id::new("plasma_copies_edit");
-    let saved = &state.cam.tool_library.machine.plasma;
+    let saved = state.cam.tool_library.machine.cutter();
     let mut edit: (u32, f64, bool) =
         ctx.data(|d| d.get_temp(key)).unwrap_or((saved.copies.max(1), saved.web, saved.common_cut));
     let kerf = saved.material().map_or(1.0, |m| m.kerf);
@@ -63,7 +63,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             });
         });
     if apply {
-        let p = &mut state.cam.tool_library.machine.plasma;
+        let p = state.cam.tool_library.machine.cutter_mut();
         (p.copies, p.web, p.common_cut) = edit;
         crate::ui::setup_window::library_changed(state);
         state.plasma_replan = true;

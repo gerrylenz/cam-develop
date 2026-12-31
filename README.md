@@ -17,11 +17,11 @@ CAMbene came about: a CAM program for CNC machines that helps bring ideas
 to life. Free for everyone, especially for those who find certain other
 programs simply too expensive. Greetings to Autodesk ;)*
 
-CAM program for milling machines and plasma cutters, written in Rust. It
+CAM program for milling machines, plasma and laser cutters, written in Rust. It
 loads a STEP or STL model, recognizes the machining features, plans the
 machining, generates toolpaths, checks and simulates them, and writes an NC
 program for LinuxCNC, Fanuc, Haas, Heidenhain, Grbl, grblHAL, FluidNC, Mach3, Mach4 or
-UCCNC. For the plasma cutter it plans plates from STEP or DXF and round and
+UCCNC. For the plasma or laser cutter it plans plates from STEP or DXF and round and
 rectangular tubes on the rotary axis, and writes a program for QtPlasmaC.
 
 The user interface is available in German and English (Setup → Language;
@@ -641,8 +641,8 @@ be edited, excluded or added by hand in the browser.
 ### Plasma cutting
 
 - **Choosing the process:** the card left of the ribbon shows the active
-  process. A click drops **Milling** and **Plasma** below it. With Plasma
-  the ribbon shows only the commands for the plasma cutter.
+  process. A click drops **Milling**, **Plasma** and **Laser** below it. With
+  Plasma the ribbon shows only the commands for the plasma cutter.
 - **Cut chart** (Setup → Plasma): per material the thickness, kerf, feed,
   pierce height, pierce delay, cut height and current. Planning uses the
   marked row. If its thickness does not fit the part, the program warns when
@@ -718,6 +718,21 @@ be edited, excluded or added by hand in the browser.
     (development version) and `plasmac.probe-out` connected to
     `motion.probe-input`. For LinuxCNC 2.9 a program without Z can be chosen
     under Setup → Plasma. Do the first run without the arc.
+
+### Laser cutting
+
+- **A process of its own:** planned like plasma cutting (plates, tubes, copies,
+  nesting), with its own cut chart, leads and head size under Setup → Laser.
+- **Set at the laser:** power, cutting gas, pressure, nozzle, focus and pulse
+  frequency are kept per material and written as text into the program header.
+  The program does not switch them; that is up to the control or the operator.
+- **Engraving:** texts and drawings laid on the plate, along their lines or filled,
+  with values of their own and in a program of their own.
+- **Program for QtPlasmaC:** as for plasma, with closer path blending
+  (`G64 P0.05`). On slow stretches the height control stays on, because a
+  distance sensor does not depend on the speed.
+- The shipped values are examples; find your own with test cuts. Do the first
+  run without the beam.
 
 ### Project and user interface
 

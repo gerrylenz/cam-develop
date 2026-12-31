@@ -27,6 +27,7 @@ const GROUPS: &[(&str, &[Page])] = &[
         &[
             Page { title: "setup.page.machine", subtitle: "setup.page.machine_sub", icon: IconKind::Machine, body: machine },
             Page { title: "setup.page.plasma", subtitle: "setup.page.plasma_sub", icon: IconKind::StratContour, body: plasma },
+            Page { title: "setup.page.laser", subtitle: "setup.page.laser_sub", icon: IconKind::StratContour, body: laser },
             Page { title: "setup.page.holder", subtitle: "setup.page.holder_sub", icon: IconKind::Tool, body: holder },
             Page { title: "setup.page.soft_limits", subtitle: "setup.page.soft_limits_sub", icon: IconKind::Grid, body: soft_limits },
             Page { title: "setup.page.safety", subtitle: "setup.page.safety_sub", icon: IconKind::View, body: safety },
@@ -1307,25 +1308,37 @@ fn machine_table(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-/// Plasma: the machine's process, the cut chart and the cut rules.
 fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
+    crate::i18n::with_laser(false, || cutter(ui, state, false));
+}
+
+fn laser(ui: &mut egui::Ui, state: &mut AppState) {
+    crate::i18n::with_laser(true, || cutter(ui, state, true));
+}
+
+/// Plasma or laser: the cut chart and the cut rules, each with values of its
+/// own.
+fn cutter(ui: &mut egui::Ui, state: &mut AppState, laser: bool) {
     use crate::cam::plasma::PlasmaMaterial;
     let before = state.cam.tool_library.machine.clone();
     let m = &mut state.cam.tool_library.machine;
     let mut edited = false;
+    let kind = if laser { "laser" } else { "plasma" };
     let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, suffix: &str, speed: f64, w: f32| -> bool {
         let r = ui.add_sized([w, 20.0], egui::DragValue::new(v).range(lo..=hi).unit(suffix).speed(speed));
         r.drag_stopped() || r.lost_focus()
     };
-    let s = &mut m.plasma;
+    let s = if laser { &mut m.laser } else { &mut m.plasma };
+    // Kerf steps finer than the plasma's.
+    let fine = if laser { 0.002 } else { 0.01 };
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(t!("setup.plasma.chart")).strong());
         note(ui, t!("setup.plasma.chart_note"));
         ui.add_space(4.0);
         let mut remove = None;
-        egui::Grid::new("setup_plasma_chart").num_columns(10).spacing([6.0, 4.0]).show(ui, |ui| {
-            for h in ["", "name", "thickness", "kerf", "feed", "pierce_height", "pierce_delay", "cut_height", "amps", ""] {
+        egui::Grid::new(format!("setup_{kind}_chart")).num_columns(10).spacing([6.0, 4.0]).show(ui, |ui| {
+            for h in ["", "name", "thickness", "kerf", "feed", "pierce_height", "pierce_delay", "cut_height", if laser { "power" } else { "amps" }, ""] {
                 if h.is_empty() {
                     ui.label("");
                 } else {
@@ -1341,12 +1354,17 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 edited |= ui.add(egui::TextEdit::singleline(&mut mat.name).desired_width(170.0)).lost_focus();
                 edited |= num(ui, &mut mat.thickness, 0.1, 100.0, " mm", 0.1, 70.0);
-                edited |= num(ui, &mut mat.kerf, 0.1, 10.0, " mm", 0.01, 70.0);
+                edited |= num(ui, &mut mat.kerf, 0.1, 10.0, " mm", fine, 70.0);
                 edited |= num(ui, &mut mat.feed, 10.0, 30_000.0, "", 10.0, 70.0);
                 edited |= num(ui, &mut mat.pierce_height, 0.0, 20.0, " mm", 0.05, 70.0);
                 edited |= num(ui, &mut mat.pierce_delay, 0.0, 10.0, " s", 0.01, 60.0);
                 edited |= num(ui, &mut mat.cut_height, 0.0, 20.0, " mm", 0.05, 70.0);
-                edited |= num(ui, &mut mat.amps, 0.0, 400.0, " A", 1.0, 60.0);
+                if laser {
+                    let l = mat.laser.get_or_insert_with(Default::default);
+                    edited |= num(ui, &mut l.power_pct, 1.0, 100.0, " %", 1.0, 60.0);
+                } else {
+                    edited |= num(ui, &mut mat.amps, 0.0, 400.0, " A", 1.0, 60.0);
+                }
                 if n > 1 && ui.small_button("✕").on_hover_text(t!("setup.plasma.remove")).clicked() {
                     remove = Some(i);
                 } else if n <= 1 {
@@ -1362,7 +1380,7 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         if ui.button(t!("setup.plasma.add")).clicked() {
-            let copy = s.material().cloned().unwrap_or_else(PlasmaMaterial::example);
+            let copy = s.material().cloned().unwrap_or_else(if laser { PlasmaMaterial::laser_example } else { PlasmaMaterial::example });
             s.materials.push(copy);
             s.active = s.materials.len() - 1;
         }
@@ -1371,8 +1389,78 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
     ui.add_space(4.0);
     let active = s.active.min(s.materials.len().saturating_sub(1));
     if let Some(mat) = s.materials.get_mut(active) {
+        if let Some(l) = mat.laser.as_mut().filter(|_| laser) {
+            let title = t!("setup.laser.source", name = mat.name.clone());
+            machine_block(ui, &title, "setup_laser_source", |ui| {
+                param(ui, "setup.laser.gas");
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("setup_laser_gas").width(120.0).selected_text(l.gas.label()).show_ui(ui, |ui| {
+                        for g in crate::cam::plasma::LaserGas::ALL {
+                            edited |= ui.selectable_value(&mut l.gas, g, g.label()).changed();
+                        }
+                    });
+                    param(ui, "setup.laser.pressure");
+                    edited |= num(ui, &mut l.pressure, 0.0, 30.0, " bar", 0.1, 70.0);
+                });
+                ui.end_row();
+                param(ui, "setup.laser.nozzle");
+                ui.horizontal(|ui| {
+                    edited |= num(ui, &mut l.nozzle, 0.5, 6.0, " mm", 0.1, 70.0);
+                    param(ui, "setup.laser.focus");
+                    edited |= num(ui, &mut l.focus, -20.0, 20.0, " mm", 0.1, 70.0);
+                });
+                ui.end_row();
+                param(ui, "setup.laser.frequency");
+                ui.horizontal(|ui| {
+                    edited |= num(ui, &mut l.frequency, 0.0, 50_000.0, " Hz", 10.0, 80.0);
+                    note(ui, t!("setup.laser.frequency_note"));
+                });
+                ui.end_row();
+                ui.label("");
+                note(ui, t!("setup.laser.source_note"));
+                ui.end_row();
+            });
+            let title = t!("setup.laser.engrave", name = mat.name.clone());
+            let e = &mut l.engrave;
+            machine_block(ui, &title, "setup_laser_engrave", |ui| {
+                param(ui, "setup.laser.engrave_width");
+                ui.horizontal(|ui| {
+                    edited |= num(ui, &mut e.width, 0.1, 3.0, " mm", 0.002, 70.0);
+                    param(ui, "setup.laser.engrave_feed");
+                    edited |= num(ui, &mut e.feed, 10.0, 60_000.0, " mm/min", 10.0, 110.0);
+                    param(ui, "setup.laser.engrave_power");
+                    edited |= num(ui, &mut e.power_pct, 1.0, 100.0, " %", 1.0, 60.0);
+                });
+                ui.end_row();
+                param(ui, "setup.laser.engrave_height");
+                ui.horizontal(|ui| {
+                    edited |= num(ui, &mut e.height, 0.1, 20.0, " mm", 0.05, 70.0);
+                    param(ui, "setup.laser.focus");
+                    edited |= num(ui, &mut e.focus, -20.0, 20.0, " mm", 0.1, 70.0);
+                    param(ui, "setup.laser.engrave_delay");
+                    edited |= num(ui, &mut e.delay, 0.0, 10.0, " s", 0.01, 60.0);
+                });
+                ui.end_row();
+                param(ui, "setup.laser.gas");
+                ui.horizontal(|ui| {
+                    egui::ComboBox::from_id_salt("setup_laser_engrave_gas").width(120.0).selected_text(e.gas.label()).show_ui(ui, |ui| {
+                        for g in crate::cam::plasma::LaserGas::ALL {
+                            edited |= ui.selectable_value(&mut e.gas, g, g.label()).changed();
+                        }
+                    });
+                    param(ui, "setup.laser.pressure");
+                    edited |= num(ui, &mut e.pressure, 0.0, 30.0, " bar", 0.1, 70.0);
+                    param(ui, "setup.laser.frequency");
+                    edited |= num(ui, &mut e.frequency, 0.0, 50_000.0, " Hz", 10.0, 80.0);
+                });
+                ui.end_row();
+                ui.label("");
+                note(ui, t!("setup.laser.engrave_note"));
+                ui.end_row();
+            });
+        }
         let title = t!("setup.plasma.rules", name = mat.name.clone());
-        machine_block(ui, &title, "setup_plasma_rules", |ui| {
+        machine_block(ui, &title, &format!("setup_{kind}_rules"), |ui| {
             let r = &mut mat.rules;
             param(ui, "setup.plasma.rule_corner");
             ui.vertical(|ui| {
@@ -1406,7 +1494,7 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
             ui.end_row();
         });
     }
-    machine_block(ui, t!("setup.plasma.leads"), "setup_plasma_leads", |ui| {
+    machine_block(ui, t!("setup.plasma.leads"), &format!("setup_{kind}_leads"), |ui| {
         param(ui, "setup.plasma.lead_in");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.lead_in, 0.0, 50.0, " mm", 0.1, 70.0);
@@ -1420,7 +1508,7 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.end_row();
     });
-    machine_block(ui, t!("setup.plasma.holes"), "setup_plasma_holes", |ui| {
+    machine_block(ui, t!("setup.plasma.holes"), &format!("setup_{kind}_holes"), |ui| {
         param(ui, "setup.plasma.hole_diameter");
         ui.horizontal(|ui| {
             edited |= num(ui, &mut s.hole_diameter, 0.0, 500.0, " mm", 0.5, 70.0);
@@ -1440,24 +1528,24 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.end_row();
     });
-    machine_block(ui, t!("setup.plasma.machine"), "setup_plasma_machine", |ui| {
+    machine_block(ui, t!("setup.plasma.machine"), &format!("setup_{kind}_machine"), |ui| {
         param(ui, "setup.plasma.torch");
         ui.horizontal(|ui| {
             ui.label("Ø");
-            edited |= num(ui, &mut s.torch_d, 10.0, 100.0, " mm", 0.5, 70.0);
+            edited |= num(ui, &mut s.torch_d, 10.0, 200.0, " mm", 0.5, 70.0);
             param(ui, "setup.plasma.torch_len");
             edited |= num(ui, &mut s.torch_len, 60.0, 600.0, " mm", 1.0, 70.0);
             note(ui, t!("setup.plasma.torch_note"));
         });
         ui.end_row();
     });
-    machine_block(ui, t!("setup.plasma.control"), "setup_plasma_control", |ui| {
+    machine_block(ui, t!("setup.plasma.control"), &format!("setup_{kind}_control"), |ui| {
         param(ui, "setup.plasma.post");
         ui.vertical(|ui| {
             let scripts: Vec<_> = post_scripts().into_iter().flatten().filter(|x| x.caps.plasma).collect();
             let current = scripts.iter().find(|x| x.name == s.post);
             let shown = current.map_or_else(|| format!("{} ({})", s.post, t!("setup.post_missing")), |x| x.description.clone());
-            egui::ComboBox::from_id_salt("setup_plasma_post").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt((kind, "post")).width(260.0).selected_text(shown).show_ui(ui, |ui| {
                 for x in &scripts {
                     if ui.selectable_label(s.post == x.name, &x.description).on_hover_text(format!("posts/{}.js", x.name)).clicked() && s.post != x.name {
                         s.post = x.name.clone();
@@ -1471,7 +1559,7 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         });
         ui.end_row();
     });
-    machine_block(ui, t!("setup.plasma.tubes"), "setup_plasma_tubes", |ui| {
+    machine_block(ui, t!("setup.plasma.tubes"), &format!("setup_{kind}_tubes"), |ui| {
         use crate::cam::plasma::TubeProgram;
         param(ui, "setup.plasma.tube_program");
         ui.vertical(|ui| {
@@ -1486,12 +1574,13 @@ fn plasma(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     let now = &state.cam.tool_library.machine;
+    let of = |m: &crate::cam::tool_library::MachineProfile| {
+        let c = if laser { &m.laser } else { &m.plasma };
+        (c.active, c.tube_program, c.post.clone(), c.materials.len())
+    };
     // Structural changes (process, active line, rows) at once; values when
     // the edit ends.
-    let structural = now.plasma.active != before.plasma.active
-        || now.plasma.tube_program != before.plasma.tube_program
-        || now.plasma.post != before.plasma.post
-        || now.plasma.materials.len() != before.plasma.materials.len();
+    let structural = of(now) != of(&before);
     // An edit ends a frame after the value changed (the field updates while
     // dragging or typing): saved when it ends, whatever this frame did.
     if edited || structural {
@@ -2637,8 +2726,9 @@ mod tests {
         let found = texts(&mut s);
         set_unit(Unit::Mm);
         // The material's own name stays as it was entered.
-        let name = &s.cam.tool_library.machine.plasma.materials[0].name;
-        let left: Vec<&String> = found.iter().filter(|t| mm_number(t) && !t.contains(name.as_str())).collect();
+        let m = &s.cam.tool_library.machine;
+        let names = [&m.plasma, &m.laser].map(|c| c.materials[0].name.as_str());
+        let left: Vec<&String> = found.iter().filter(|t| mm_number(t) && !names.iter().any(|n| t.contains(n))).collect();
         assert!(left.is_empty(), "{left:?}");
         assert!(found.iter().filter(|t| t.contains(" in")).count() > 30, "{found:?}");
     }
@@ -2658,7 +2748,7 @@ mod tests {
             }
         }
         assert!(keys.len() > 60, "{}", keys.len());
-        let cols = ["name", "thickness", "kerf", "feed", "pierce_height", "pierce_delay", "cut_height", "amps"];
+        let cols = ["name", "thickness", "kerf", "feed", "pierce_height", "pierce_delay", "cut_height", "amps", "power"];
         keys.extend(cols.iter().map(|c| format!("setup.plasma.col_{c}")));
         for lang in Lang::BUILT_IN {
             let t = table(lang);

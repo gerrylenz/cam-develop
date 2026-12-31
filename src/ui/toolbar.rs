@@ -33,7 +33,7 @@ enum TitlePick {
 /// under the plasma the lines of the cut chart.
 fn material_menu(ui: &mut egui::Ui, state: &AppState) -> Option<TitlePick> {
     if state.cam.is_plasma() {
-        let plasma = &state.cam.tool_library.machine.plasma;
+        let plasma = state.cam.tool_library.machine.cutter();
         let mut pick = None;
         for (i, m) in plasma.materials.iter().enumerate() {
             if ui.selectable_label(plasma.active == i, &m.name).clicked() && plasma.active != i {
@@ -65,9 +65,9 @@ fn apply_title_pick(state: &mut AppState, pick: TitlePick) {
             state.status = t!("toolbar.title_material_set", material = m.label(), n = n).into();
         }
         TitlePick::PlasmaLine(i) => {
-            state.cam.tool_library.machine.plasma.active = i;
+            state.cam.tool_library.machine.cutter_mut().active = i;
             crate::ui::setup_window::library_changed(state);
-            let name = state.cam.tool_library.machine.plasma.material().map(|m| m.name.clone()).unwrap_or_default();
+            let name = state.cam.tool_library.machine.cutter().material().map(|m| m.name.clone()).unwrap_or_default();
             state.status = t!("toolbar.title_material_plasma_set", material = name).into();
         }
     }
@@ -76,7 +76,7 @@ fn apply_title_pick(state: &mut AppState, pick: TitlePick) {
 fn title_material(state: &AppState) -> Option<String> {
     state.document.as_ref()?;
     if state.cam.is_plasma() {
-        return state.cam.tool_library.machine.plasma.material().map(|m| m.name.clone());
+        return state.cam.tool_library.machine.cutter().material().map(|m| m.name.clone());
     }
     Some(state.cam.library_material.label().to_string())
 }
@@ -524,10 +524,10 @@ pub const MODE_W: f32 = 74.0;
 /// Gap between the process card and the ribbon card.
 pub const MODE_GAP: f32 = 8.0;
 /// The commands of the process tile left of the ribbon.
-pub const PROCESS_TILE: [&str; 2] = ["process.milling", "process.plasma"];
+pub const PROCESS_TILE: [&str; 3] = ["process.milling", "process.plasma", "process.laser"];
 
-/// The process card: one tile with the active process (Fräsen or Plasma).
-/// A click opens the two choices right below it; the one picked becomes
+/// The process card: one tile with the active process (Fräsen, Plasma or Laser).
+/// A click opens the choices right below it; the one picked becomes
 /// active and the ribbon follows.
 fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<&'static str> {
     use crate::cam::plasma::MachineProcess as P;
@@ -535,8 +535,16 @@ fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<
     let now = state.cam.tool_library.machine.process;
     let open_key = egui::Id::new("process_card_open");
     let mut open = ctx.memory(|m| m.data.get_temp::<bool>(open_key)).unwrap_or(false);
-    let icon_of = |p: P| if p == P::Plasma { "strat_contour" } else { "strat_pocket" };
-    let id_of = |p: P| if p == P::Plasma { PROCESS_TILE[1] } else { PROCESS_TILE[0] };
+    let icon_of = |p: P| match p {
+        P::Milling => "strat_pocket",
+        P::Plasma => "strat_contour",
+        P::Laser => "laser",
+    };
+    let id_of = |p: P| match p {
+        P::Milling => PROCESS_TILE[0],
+        P::Plasma => PROCESS_TILE[1],
+        P::Laser => PROCESS_TILE[2],
+    };
     // One tile: icon, short name, a small chevron for the choice.
     let tile = |ui: &mut egui::Ui, r: Rect, p: P, active: bool, salt: &str| -> egui::Response {
         let resp = ui.interact(r, ui.id().with((salt, id_of(p))), Sense::click());
@@ -594,11 +602,11 @@ fn process_card_ui(ctx: &egui::Context, card: Rect, state: &AppState) -> Option<
             .fixed_pos(card.left_bottom() + Vec2::new(0.0, 4.0))
             .show(ctx, |ui| {
                 shell::top_chrome_frame().show(ui, |ui| {
-                    let size = Vec2::new(card.width(), 2.0 * h + 14.0);
+                    let size = Vec2::new(card.width(), 3.0 * h + 18.0);
                     ui.set_min_size(size);
                     ui.set_max_size(size);
                     let inner = ui.max_rect();
-                    for (i, p) in [P::Milling, P::Plasma].into_iter().enumerate() {
+                    for (i, p) in [P::Milling, P::Plasma, P::Laser].into_iter().enumerate() {
                         let r = Rect::from_min_size(
                             Pos2::new(inner.left() + 5.0, inner.top() + 5.0 + i as f32 * (h + 4.0)),
                             Vec2::new(inner.width() - 10.0, h),
@@ -631,6 +639,21 @@ pub fn ribbon_layout_for(tab: RibbonTab, process: crate::cam::plasma::MachinePro
     match process {
         crate::cam::plasma::MachineProcess::Milling => ribbon_layout(tab),
         crate::cam::plasma::MachineProcess::Plasma => plasma_ribbon_layout(tab),
+        crate::cam::plasma::MachineProcess::Laser => laser_ribbon_layout(tab),
+    }
+}
+
+/// Laser ribbon: the plasma's, and engraving.
+pub fn laser_ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'static str])] {
+    match tab {
+        RibbonTab::Formen => SHAPE_SECTIONS,
+        RibbonTab::Planen => &[
+            ("toolbar.section.toolpaths", &["plan.toolpaths"]),
+            ("toolbar.section.plan", &["plasma.plan", "laser.engrave", "plasma.copies", "plasma.nest"]),
+            ("toolbar.section.plasma", &["plasma.chart"]),
+            ("toolbar.section.operation", &["op.remove"]),
+        ],
+        _ => plasma_ribbon_layout(tab),
     }
 }
 
@@ -1778,7 +1801,7 @@ mod tests {
                 }
             };
             for tab in &tabs {
-                for (title, ids) in [ribbon_layout(*tab), plasma_ribbon_layout(*tab)].concat() {
+                for (title, ids) in [ribbon_layout(*tab), plasma_ribbon_layout(*tab), laser_ribbon_layout(*tab)].concat() {
                     let one_tile = [ORIENTATION_SECTION, TESS_SECTION, CHUCK_SECTION].contains(&title);
                     let n = if one_tile { 1.0 } else { ids.len() as f32 };
                     check(title, (metrics::TILE_W + metrics::TILE_GAP) * n - metrics::TILE_GAP + 8.0);

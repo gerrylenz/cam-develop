@@ -293,9 +293,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     let mut w = std::mem::take(&mut state.plasma_nest);
     let mut open = true;
     let busy = w.job.is_some() || importing;
-    let gap = state.cam.tool_library.machine.plasma.nest_gap();
-    let kerf = state.cam.tool_library.machine.plasma.material().map_or(1.0, |m| m.kerf);
-    let before = state.cam.tool_library.machine.plasma.sheet;
+    let gap = state.cam.tool_library.machine.cutter().nest_gap();
+    let kerf = state.cam.tool_library.machine.cutter().material().map_or(1.0, |m| m.kerf);
+    let before = state.cam.tool_library.machine.cutter().sheet;
     let mut sheet = before;
     let mut settled = false;
     egui::Window::new(t!("plasma.nest.title")).id(egui::Id::new("plasma_nest_window")).open(&mut open).collapsible(false).default_width(580.0).show(ctx, |ui| {
@@ -385,7 +385,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         }
         // The layout depends on the kerf: a cut chart line for this sheet first.
         let thick = w.rows.first().filter(|_| mixed.is_none()).map(|r| r.plate.thickness);
-        if let Some(m) = thick.and_then(|t| state.cam.tool_library.machine.plasma.thickness_warning(t)) {
+        if let Some(m) = thick.and_then(|t| state.cam.tool_library.machine.cutter().thickness_warning(t)) {
             ui.colored_label(egui::Color32::from_rgb(220, 160, 40), format!("⚠ {m} {}", t!("plasma.chart_line_before_nest")));
         }
         // Laid out for another kerf: no longer right.
@@ -449,7 +449,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
     });
     w.open = open;
     state.plasma_nest = w;
-    state.cam.tool_library.machine.plasma.sheet = sheet;
+    state.cam.tool_library.machine.cutter_mut().sheet = sheet;
     if settled {
         let _ = state.cam.tool_library.save_user_file();
     }

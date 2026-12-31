@@ -1968,7 +1968,7 @@ pub(crate) fn part_menu(ui: &mut egui::Ui, state: &AppState, id: CadObjectId) ->
     let mut pick = None;
     // A copy on the plasma sheet: one copy fewer, or none.
     if state.cam.is_part_copy(id) {
-        let copies = state.cam.tool_library.machine.plasma.copies.max(1);
+        let copies = state.cam.tool_library.machine.cutter().copies.max(1);
         if ui.add(menu_entry(ui.ctx(), Some("part_remove"), t!("tree.copy.remove"))).on_hover_text(t!("tree.copy.remove_tip")).clicked() {
             pick = Some(PartPick::Copies(copies - 1));
         }
@@ -2097,7 +2097,7 @@ pub(crate) fn role_buttons(ui: &mut egui::Ui, now: Option<BodyRole>) -> Option<B
 /// and the sheet planned again (as „Übernehmen“ in the copies window).
 pub(crate) fn set_copies(state: &mut AppState, n: u32) {
     let n = n.max(1);
-    state.cam.tool_library.machine.plasma.copies = n;
+    state.cam.tool_library.machine.cutter_mut().copies = n;
     crate::ui::setup_window::library_changed(state);
     state.plasma_replan = true;
     state.status = if n == 1 { t!("tree.copy.none_left").into() } else { t!("tree.copy.left", n = n - 1) };

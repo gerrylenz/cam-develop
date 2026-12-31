@@ -141,7 +141,7 @@ impl CamSession {
             return None;
         }
         let tube = self.plasma_tube(scene, doc)?;
-        let settings = &self.tool_library.machine.plasma;
+        let settings = self.tool_library.machine.cutter();
         let m = settings.material()?;
         let mut worst: Option<crate::cam::plasma::TubeJawConflict> = None;
         // Where the bodies are now: seated in the chuck with the stock.
@@ -411,9 +411,15 @@ impl CamSession {
         self.part_copy_objects.contains(&id)
     }
 
-    /// The machine is a plasma cutter (torch, no table shown).
+    /// The machine is a thermal cutter, plasma or laser (torch, no table
+    /// shown).
     pub fn is_plasma(&self) -> bool {
-        self.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma
+        self.tool_library.machine.process.is_cutter()
+    }
+
+    /// The thermal cutter is the laser.
+    pub fn is_laser(&self) -> bool {
+        self.tool_library.machine.process == crate::cam::plasma::MachineProcess::Laser
     }
 
     /// The table the collision checks see: none on a plasma cutter (it has

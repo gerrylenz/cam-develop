@@ -361,7 +361,52 @@ fn shown(s: &'static str) -> &'static str {
     })
 }
 
+static LASER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// Tests run side by side: each test thread its own process.
+    static TEST_LASER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The texts speak of the laser: a key `x` is looked up as `laser.x` first
+/// (the laser goes the plasma cutter's way, only the words differ).
+pub fn laser() -> bool {
+    #[cfg(test)]
+    return TEST_LASER.with(|l| l.get());
+    #[cfg(not(test))]
+    LASER.load(Ordering::Relaxed)
+}
+
+/// Set with the machine's process.
+pub fn set_laser(on: bool) {
+    #[cfg(test)]
+    TEST_LASER.with(|l| l.set(on));
+    LASER.store(on, Ordering::Relaxed);
+}
+
+/// `f` with the texts of the laser (`on`) or without them.
+pub fn with_laser<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let was = laser();
+    set_laser(on);
+    let r = f();
+    set_laser(was);
+    r
+}
+
+/// `key`'s text for the laser, where it differs.
+fn laser_text(key: &str) -> Option<&'static str> {
+    if !laser() {
+        return None;
+    }
+    let key = format!("laser.{key}");
+    table(lang()).get(&key).or_else(|| table(Lang::De).get(&key)).copied()
+}
+
 fn tr_mm(key: &str) -> &'static str {
+    if let Some(s) = laser_text(key) {
+        return s;
+    }
     if let Some(s) = table(lang()).get(key) {
         return s;
     }
@@ -373,7 +418,7 @@ fn tr_mm(key: &str) -> &'static str {
 
 /// `key`'s text, or `None` when no language has one (an optional variant).
 pub fn tr_opt(key: &str) -> Option<&'static str> {
-    table(lang()).get(key).or_else(|| table(Lang::De).get(key)).map(|s| shown(s))
+    laser_text(key).or_else(|| table(lang()).get(key).copied()).or_else(|| table(Lang::De).get(key).copied()).map(shown)
 }
 
 /// Whether the current language (or German) has a text for `key`.

@@ -28,19 +28,27 @@ use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::FRAC_PI_2;
 
-/// What the machine does: mill or cut with a plasma torch.
+/// What the machine does: mill, or cut with a plasma torch or a laser head.
+/// The laser goes the plasma cutter's way (contours, kerf, leads, tubes,
+/// QtPlasmaC) with settings of its own ([`PlasmaSettings::laser`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MachineProcess {
     #[default]
     Milling,
     Plasma,
+    Laser,
 }
 
 impl MachineProcess {
+    /// A thermal cutter (plasma or laser), no milling machine.
+    pub fn is_cutter(self) -> bool {
+        matches!(self, Self::Plasma | Self::Laser)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Milling => t!("plasma.process_milling"),
             Self::Plasma => t!("plasma.process_plasma"),
+            Self::Laser => t!("plasma.process_laser"),
         }
     }
     /// On the process tile.
@@ -48,6 +56,7 @@ impl MachineProcess {
         match self {
             Self::Milling => t!("plasma.short_milling"),
             Self::Plasma => t!("plasma.short_plasma"),
+            Self::Laser => t!("plasma.short_laser"),
         }
     }
 }
@@ -74,12 +83,130 @@ pub struct PlasmaMaterial {
     /// Where the torch runs slower.
     #[serde(default)]
     pub rules: CutRules,
+    /// Laser: what is set at the source, the gas and the head (`None`: a
+    /// plasma line).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laser: Option<LaserValues>,
+}
+
+/// Cutting gas of the laser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LaserGas {
+    #[default]
+    Nitrogen,
+    Oxygen,
+    Air,
+}
+
+impl LaserGas {
+    pub const ALL: [Self; 3] = [Self::Nitrogen, Self::Oxygen, Self::Air];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nitrogen => t!("plasma.gas_nitrogen"),
+            Self::Oxygen => t!("plasma.gas_oxygen"),
+            Self::Air => t!("plasma.gas_air"),
+        }
+    }
+}
+
+/// What a laser line holds besides the plasma's values. QtPlasmaC has no
+/// channel for them: the program names them in its header, the operator sets
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaserValues {
+    /// Laser power [% of the source].
+    pub power_pct: f64,
+    pub gas: LaserGas,
+    /// Gas pressure [bar].
+    pub pressure: f64,
+    /// Focus against the sheet's top [mm], below it negative.
+    pub focus: f64,
+    /// Nozzle opening [mm].
+    pub nozzle: f64,
+    /// Pulse frequency [Hz]; 0 = continuous.
+    pub frequency: f64,
+    /// Engraving on this material.
+    pub engrave: LaserEngrave,
+}
+
+/// Engraving with the laser: values of its own (little power, fast). They go
+/// into a program of their own, so that no engraving runs with the power set
+/// for cutting.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaserEngrave {
+    /// Width of the engraved line [mm]: also the distance of the lines that
+    /// fill an area.
+    pub width: f64,
+    /// [mm/min]
+    pub feed: f64,
+    /// Nozzle over the sheet [mm].
+    pub height: f64,
+    /// Beam standing before it moves [s].
+    pub delay: f64,
+    pub power_pct: f64,
+    pub gas: LaserGas,
+    pub pressure: f64,
+    pub focus: f64,
+    pub frequency: f64,
+}
+
+impl Default for LaserEngrave {
+    fn default() -> Self {
+        Self { width: 0.2, feed: 3000.0, height: 0.8, delay: 0.0, power_pct: 10.0, gas: LaserGas::Air, pressure: 1.0, focus: 0.0, frequency: 0.0 }
+    }
+}
+
+impl Default for LaserValues {
+    fn default() -> Self {
+        Self { power_pct: 100.0, gas: LaserGas::Oxygen, pressure: 1.0, focus: 0.0, nozzle: 1.5, frequency: 0.0, engrave: LaserEngrave::default() }
+    }
+}
+
+impl LaserValues {
+    /// The line for the operator in the program header.
+    fn header(&self) -> String {
+        let mode = if self.frequency > 0.0 { format!("{:.0} Hz", self.frequency) } else { t!("plasma.laser_continuous").to_string() };
+        crate::i18n::fill(
+            crate::i18n::tr("plasma.nc_laser_values"),
+            &[
+                ("power", &format!("{:.0}", self.power_pct)),
+                ("gas", &self.gas.label()),
+                ("pressure", &format!("{:.1}", self.pressure)),
+                ("focus", &format!("{:+.1}", self.focus + 0.0)),
+                ("nozzle", &format!("{:.1}", self.nozzle)),
+                ("mode", &mode),
+            ],
+        )
+    }
 }
 
 impl PlasmaMaterial {
+    /// The line as the engraving program needs it: the engraving's values in
+    /// the places of the cut's.
+    pub fn engraving(&self) -> Self {
+        let l = self.laser.unwrap_or_default();
+        let e = l.engrave;
+        Self {
+            name: format!("{} - {}", self.name, t!("plasma.engraving")),
+            kerf: e.width,
+            feed: e.feed,
+            pierce_height: e.height,
+            pierce_delay: e.delay,
+            cut_height: e.height,
+            amps: 0.0,
+            rules: CutRules::default(),
+            laser: Some(LaserValues { power_pct: e.power_pct, gas: e.gas, pressure: e.pressure, focus: e.focus, frequency: e.frequency, ..l }),
+            ..self.clone()
+        }
+    }
+
     /// The cut chart line is for another sheet than one `part` [mm] thick.
     pub fn other_thickness(&self, part: f64) -> bool {
-        (part - self.thickness).abs() > 0.3
+        // Thin sheets lie closer together under the laser.
+        (part - self.thickness).abs() > if self.laser.is_some() { 0.15 } else { 0.3 }
     }
 
     /// No path with the values for another sheet (wrong feed, current and
@@ -239,11 +366,29 @@ impl PlasmaMaterial {
             cut_height: 0.75,
             amps: 40.0,
             rules: CutRules::default(),
+            laser: None,
+        }
+    }
+
+    /// A line to begin with under the laser: mild steel 2 mm with oxygen.
+    /// No values of a maker: they are found with test cuts.
+    pub fn laser_example() -> Self {
+        Self {
+            name: t!("plasma.example_laser").into(),
+            thickness: 2.0,
+            kerf: 0.2,
+            feed: 3000.0,
+            pierce_height: 2.0,
+            pierce_delay: 0.3,
+            cut_height: 0.8,
+            amps: 0.0,
+            rules: CutRules::default(),
+            laser: Some(LaserValues::default()),
         }
     }
 }
 
-/// Plasma settings of the machine.
+/// Settings of the machine's plasma torch or laser head.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlasmaSettings {
@@ -298,6 +443,9 @@ pub struct PlasmaSettings {
     /// The one contour to cut (set per operation by the session; not saved).
     #[serde(skip)]
     pub contour: Option<PlasmaContour>,
+    /// The operation engraves the drawing of its feature (set by the session).
+    #[serde(skip)]
+    pub engrave: bool,
     /// Every plate on the sheet, when there are several (set by the session):
     /// plates a kerf apart share their cuts ([`crate::cam::shared_cuts`]).
     #[serde(skip)]
@@ -1044,12 +1192,28 @@ impl Default for PlasmaSettings {
             on_axis: false,
             part_thickness: None,
             contour: None,
+            engrave: false,
             plates: Default::default(),
         }
     }
 }
 
 impl PlasmaSettings {
+    /// The laser's own settings: narrow kerf, short leads, only really small
+    /// holes slower, the beam off where the circle closes.
+    pub fn laser() -> Self {
+        Self {
+            materials: vec![PlasmaMaterial::laser_example()],
+            lead_in: 2.0,
+            lead_out: 0.0,
+            hole_diameter: 5.0,
+            overcut: 0.0,
+            torch_d: 80.0,
+            torch_len: 300.0,
+            ..Self::default()
+        }
+    }
+
     pub fn material(&self) -> Option<&PlasmaMaterial> {
         self.materials.get(self.active).or(self.materials.first())
     }
@@ -1060,7 +1224,8 @@ impl PlasmaSettings {
     pub fn path_inputs(&self) -> String {
         let m = self.material().map(|m| (m.thickness, m.kerf, m.feed, m.cut_height, m.rules));
         let leads = (self.lead_in, self.lead_out, self.hole_diameter, self.hole_speed_pct, self.overcut);
-        format!("{m:?}|{leads:?}|{:?}", (self.copies, self.web, self.common_cut))
+        let engrave = self.material().and_then(|m| m.laser).map(|l| format!("|{:?}", (l.engrave.width, l.engrave.feed, l.engrave.height))).unwrap_or_default();
+        format!("{m:?}|{leads:?}|{:?}{engrave}", (self.copies, self.web, self.common_cut))
     }
 
     /// The warning when the active cut chart line is for another thickness
@@ -2139,7 +2304,11 @@ pub fn qtplasmac_program(
         format!("X{} Y{}", f(q.x), f(q.y))
     };
     o += &format!("({})\n", sanitize(title));
-    o += &format!("(CAMbene Plasma - QtPlasmaC - {})\n", sanitize(&m.name));
+    let laser = m.laser.is_some();
+    o += &format!("(CAMbene {} - QtPlasmaC - {})\n", if laser { "Laser" } else { "Plasma" }, sanitize(&m.name));
+    if let Some(l) = &m.laser {
+        o += &format!("({})\n", sanitize(&l.header()));
+    }
     o += &format!(
         "(o=0, nu=1000000, na={}, ph={}, pd={}, ch={}, fr={}, kw={}{})\n",
         sanitize(&m.name).replace(',', " "),
@@ -2169,7 +2338,7 @@ pub fn qtplasmac_program(
         let axis = tube.map_or("A", |t| t.letter).to_string();
         o += &format!("({})\n", sanitize(&t!("plasma.nc_tube_safe_height", h = f(need.ceil()), axis = axis)));
     }
-    o += "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97\n";
+    o += modes(laser);
     o += "M68 E3 Q0\n";
     o += "F#<_hal[plasmac.cut-feed-rate]>\n";
     let mut torch = false;
@@ -2180,8 +2349,11 @@ pub fn qtplasmac_program(
         let was = std::mem::replace(&mut now, pct);
         match (was < 99.5, pct < 99.5) {
             _ if was == pct => String::new(),
-            (false, true) => format!("M67 E3 Q{pct:.0}\nM62 P2\n"),
-            (true, true) => format!("M67 E3 Q{pct:.0}\n"),
+            // The laser's distance sensor does not depend on the speed: its
+            // height control stays on.
+            (false, true) if !laser => format!("M67 E3 Q{pct:.0}\nM62 P2\n"),
+            (_, true) => format!("M67 E3 Q{pct:.0}\n"),
+            _ if laser => "M67 E3 Q0\n".into(),
             _ => "M67 E3 Q0\nM63 P2\n".into(),
         }
     };
@@ -2262,11 +2434,17 @@ pub fn qtplasmac_program(
     if torch {
         o += "M5 $0\n";
     }
-    if now < 99.5 {
+    if now < 99.5 && !laser {
         o += "M63 P2\n";
     }
     o += "M68 E3 Q0\nM5 $-1\nM2\n";
     o
+}
+
+/// Modes at the start. The laser's path is blended closer: its kerf is only
+/// a few tenths wide.
+fn modes(laser: bool) -> &'static str {
+    if laser { "G21 G40 G49 G64 P0.05 G80 G90 G92.1 G94 G97\n" } else { "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97\n" }
 }
 
 /// Back from inverse time to the cut feed of the material.
@@ -2351,7 +2529,10 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
     let mut o = String::new();
     let say = |o: &mut String, s: &str| *o += &format!("({})\n", sanitize(s));
     say(&mut o, title);
-    say(&mut o, &format!("CAMbene Plasma - QtPlasmaC - {}", m.name));
+    say(&mut o, &format!("CAMbene {} - QtPlasmaC - {}", if m.laser.is_some() { "Laser" } else { "Plasma" }, m.name));
+    if let Some(l) = &m.laser {
+        say(&mut o, &l.header());
+    }
     say(&mut o, &t!("plasma.nc_tube_mode"));
     say(&mut o, &t!("plasma.nc_tube_probe"));
     say(&mut o, &t!("plasma.nc_tube_dry_run"));
@@ -2366,7 +2547,7 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
         f(m.kerf),
         if m.amps > 0.0 { format!(", ca={}", f(m.amps)) } else { String::new() }
     );
-    o += "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97\n";
+    o += modes(m.laser.is_some());
     // Without the tube mode nothing here may move: 2.9 has no such pin (the
     // control stops with an error there). The preview reads no pins.
     o += "o100 if [#<_task> EQ 1]\no101 if [#<_hal[plasmac.tube-cut]> NE 1]\n";
@@ -2503,6 +2684,9 @@ pub const THROUGH_MM: f64 = 0.2;
 pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::scene::object_id::ToolpathId) -> Result<Toolpath, String> {
     let s = job.plasma.clone().unwrap_or_default();
     let mut m = s.material().cloned().unwrap_or_else(PlasmaMaterial::example);
+    if s.engrave {
+        return engrave_toolpath(job, id, &s, &m);
+    }
     if job.tool.diameter > 0.0 {
         m.kerf = job.tool.diameter;
     }
@@ -2554,6 +2738,120 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
     let mut tp = cuts_toolpath(id, &format!("{} · {}", t!("operations.kind.plasma"), m.name), &cuts, h);
     tp.notes = notes;
     Ok(tp)
+}
+
+/// How deep the path of an engraving runs below the surface [mm]: only for
+/// the picture. How deep the laser really goes depends on power and feed.
+pub const ENGRAVE_DEPTH_MM: f64 = 0.1;
+
+/// Engraving: the beam along the lines of the drawing, or over its areas in
+/// lines a line's width apart; on every copy of the part.
+fn engrave_toolpath(
+    job: &crate::cam::toolpath_job::ToolpathJobSpec,
+    id: crate::scene::object_id::ToolpathId,
+    s: &PlasmaSettings,
+    m: &PlasmaMaterial,
+) -> Result<Toolpath, String> {
+    let f = &job.feature;
+    if s.on_axis || f.orientation.normalize_or_zero().z < 1.0 - 1e-6 {
+        return Err(t!("drawing.laser_flat_only").into());
+    }
+    let width = if job.tool.diameter > 0.0 { job.tool.diameter } else { m.engraving().kerf };
+    let feed = if job.feed_rate > 0.0 { job.feed_rate } else { m.engraving().feed };
+    let rings: Vec<Vec<(f64, f64)>> = f
+        .inner_boundary_polylines
+        .iter()
+        .map(|r| {
+            let mut v: Vec<(f64, f64)> = r.iter().map(|p| (p.x, p.y)).collect();
+            if v.len() > 1 && DVec2::from(v[0]).distance(DVec2::from(v[v.len() - 1])) < 1e-9 {
+                v.pop();
+            }
+            v
+        })
+        .collect();
+    let lines: Vec<Vec<(f64, f64)>> = if f.follow_lines {
+        rings.iter().filter(|r| r.len() >= 2).map(|r| crate::cam::line_font::along(r)).collect()
+    } else {
+        crate::cam::toolpath_gen::engraving::characters(&rings).iter().flat_map(|c| fill_lines(c, width)).collect()
+    };
+    if lines.is_empty() {
+        return Err(t!("template.no_outline").into());
+    }
+    let copies = match &job.brep_path {
+        Some(b) if s.copies > 1 => copy_offsets(b, s, m.kerf),
+        _ => Vec::new(),
+    };
+    let mut cuts = Vec::new();
+    for by in std::iter::once(DVec2::ZERO).chain(copies) {
+        for l in &lines {
+            let cut: Vec<DVec2> = l.iter().map(|p| DVec2::from(*p) + by).collect();
+            cuts.push(PlasmaCut { pierce: cut[0], speed: vec![1.0; cut.len()], cut, overcut: Vec::new(), feed, hole: false, small_hole: false });
+        }
+    }
+    // The feature's outlines lie on its floor, its position on the surface.
+    let surface = f.position.z;
+    let top = job.stock_aabb.map(|b| b.max.z).unwrap_or(surface).max(surface);
+    let h = PlasmaHeights { cut_z: surface - ENGRAVE_DEPTH_MM, clearance: top + job.clearance.max(1.0) };
+    Ok(cuts_toolpath(id, &format!("{} · {}", t!("plasma.engraving"), m.name), &cuts, h))
+}
+
+/// The area of a character (outer ring and holes) in lines `width` apart,
+/// its outline first. Neighbouring lines hang together where the way between
+/// them stays inside: the beam starts as seldom as it can.
+fn fill_lines(rings: &[Vec<(f64, f64)>], width: f64) -> Vec<Vec<(f64, f64)>> {
+    let w = width.max(0.02);
+    let inner = crate::cam::toolpath_gen::adaptive::offset(rings, -0.5 * w, true);
+    let inner: Vec<Vec<(f64, f64)>> = inner.into_iter().filter(|r| r.len() >= 3 && polygon::signed_area(r).abs() > 1e-6).collect();
+    if inner.is_empty() {
+        // Strokes narrower than the beam: once along the outline.
+        return rings.iter().filter(|r| r.len() >= 2).map(|r| crate::cam::line_font::along(r)).collect();
+    }
+    let edges: Vec<(DVec2, DVec2)> =
+        inner.iter().flat_map(|r| (0..r.len()).map(move |i| (DVec2::from(r[i]), DVec2::from(r[(i + 1) % r.len()])))).collect();
+    let crosses = |a: DVec2, b: DVec2| {
+        edges.iter().any(|(c, d)| {
+            let (r, q) = (b - a, *d - *c);
+            let den = r.perp_dot(q);
+            if den.abs() < 1e-12 {
+                return false;
+            }
+            let (t, u) = ((*c - a).perp_dot(q) / den, (*c - a).perp_dot(r) / den);
+            t > 1e-6 && t < 1.0 - 1e-6 && (0.0..=1.0).contains(&u)
+        })
+    };
+    let (lo, hi) = edges.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |a, e| (a.0.min(e.0.y), a.1.max(e.0.y)));
+    let mut out: Vec<Vec<(f64, f64)>> = inner.iter().map(|r| r.iter().chain(r.first()).copied().collect()).collect();
+    // Open runs of the row before: their points so far.
+    let mut open: Vec<Vec<DVec2>> = Vec::new();
+    let rows = ((hi - lo) / w).floor() as usize;
+    for k in 1..=rows {
+        // Off the outline's own points.
+        let y = lo + k as f64 * w + 1e-7;
+        let mut x: Vec<f64> = edges
+            .iter()
+            .filter(|(a, b)| (a.y <= y) != (b.y <= y))
+            .map(|(a, b)| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+            .collect();
+        x.sort_by(f64::total_cmp);
+        let mut next: Vec<Vec<DVec2>> = Vec::new();
+        for s in x.chunks_exact(2).filter(|s| s[1] - s[0] > 1e-6) {
+            // Half a line's width off the outline already burnt.
+            let (a, b) = if s[1] - s[0] > 1.5 * w { (s[0] + 0.5 * w, s[1] - 0.5 * w) } else { (s[0], s[1]) };
+            let (a, b) = (DVec2::new(a, y), DVec2::new(b, y));
+            let run = open.iter().position(|r| {
+                let e = r[r.len() - 1];
+                let to = if e.distance(a) <= e.distance(b) { a } else { b };
+                e.distance(to) <= 4.0 * w && !crosses(e, to)
+            });
+            let mut run = run.map(|i| open.swap_remove(i)).unwrap_or_default();
+            let from_b = run.last().is_some_and(|e| e.distance(b) < e.distance(a));
+            run.extend(if from_b { [b, a] } else { [a, b] });
+            next.push(run);
+        }
+        out.extend(std::mem::replace(&mut open, next).into_iter().map(|r| r.into_iter().map(Into::into).collect()));
+    }
+    out.extend(open.into_iter().map(|r| r.into_iter().map(Into::into).collect()));
+    out
 }
 
 /// Indexed tube cutting: per flat side, the openings of its wall (the

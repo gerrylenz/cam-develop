@@ -38,7 +38,7 @@ Beide Dateien liegen im Repository im Ordner `testdata`.
 Klicke oben auf **Setup**. Es öffnet sich ein Fenster. Links stehen die
 Seiten, in drei Gruppen:
 
-- **Maschine:** Maschine und Achsen, Plasma, Standard-Halter, Arbeitsraum,
+- **Maschine:** Maschine und Achsen, Plasma, Laser, Standard-Halter, Arbeitsraum,
   Sicherheit
 - **Werkstück:** Spannen und Opferplatte, Nullpunkt (WCS), Lage beim Import
 - **Anzeige und Prüfung:** Anzeige, Simulation (Raster), Prüfung und
@@ -335,6 +335,56 @@ Daraus entsteht das Brennermodell für Anzeige und Kollision.
   Platten. QtPlasmaC sieht das für Rohre nicht vor. Prüfe es zuerst ohne
   Lichtbogen.
 
+### 1.3 b Laser
+
+Diese Seite gilt, wenn auf der Karte links neben den Reitern der Prozess
+**Laser** gewählt ist. Geplant wird wie beim Plasma: Platten und Rohre,
+Vervielfältigen und Verschachteln. Der Laser hat aber eine eigene
+Schneidtabelle und eigene Werte zum Anfahren. Die Werte vom Plasma bleiben
+davon unberührt.
+
+- **Schneidtabelle:** wie beim Plasma, mit **Leistung** in Prozent statt
+  Strom. Die Zeile ab Werk ist nur ein Beispiel. Die richtigen Werte findest
+  du mit Probeschnitten, auch den Schnittspalt.
+- **Am Laser einstellen:** Schneidgas, Druck, Düse, Fokus und Pulsfrequenz des
+  gewählten Materials. 0 Hz heißt Dauerstrich. Beim Fokus heißt Minus: im
+  Blech.
+- **Diese Werte und die Leistung schaltet das Programm nicht.** Sie stehen als
+  Text im Programmkopf. Einstellen musst du sie am Laser, oder deine Steuerung
+  macht es.
+- **Kleine runde Löcher** und **Langsamer schneiden:** wie beim Plasma, nur
+  bleibt die Höhenregelung an. Der Abstandssensor misst auch bei langsamer
+  Fahrt richtig. Die Leistung wird dort nur kleiner, wenn deine Steuerung sie
+  an die Geschwindigkeit koppelt.
+- **Laserkopf:** Breite und Länge für Anzeige und Kollision. Miss deinen Kopf
+  nach und trage die Werte ein.
+- **Steuerung:** Geschrieben wird für QtPlasmaC, mit `M3 $0 S1` für Strahl an
+  und `M5 $0` für Strahl aus. QtPlasmaC muss dafür auf Laserquelle und
+  Abstandssensor eingerichtet sein.
+
+**Gravieren mit dem Laser**
+
+1. Unter FORMEN einen **Text** oder eine **Zeichnung** auflegen und
+   **Gravieren** wählen. **Linien nachfahren** fährt genau auf den Linien,
+   **Flächen** füllt die Schrift mit dicht liegenden Linien.
+2. Unter Setup → Laser → **Gravieren** die Werte für das Material eintragen:
+   Linienbreite, Vorschub, Leistung, Höhe, Fokus und Gas. Probiere sie an einem
+   Reststück aus. Wie tief die Gravur wird, hängt von Leistung und Vorschub ab.
+3. Unter PLANEN **Plan** wählen, dann wird graviert und geschnitten. Mit
+   **Gravieren** wird nur graviert.
+4. Beim Export fragt das Programm nach zwei Dateien, wenn beides geplant ist:
+   eine zum Gravieren und eine zum Schneiden. Fahre zuerst die Gravur, stelle
+   dann den Laser um und fahre das Schneidprogramm. Der Nullpunkt bleibt.
+
+Graviert werden nur ebene Flächen von oben, keine Rohre und Wellen.
+
+Nach dem Wechsel zwischen Plasma und Laser musst du neu planen, denn
+Schnittspalt und Vorschub sind andere. Alte Bahnen werden nicht exportiert.
+
+Fahre jedes neue Programm zuerst ohne Laserstrahl. Not-Halt und
+Schutztür müssen den Laser über die Verdrahtung abschalten, nicht über das
+Programm.
+
 ### 1.4 Standard-Halter
 
 - **Standard-Halter:** Der Halter für alle Werkzeuge, die keinen eigenen
@@ -579,7 +629,7 @@ Diese Seite zeigt Befunde. Du stellst hier nichts ein.
 
 ## 2. Was das Programm macht
 
-CAMbene ist ein CAM-Programm für Fräsmaschinen und Plasmaschneider.
+CAMbene ist ein CAM-Programm für Fräsmaschinen, Plasma- und Laserschneider.
 Bis Version 0.7.96 hieß es cam-develop. Werkzeuge und Einstellungen von dort
 übernimmt es beim ersten Start in den Ordner `~/.config/cambene`; der alte
 Ordner `~/.config/cam-develop` bleibt liegen und wird nicht mehr benutzt.
@@ -748,8 +798,8 @@ speichert es beim Beenden.
   - Knöpfe zum Öffnen, Speichern, Rückgängig und Wiederholen
   - der Name der geladenen Datei
   - der Werkstoff. Ein Klick darauf öffnet die Liste der Werkstoffe.
-- **Prozesskarte** links unter der Titelleiste: Sie zeigt **Fräsen** oder
-  **Plasma**. Ein Klick wechselt den Prozess.
+- **Prozesskarte** links unter der Titelleiste: Sie zeigt **Fräsen**,
+  **Plasma** oder **Laser**. Ein Klick wechselt den Prozess.
 - **Reiter** daneben: VORBEREITEN, FORMEN, PLANEN, PRÜFEN, SIMULATION,
   EXPORT und ANSICHT. Jeder Reiter hat seine Kacheln. Innerhalb ihrer Gruppe kannst du
   sie mit gedrückter Maustaste verschieben; Esc bricht ab. Die Reihenfolge

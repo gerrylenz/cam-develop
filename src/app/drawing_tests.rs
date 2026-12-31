@@ -1677,3 +1677,132 @@ fn a_drawing_laid_on_is_edited() {
         assert!((a.min - b.min).length() < 0.05 && (a.max - b.max).length() < 0.05, "{a:?} {b:?}");
     }
 }
+
+/// 2026-12-31: the laser engraves a text laid on: along its lines and filled,
+/// inside the letters, before the cuts and in a program of its own with the
+/// engraving's values; „Gravieren“ alone needs no line for the thickness.
+#[test]
+fn the_laser_engraves_a_text_in_its_own_program() {
+    use crate::cam::toolpath::MoveRole;
+    struct Files(Vec<PathBuf>, Vec<String>);
+    impl commands::FileDialogs for Files {
+        fn pick_step(&mut self) -> Option<PathBuf> { None }
+        fn pick_toolpath(&mut self) -> Option<PathBuf> { None }
+        fn save_toolpath(&mut self) -> Option<PathBuf> { None }
+        fn save_program(&mut self, stem: &str, ext: &str) -> Option<PathBuf> {
+            self.1.push(format!("{stem}.{ext}"));
+            (!self.0.is_empty()).then(|| self.0.remove(0))
+        }
+        fn save_collision_report(&mut self) -> Option<PathBuf> { None }
+        fn pick_project(&mut self) -> Option<PathBuf> { None }
+        fn save_project(&mut self) -> Option<PathBuf> { None }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for areas in [false, true] {
+        let (mut s, _) = plate(dir.path(), MachineProcess::Laser, None);
+        commands::create_stock_from_spec(&mut s).unwrap();
+        write(&mut s, "Bo", DrawingUse::Engrave);
+        let d = s.template_dialog.as_mut().unwrap();
+        d.follow_lines = !areas;
+        let d = s.template_dialog.take().unwrap();
+        s.lay_drawing(&d).unwrap();
+        // Beside the sheet: refused.
+        let mut off = d;
+        off.place.center.x += 60.0;
+        assert!(s.drawing_check(&off).is_err());
+
+        // Alone: 10 mm thick, the table's line is for 2 mm.
+        run(&mut s, "laser.engrave");
+        assert_eq!(s.cam_engine.operations.len(), 1, "{}", s.status);
+        run(&mut s, "plan.toolpaths");
+        let op = s.cam_engine.operations[0].clone();
+        let tp = s.cam.toolpaths[&op.toolpath_id.unwrap_or_else(|| panic!("{:?} {}", op.strategy_notes, s.status))].clone();
+        let starts = tp.points.iter().filter(|p| p.role == MoveRole::Plunge).count();
+        let top = part(&s).max.z;
+        assert!(tp.points.iter().filter(|p| p.role == MoveRole::Cut).all(|p| (p.position.z - (top - 0.1)).abs() < 1e-6));
+        let f = s.cam_engine.feature(op.feature_id).unwrap().clone();
+        let rings: Vec<Vec<(f64, f64)>> = f.inner_boundary_polylines.iter().map(|r| r.iter().map(|p| (p.x, p.y)).collect()).collect();
+        let run_len = |tp: &crate::cam::Toolpath| -> f64 {
+            tp.points.windows(2).filter(|w| w[1].role == MoveRole::Cut).map(|w| w[0].position.distance(w[1].position)).sum()
+        };
+        eprintln!("areas {areas}: {starts} starts, {:.0} mm", run_len(&tp));
+        if areas {
+            // Every burnt spot inside the letters, half a line off the edge.
+            for w in tp.points.windows(2).filter(|w| w[1].role == MoveRole::Cut) {
+                for k in 0..=10 {
+                    let p = w[0].position.lerp(w[1].position, k as f64 / 10.0);
+                    let q = (p.x, p.y);
+                    let inside = crate::cam::toolpath_gen::engraving::inside(&rings, q);
+                    let edge = crate::cam::toolpath_gen::engraving::edge_dist(&rings, q);
+                    assert!(inside && edge > 0.09, "{q:?}: {inside} {edge}");
+                }
+            }
+            // As much as the area holds, with few starts for its many rows.
+            let area = rings.iter().map(|r| crate::geometry::polygon::signed_area(&r[..r.len() - 1])).sum::<f64>().abs();
+            let burnt = run_len(&tp) * 0.2;
+            // Turning rows overlap the outline a little.
+            assert!((1.0..1.35).contains(&(burnt / area)), "{burnt} of {area} mm²");
+            // Nothing left out inside the letters.
+            let cuts: Vec<(glam::DVec3, glam::DVec3)> =
+                tp.points.windows(2).filter(|w| w[1].role == MoveRole::Cut).map(|w| (w[0].position, w[1].position)).collect();
+            let b = rings.iter().flatten().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, p| {
+                (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
+            });
+            let (mut seen, mut bare) = (0, 0);
+            for i in 0..=((b.2 - b.0) / 0.05) as usize {
+                for j in 0..=((b.3 - b.1) / 0.05) as usize {
+                    let q = (b.0 + i as f64 * 0.05, b.1 + j as f64 * 0.05);
+                    if !crate::cam::toolpath_gen::engraving::inside(&rings, q) {
+                        continue;
+                    }
+                    seen += 1;
+                    let p = glam::DVec3::new(q.0, q.1, top - 0.1);
+                    let hit = cuts.iter().any(|(a, c)| {
+                        let d = *c - *a;
+                        let t = if d.length_squared() > 0.0 { ((p - *a).dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                        (*a + d * t).distance(p) <= 0.1 + 0.005
+                    });
+                    bare += usize::from(!hit);
+                }
+            }
+            eprintln!("bare {bare} of {seen}");
+            assert!(seen > 1000 && (bare as f64) < 0.02 * seen as f64, "{bare} of {seen}");
+            assert!(starts < 40, "{starts}");
+        } else {
+            // B: outline and two eyes, o: outline and eye.
+            assert_eq!(starts, 5);
+        }
+        let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+        assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
+        let g = commands::build_program(&mut s, false).unwrap();
+        assert!(g.contains("Gravur)") && g.contains("Leistung 10 Prozent, Druckluft") && g.contains("pd=0.000"), "{}", &g[..600]);
+        assert_eq!(g.matches("M3 $0 S1").count(), starts);
+
+        // With the cuts: two programs, neither holds the other's work.
+        s.cam.tool_library.machine.laser.materials[0].thickness = 10.0;
+        plan(&mut s);
+        let kinds: Vec<bool> = s.cam_engine.operations.iter().map(|o| o.laser_engrave).collect();
+        assert_eq!(kinds, [true, false]);
+        assert!(commands::build_program(&mut s, false).is_err(), "never in one program");
+        let (a, b) = (dir.path().join(format!("a{areas}.ngc")), dir.path().join(format!("b{areas}.ngc")));
+        let mut files = Files(vec![a.clone(), b.clone()], Vec::new());
+        commands::run("export.program", &mut s, &mut CommandCtx::new(&mut files, false));
+        assert!(files.1[0].ends_with("gravieren.ngc") && files.1[1].ends_with("schneiden.ngc"), "{:?}", files.1);
+        let (a, b) = (std::fs::read_to_string(&a).unwrap(), std::fs::read_to_string(&b).unwrap());
+        assert!(a.contains("Leistung 10 Prozent") && a.matches("M3 $0 S1").count() == starts);
+        assert!(b.contains("Leistung 100 Prozent") && b.matches("M3 $0 S1").count() == 1, "{b}");
+        // The same file for both: the cuts do not overwrite the engraving.
+        let one = dir.path().join(format!("c{areas}.ngc"));
+        let mut files = Files(vec![one.clone(), one.clone()], Vec::new());
+        commands::run("export.program", &mut s, &mut CommandCtx::new(&mut files, false));
+        assert!(std::fs::read_to_string(&one).unwrap().contains("Leistung 10 Prozent"));
+        // Two copies: engraved on both.
+        s.cam.tool_library.machine.laser.copies = 2;
+        plan(&mut s);
+        let tid = s.cam_engine.operations[0].toolpath_id.unwrap();
+        assert_eq!(s.cam.toolpaths[&tid].points.iter().filter(|p| p.role == MoveRole::Plunge).count(), 2 * starts);
+        // Under the plasma nothing of it goes out.
+        run(&mut s, "process.plasma");
+        assert!(commands::build_program(&mut s, false).is_err());
+    }
+}

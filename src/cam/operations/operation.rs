@@ -398,6 +398,9 @@ pub struct CamOperation {
     /// part).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plasma_contour: Option<crate::cam::plasma::PlasmaContour>,
+    /// The laser engraves the drawing of the feature instead of cutting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub laser_engrave: bool,
     /// A tool that does not fit the feature, wanted all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_anyway: Option<crate::cam::tool_anyway::ToolAnyway>,
@@ -753,6 +756,7 @@ impl CamOperation {
             chamfer: Default::default(),
             thread: Default::default(),
             plasma_contour: None,
+            laser_engrave: false,
         }
     }
 }

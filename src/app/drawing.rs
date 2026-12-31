@@ -328,7 +328,7 @@ impl AppState {
             what,
             follow_lines: true,
             place: Placement { width, center: c, angle_deg: 0.0, mirror: false, stretch: 1.0 },
-            depth: 1.0,
+            depth: if self.cam.is_laser() { crate::cam::plasma::ENGRAVE_DEPTH_MM } else { 1.0 },
             part,
             lines,
             wind: !mantles.is_empty(),
@@ -361,7 +361,9 @@ impl AppState {
     /// Why `what` cannot be done here at all.
     pub fn drawing_refused(&self, what: DrawingUse) -> Option<&'static str> {
         if what == DrawingUse::Engrave {
-            return if self.cam.is_plasma() {
+            return if self.cam.is_laser() && self.cam.rotary_mount.is_some() {
+                Some(t!("drawing.laser_flat_only"))
+            } else if self.cam.is_plasma() && !self.cam.is_laser() {
                 Some(t!("drawing.why_plasma"))
             } else if self.cam.stock.is_none() {
                 Some(t!("template.no_stock"))
@@ -400,6 +402,9 @@ impl AppState {
             return Err(t!("drawing.too_deep", h = format!("{:.2} mm", d.part.size().z)).into());
         }
         let (lo, hi) = d.template.placed_extent(&d.place).ok_or(t!("template.no_outline"))?;
+        if d.mantle().is_some() && self.cam.is_laser() {
+            return Err(t!("drawing.laser_flat_only").into());
+        }
         if let Some(m) = d.mantle() {
             let (min, max) = m.area();
             if lo.cmplt(min - 1e-6).any() || hi.cmpgt(max + 1e-6).any() {
@@ -411,7 +416,9 @@ impl AppState {
             return Ok(());
         }
         let (min, max) = (d.part.min.truncate(), d.part.max.truncate());
-        if d.what == DrawingUse::CutOut && (lo.cmplt(min - 1e-6).any() || hi.cmpgt(max + 1e-6).any()) {
+        // Beside the sheet the beam would hit the machine.
+        let on_part = d.what == DrawingUse::CutOut || (d.what == DrawingUse::Engrave && self.cam.is_laser());
+        if on_part && (lo.cmplt(min - 1e-6).any() || hi.cmpgt(max + 1e-6).any()) {
             return Err(t!("drawing.off_plate").into());
         }
         if lo.cmpge(max).any() || hi.cmple(min).any() {

@@ -213,6 +213,7 @@ pub fn availability(id: &str, state: &AppState, importing: bool) -> Availability
 
 /// Run a command by id. A refused command only sets the status with its reason.
 pub fn run(id: &str, state: &mut AppState, ctx: &mut CommandCtx) -> Dispatch {
+    crate::i18n::set_laser(state.cam.is_laser());
     let Some(cmd) = find(id) else {
         return Dispatch::Unknown;
     };
@@ -914,8 +915,8 @@ fn can_plan_selected_parts(s: &AppState, _: bool) -> Availability {
 }
 
 fn start_auto_plan(s: &mut AppState) {
-    if s.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
-        s.status = plan_plasma(s);
+    if s.cam.is_plasma() {
+        s.status = plan_plasma(s, false);
         return;
     }
     if s.async_plan {
@@ -936,17 +937,19 @@ fn start_auto_plan(s: &mut AppState) {
 /// shown.
 pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
     use crate::cam::tool::ToolKind;
+    use crate::cam::tool_library::LASER_ENGRAVER;
     // The nozzle stands over the part's own thickness, whatever sheet the
     // material is for.
     let tube = s.document.as_ref().and_then(|d| s.cam.plasma_tube(&s.scene, d));
-    s.cam.tool_library.machine.plasma.part_thickness = match tube {
+    s.cam.tool_library.machine.cutter_mut().part_thickness = match tube {
         Some(t) => t.wall(),
         None => plate_thicknesses(s).into_iter().reduce(f64::max),
     };
-    let settings = s.cam.tool_library.machine.plasma.clone();
+    let name = s.cam.tool_library.torch_name();
+    let settings = s.cam.tool_library.machine.cutter().clone();
     let kerf = settings.material().map_or(1.0, |m| m.kerf);
     let lib = &mut s.cam.tool_library;
-    let existing = lib.tools.iter().find(|t| t.kind == ToolKind::PlasmaTorch).cloned();
+    let existing = lib.tools.iter().find(|t| t.kind == ToolKind::PlasmaTorch && t.product_id != LASER_ENGRAVER).cloned();
     let number = existing
         .as_ref()
         .map(|t| t.number)
@@ -955,16 +958,48 @@ pub(crate) fn ensure_torch(s: &mut AppState) -> Result<u32, String> {
     let mut torch = existing.unwrap_or_else(|| crate::cam::tool_library::plasma_torch(number, kerf));
     // The tool is the arc: as wide as the kerf, from the nozzle through the sheet.
     let arc = settings.arc_length();
-    let stale = (torch.diameter - kerf).abs() > 1e-9 || (torch.flute_length - arc).abs() > 1e-9;
+    // The shipped name follows the process, one of the user's own stays.
+    let shipped = [false, true].map(|l| crate::i18n::with_laser(l, || t!("tool.kind.plasma_torch")));
+    let renamed = torch.name != name && shipped.contains(&torch.name.as_str());
+    let stale = renamed || (torch.diameter - kerf).abs() > 1e-9 || (torch.flute_length - arc).abs() > 1e-9;
     if stale || lib.find(number).is_none() {
+        if renamed {
+            torch.name = name.into();
+        }
         torch.diameter = kerf;
         torch.flute_length = arc;
         torch.overall_length = arc;
         lib.upsert(torch)?;
         let _ = s.cam.save_tool_library();
     }
+    if s.cam.is_laser() {
+        ensure_engraver(s)?;
+    }
     s.cam.sync_tools_from_library(&mut s.scene).map_err(|e| t!("commands.tool_table_error", e = e))?;
     s.meshes_dirty = true;
+    Ok(number)
+}
+
+/// The laser head as the tool that engraves: as wide as the line, its nozzle
+/// at the engraving's height over the surface. Returns its number.
+fn ensure_engraver(s: &mut AppState) -> Result<u32, String> {
+    use crate::cam::tool_library::LASER_ENGRAVER;
+    let e = s.cam.tool_library.machine.laser.material().and_then(|m| m.laser).unwrap_or_default().engrave;
+    let lib = &mut s.cam.tool_library;
+    let existing = lib.tools.iter().find(|t| t.product_id == LASER_ENGRAVER).cloned();
+    let number = existing.as_ref().map(|t| t.number).or_else(|| (182..=199).find(|n| lib.find(*n).is_none())).ok_or_else(|| t!("plasma.no_free_number").to_string())?;
+    let length = e.height + crate::cam::plasma::ENGRAVE_DEPTH_MM;
+    let fits = |t: &crate::cam::tool_library::LibraryTool| (t.diameter - e.width).abs() < 1e-9 && (t.flute_length - length).abs() < 1e-9;
+    if !existing.as_ref().is_some_and(fits) {
+        let mut head = existing.unwrap_or_else(|| crate::cam::tool_library::LibraryTool {
+            name: t!("plasma.engraver").into(),
+            product_id: LASER_ENGRAVER.into(),
+            ..crate::cam::tool_library::plasma_torch(number, e.width)
+        });
+        (head.diameter, head.flute_length, head.overall_length) = (e.width, length, length);
+        lib.upsert(head)?;
+        let _ = s.cam.save_tool_library();
+    }
     Ok(number)
 }
 
@@ -979,8 +1014,10 @@ fn plate_thicknesses(s: &AppState) -> Vec<f64> {
         .collect()
 }
 
-fn plan_plasma(s: &mut AppState) -> String {
-    let settings = s.cam.tool_library.machine.plasma.clone();
+/// Under the laser the drawings laid on are engraved before the cuts;
+/// `only_engrave`: nothing but those.
+fn plan_plasma(s: &mut AppState, only_engrave: bool) -> String {
+    let settings = s.cam.tool_library.machine.cutter().clone();
     let Some(m) = settings.material().cloned() else {
         return t!("plasma.no_material").into();
     };
@@ -1072,6 +1109,24 @@ fn plan_plasma(s: &mut AppState) -> String {
             note = Some(t!("plasma.selection_planned", n = n, all = all).into());
         }
     }
+    // The drawings and texts laid on, engraved first: the part still hangs in
+    // the sheet.
+    let engravings: Vec<(crate::scene::object_id::FeatureId, String)> = if s.cam.is_laser() {
+        s.cam_engine
+            .features
+            .iter()
+            .filter(|f| f.enabled && f.kind == crate::cam::FeatureKind::Engraving && crate::cam::engrave_template::is_template(f))
+            .map(|f| (f.id, f.drawn.as_ref().map_or_else(|| f.name.clone(), |d| d.name.clone())))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if only_engrave {
+        if engravings.is_empty() {
+            return t!("plasma.nothing_to_engrave").into();
+        }
+        planned.clear();
+    }
     // Plates a kerf apart share their cuts: the openings of all of them, then
     // one cutting round and between them.
     if plates.len() > 1 && settings.copies <= 1 {
@@ -1119,6 +1174,22 @@ fn plan_plasma(s: &mut AppState) -> String {
     let frame = *s.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
     let setup = s.cam_engine.add_setup(crate::cam::OperationKind::PlasmaCutting.label(), frame);
     let tool = crate::scene::object_id::ToolId(number as u64);
+    if !engravings.is_empty() {
+        let engraver = match ensure_engraver(s) {
+            Ok(n) => crate::scene::object_id::ToolId(n as u64),
+            Err(e) => return e,
+        };
+        let feed = m.engraving().feed;
+        for (fid, name) in &engravings {
+            let id = s.cam_engine.add_operation(*fid, crate::cam::OperationKind::PlasmaCutting, Some(engraver), Some(setup));
+            if let Some(op) = s.cam_engine.operation_mut(id) {
+                op.feed_rate = feed;
+                op.spindle_rpm = 0.0;
+                op.laser_engrave = true;
+                op.name = t!("plasma.engrave_op", what = name).into();
+            }
+        }
+    }
     for (fid, item) in &planned {
         let id = s.cam_engine.add_operation(*fid, crate::cam::OperationKind::PlasmaCutting, Some(tool), Some(setup));
         if let Some(op) = s.cam_engine.operation_mut(id) {
@@ -1142,11 +1213,19 @@ fn plan_plasma(s: &mut AppState) -> String {
     } else {
         t!("plasma.planned", n = targets.len(), material = m.name.clone(), kerf = format!("{:.2}", m.kerf)).into()
     };
-    msg.push_str(&format!(" · {}", t!("plasma.cuts_planned", n = planned.len())));
+    if only_engrave {
+        msg = t!("plasma.engraving_planned", material = m.name.clone()).into();
+    } else {
+        msg.push_str(&format!(" · {}", t!("plasma.cuts_planned", n = planned.len())));
+    }
+    if !engravings.is_empty() {
+        msg.push_str(&format!(" · {}", t!("plasma.engravings_planned", n = engravings.len())));
+    }
     if let Some(n) = note {
         msg.push_str(&format!(" · {n}"));
     }
-    let warnings = plasma_chart_warnings(s, &settings, &plates);
+    // The thickness says nothing about an engraving.
+    let warnings = if only_engrave { Vec::new() } else { plasma_chart_warnings(s, &settings, &plates) };
     if !warnings.is_empty() {
         msg.push_str(&format!(" · ⚠ {}", plasma_chart_notice(s, warnings)));
     }
@@ -1175,7 +1254,11 @@ fn plasma_export_fits(s: &AppState) -> Result<(), String> {
 /// Why no plasma path may be made now (the cut chart line is for another
 /// thickness, the sheet was laid out for another kerf).
 fn plasma_paths_refused(s: &AppState) -> Vec<String> {
-    let settings = &s.cam.tool_library.machine.plasma;
+    // Nothing but engravings: the sheet's thickness does not matter.
+    if s.cam.is_laser() && cutter_parts(s, false) == [true] {
+        return Vec::new();
+    }
+    let settings = s.cam.tool_library.machine.cutter();
     let mut plates = Vec::new();
     if let Some(doc) = s.document.as_ref().filter(|d| d.bodies.len() > 1 && s.cam.rotary_mount.is_none()) {
         let breps = crate::cam::session::body_breps(Some(doc), &s.scene);
@@ -1283,7 +1366,7 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     let parts = std::mem::take(&mut s.plan_parts);
     // A plasma cutter is planned by `plan_plasma`, never by the milling planner.
     if s.cam.is_plasma() {
-        s.status = plan_plasma(s);
+        s.status = plan_plasma(s, false);
         return None;
     }
     // Auto-Plan selects from the persistent tool table (library).
@@ -2019,7 +2102,7 @@ fn r_engrave_template(s: &mut AppState, ctx: &mut CommandCtx) {
 /// Text…: written in the window and laid on like a drawing.
 fn r_text(s: &mut AppState, _: &mut CommandCtx) {
     use crate::app::drawing::DrawingUse as U;
-    let what = if s.cam.is_plasma() { U::Through } else { U::Engrave };
+    let what = if s.cam.is_plasma() && !s.cam.is_laser() { U::Through } else { U::Engrave };
     if let Err(e) = s.open_text(what) {
         s.status = e;
     }
@@ -2254,10 +2337,11 @@ fn r_stock_clear(s: &mut AppState, _: &mut CommandCtx) {
 fn r_setup_window(s: &mut AppState, _: &mut CommandCtx) {
     s.show_setup_window = !s.show_setup_window;
 }
-/// Switches the machine between milling and plasma: the ribbon follows.
+/// Switches the machine between milling, plasma and laser: the ribbon follows.
 fn set_process(s: &mut AppState, p: crate::cam::plasma::MachineProcess) {
     use crate::cam::operations::OperationKind as K;
-    s.cam.tool_library.machine.process = p;
+    let was = std::mem::replace(&mut s.cam.tool_library.machine.process, p);
+    crate::i18n::set_laser(s.cam.is_laser());
     crate::ui::setup_window::library_changed(s);
     if s.cam.is_plasma() {
         if let Err(e) = ensure_torch(s) {
@@ -2268,13 +2352,19 @@ fn set_process(s: &mut AppState, p: crate::cam::plasma::MachineProcess) {
         // Milling: no plasma copies on the table.
         s.cam.sync_part_copies(&mut s.scene, &[]);
     }
-    let plasma = p == crate::cam::plasma::MachineProcess::Plasma;
+    let plasma = p.is_cutter();
+    // From plasma to laser or back: kerf and feed of the cuts are others.
+    let recut = plasma && was.is_cutter() && was != p;
+    if recut {
+        s.invalidate_all_paths();
+        s.cam.sync_part_copies(&mut s.scene, &[]);
+    }
     let other = s
         .cam_engine
         .operation_order
         .iter()
         .filter_map(|id| s.cam_engine.operation(*id))
-        .any(|o| (o.kind == K::PlasmaCutting) != plasma);
+        .any(|o| recut || (o.kind == K::PlasmaCutting) != plasma);
     s.status = if other {
         t!("plasma.switched_other_plan", process = p.label())
     } else {
@@ -2287,6 +2377,19 @@ fn r_process_milling(s: &mut AppState, _: &mut CommandCtx) {
 fn r_process_plasma(s: &mut AppState, _: &mut CommandCtx) {
     set_process(s, crate::cam::plasma::MachineProcess::Plasma);
 }
+/// Laser: only the drawings laid on, no cut.
+fn r_laser_engrave(s: &mut AppState, _: &mut CommandCtx) {
+    s.status = plan_plasma(s, true);
+}
+fn is_laser(s: &AppState, i: bool) -> Availability {
+    if !s.cam.is_laser() {
+        return Err(t!("commands.why.only_laser"));
+    }
+    has_features(s, i)
+}
+fn r_process_laser(s: &mut AppState, _: &mut CommandCtx) {
+    set_process(s, crate::cam::plasma::MachineProcess::Laser);
+}
 /// Opens the copies window (how many parts on the sheet, web or common cuts).
 fn r_plasma_copies(s: &mut AppState, _: &mut CommandCtx) {
     s.plasma_copies_open = true;
@@ -2295,10 +2398,10 @@ fn r_plasma_copies(s: &mut AppState, _: &mut CommandCtx) {
 fn r_plasma_nest(s: &mut AppState, _: &mut CommandCtx) {
     s.plasma_nest.open = true;
 }
-/// Opens the settings at the plasma cut chart.
+/// Opens the settings at the cut chart of the process.
 fn r_plasma_chart(s: &mut AppState, _: &mut CommandCtx) {
     s.show_setup_window = true;
-    s.setup_open_page = Some("setup.page.plasma");
+    s.setup_open_page = Some(if s.cam.is_laser() { "setup.page.laser" } else { "setup.page.plasma" });
 }
 fn r_tools_table(s: &mut AppState, _: &mut CommandCtx) {
     s.tool_table.open = true;
@@ -3159,8 +3262,10 @@ static REGISTRY: &[CommandSpec] = &[
     ),
     cmd!("process.milling", StratPocket, None, always, r_process_milling),
     cmd!("process.plasma", StratContour, None, always, r_process_plasma),
+    cmd!("process.laser", StratContour, None, always, r_process_laser),
     cmd!("plasma.chart", StratContour, None, always, r_plasma_chart),
     cmd!("plasma.plan", Path, None, has_features, r_plan_auto),
+    cmd!("laser.engrave", StratSlot, None, is_laser, r_laser_engrave),
     cmd!("plasma.copies", Path, None, has_features, r_plasma_copies),
     cmd!("plasma.nest", Path, None, not_importing, r_plasma_nest),
     cmd!(
@@ -3969,7 +4074,7 @@ fn resolve_simultaneous_export(
 /// QtPlasmaC (its GUIs list `.ngc` by default — Probe Basic did not open
 /// `.nc`), `h` for Heidenhain's Klartext, `nc` for the other controls.
 pub(crate) fn nc_extension(m: &crate::cam::tool_library::MachineProfile) -> &'static str {
-    if m.process == crate::cam::plasma::MachineProcess::Plasma || m.post.eq_ignore_ascii_case("linuxcnc") {
+    if m.process.is_cutter() || m.post.eq_ignore_ascii_case("linuxcnc") {
         "ngc"
     } else if is_heidenhain(m) {
         "h"
@@ -3981,7 +4086,7 @@ pub(crate) fn nc_extension(m: &crate::cam::tool_library::MachineProfile) -> &'st
 /// A Heidenhain knows Klartext by the ending `.h` (also for a script the user
 /// made from the shipped one, under a name beginning like it).
 fn is_heidenhain(m: &crate::cam::tool_library::MachineProfile) -> bool {
-    m.process != crate::cam::plasma::MachineProcess::Plasma && m.post.to_ascii_lowercase().starts_with("heidenhain")
+    !m.process.is_cutter() && m.post.to_ascii_lowercase().starts_with("heidenhain")
 }
 
 /// Why the control may not open the written NC program: LinuxCNC, Probe
@@ -4019,7 +4124,7 @@ pub(crate) fn program_stem(state: &AppState) -> String {
 
 fn export_toolpath(state: &mut AppState, ctx: &mut CommandCtx, wcs: bool) {
     // Plasma: always the whole QtPlasmaC program.
-    if state.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
+    if state.cam.is_plasma() {
         return export_program(state, ctx, false);
     }
     if let Some(out) = ctx.dialogs.save_program(&program_stem(state), nc_extension(&state.cam.tool_library.machine)) {
@@ -4198,14 +4303,57 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
             return;
         }
     }
-    let Some(out) = ctx.dialogs.save_program(&program_stem(state), nc_extension(&state.cam.tool_library.machine)) else {
-        return;
-    };
-    let result = build_program(state, only_setup)
-        .and_then(|text| crate::cam::toolpath_export::write_gcode_atomic(&out, &text).map_err(|e| e.to_string()));
+    // The laser engraves and cuts with different power: a program for each,
+    // both made before the first file is written.
+    let parts = if state.cam.is_laser() { cutter_parts(state, only_setup) } else { Vec::new() };
+    let mut programs: Vec<(String, Result<String, String>)> = Vec::new();
+    if parts.len() > 1 {
+        for engrave in parts {
+            let what = if engrave { t!("plasma.stem_engrave") } else { t!("plasma.stem_cut") };
+            programs.push((format!("{}_{what}", program_stem(state)), build_plasma_program(state, only_setup, Some(engrave))));
+        }
+        if let Some(e) = programs.iter().find_map(|p| p.1.as_ref().err()).cloned() {
+            programs = vec![(program_stem(state), Err(e))];
+        }
+    }
+    let mut written: Option<std::path::PathBuf> = None;
+    let mut done: Vec<String> = Vec::new();
+    let mut result: Result<(), String> = Ok(());
+    if programs.is_empty() {
+        let Some(out) = ctx.dialogs.save_program(&program_stem(state), nc_extension(&state.cam.tool_library.machine)) else {
+            return;
+        };
+        result = build_program(state, only_setup)
+            .and_then(|text| crate::cam::toolpath_export::write_gcode_atomic(&out, &text).map_err(|e| e.to_string()));
+        done.push(out.display().to_string());
+        written = Some(out);
+    } else {
+        for (stem, text) in programs {
+            let text = match text {
+                Ok(t) => t,
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            };
+            let Some(out) = ctx.dialogs.save_program(&stem, nc_extension(&state.cam.tool_library.machine)) else { continue };
+            // The same file twice: the second would replace the first.
+            if written.as_ref() == Some(&out) {
+                result = Err(t!("plasma.same_file").into());
+                break;
+            }
+            result = crate::cam::toolpath_export::write_gcode_atomic(&out, &text).map_err(|e| e.to_string());
+            if result.is_err() {
+                break;
+            }
+            done.push(out.display().to_string());
+            written = Some(out);
+        }
+    }
+    let Some(out) = written.or_else(|| result.is_err().then(Default::default)) else { return };
     match result {
         Ok(()) => {
-            state.status = t!("commands.export.program_done", path = out.display());
+            state.status = t!("commands.export.program_done", path = done.join(" · "));
             state.status.push_str(unit_suffix(state));
             // An earlier export message no longer holds.
             state.error = None;
@@ -4237,12 +4385,44 @@ fn export_program(state: &mut AppState, ctx: &mut CommandCtx, only_setup: bool) 
     }
 }
 
+/// What the enabled operations of the thermal cutter do, in the order of the
+/// programs: `true` engrave, `false` cut.
+fn cutter_parts(s: &AppState, only_setup: bool) -> Vec<bool> {
+    let setup = s.cam_engine.selected_setup;
+    let ops: Vec<bool> = s
+        .cam_engine
+        .operations
+        .iter()
+        .filter(|o| o.enabled && o.kind == crate::cam::OperationKind::PlasmaCutting && (!only_setup || o.setup_id == setup))
+        .map(|o| o.laser_engrave)
+        .collect();
+    [true, false].into_iter().filter(|k| ops.contains(k)).collect()
+}
+
 /// Plasma machine: one QtPlasmaC program of the plasma cuttings in plan
 /// order, in the base offset G54 (the plate seen from above).
-fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
+/// `part`: under the laser only the engravings (`true`) or only the cuts.
+fn build_plasma_program(state: &mut AppState, only_setup: bool, part: Option<bool>) -> Result<String, String> {
     use crate::cam::OperationKind;
     plasma_export_fits(state)?;
-    let m = state.cam.tool_library.machine.plasma.material().cloned().ok_or_else(|| t!("plasma.no_material").to_string())?;
+    // Another process or other values of the cut chart: another kerf.
+    if state.check_path_inputs() > 0 {
+        return Err(t!("plasma.paths_outdated").into());
+    }
+    let kinds = cutter_parts(state, only_setup);
+    if part.is_none() && kinds.len() > 1 {
+        return Err(t!("plasma.two_programs").into());
+    }
+    let engrave = part.unwrap_or(kinds == [true]);
+    if engrave && !state.cam.is_laser() {
+        return Err(t!("drawing.why_plasma").into());
+    }
+    let mut m = state.cam.tool_library.machine.cutter().material().cloned().ok_or_else(|| t!("plasma.no_material").to_string())?;
+    // The process decides how the program is written, not the line.
+    m.laser = state.cam.is_laser().then(|| m.laser.unwrap_or_default());
+    if engrave {
+        m = m.engraving();
+    }
     let frame = *state.cam_engine.wcs.frame(crate::cam::wcs::WcsSlot::G54);
     if (frame.orientation * glam::DVec3::Z).dot(glam::DVec3::Z) < 1.0 - 1e-9 {
         return Err(t!("plasma.frame_tilted").into());
@@ -4257,6 +4437,9 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
         }
         if op.kind != OperationKind::PlasmaCutting {
             other.push(op.name.clone());
+            continue;
+        }
+        if op.laser_engrave != engrave {
             continue;
         }
         if let Some(tp) = op.toolpath_id.and_then(|t| state.cam.toolpaths.get(&t)) {
@@ -4296,7 +4479,7 @@ fn build_plasma_program(state: &mut AppState, only_setup: bool) -> Result<String
     // A tube turns the rotary axis.
     let on_tube = paths.iter().any(|tp| tp.is_simultaneous() || tp.rotary.is_some());
     let tube = state.document.as_ref().filter(|_| on_tube).and_then(|d| state.cam.plasma_tube(&state.scene, d));
-    let mode = state.cam.tool_library.machine.plasma.tube_program;
+    let mode = state.cam.tool_library.machine.cutter().tube_program;
     let rotary = match &state.cam_engine.machine_kinematics.rotary {
         crate::cam::machine_kinematics::RotaryConfig::Configured(a) if on_tube => {
             Some(crate::cam::plasma::TubeOut { letter: a.name.label(), reversed: a.reversed, tube: tube.as_ref(), mode })
@@ -4409,8 +4592,8 @@ fn program_header(state: &AppState) -> String {
 }
 
 pub(crate) fn build_program(state: &mut AppState, only_setup: bool) -> Result<String, String> {
-    if state.cam.tool_library.machine.process == crate::cam::plasma::MachineProcess::Plasma {
-        return build_plasma_program(state, only_setup);
+    if state.cam.is_plasma() {
+        return build_plasma_program(state, only_setup, None);
     }
     use crate::cam::machine_kinematics::RotaryConfig;
     use crate::cam::nc_program::{ProgramFrame, ProgramSection, compose_program, offset_frame_on_axis, verify_program};
@@ -4646,7 +4829,7 @@ pub(crate) fn block_zero_lines(state: &AppState) -> Result<Vec<String>, String> 
 fn post_script(state: &AppState) -> Result<crate::cam::nc_post::Script, String> {
     let m = &state.cam.tool_library.machine;
     let plasma = state.cam.is_plasma();
-    let s = crate::cam::nc_post::load(if plasma { &m.plasma.post } else { &m.post })?;
+    let s = crate::cam::nc_post::load(if plasma { &m.cutter().post } else { &m.post })?;
     if s.caps.plasma != plasma {
         return Err(if plasma {
             t!("nc_post.not_plasma", name = s.description.as_str())
@@ -4733,7 +4916,7 @@ fn program_info(state: &AppState, sections: Vec<crate::cam::nc_post::SectionInfo
         } else {
             crate::cam::tool_library::default_m6_code()
         },
-        options: m.post_options.get(if state.cam.is_plasma() { &m.plasma.post } else { &m.post }).cloned().unwrap_or_default(),
+        options: m.post_options.get(if state.cam.is_plasma() { &m.cutter().post } else { &m.post }).cloned().unwrap_or_default(),
     }
 }
 

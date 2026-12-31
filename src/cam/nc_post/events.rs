@@ -83,7 +83,7 @@ pub enum Event {
     /// `M2`.
     End { raw: String },
     // Plasma (QtPlasmaC).
-    /// `G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97`.
+    /// `G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97` (P0.05 for the laser).
     PlasmaModes { raw: String },
     /// `M67 E3 Q…` (with the motion: `sync`) / `M68 E3 Q…`: velocity [% of
     /// the cut feed, 0 = full].
@@ -253,7 +253,8 @@ pub fn parse(text: &str, clamp: &str, unclamp: &str) -> Result<Vec<Event>, Strin
             "M0" => Event::Stop { optional: false, raw: r },
             "M1" => Event::Stop { optional: true, raw: r },
             "M2" => Event::End { raw: r },
-            "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97" => Event::PlasmaModes { raw: r },
+            // P0.05: the laser.
+            "G21 G40 G49 G64 P0.1 G80 G90 G92.1 G94 G97" | "G21 G40 G49 G64 P0.05 G80 G90 G92.1 G94 G97" => Event::PlasmaModes { raw: r },
             "F#<_hal[plasmac.cut-feed-rate]>" => Event::CutFeed { raw: r },
             "M62 P2" => Event::Thc { off: true, sync: true, raw: r },
             "M63 P2" => Event::Thc { off: false, sync: true, raw: r },

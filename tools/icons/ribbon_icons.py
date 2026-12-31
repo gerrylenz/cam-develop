@@ -324,6 +324,16 @@ ic.stroke(poly([pr.p(*q) for q in [(o, -o, 4), (o, o, 4), (-o, o, 4), (-o, -2, 4
 arrow(ic, pr.p(-o, 4, 4), pr.p(-o, -6, 4), A3, length=8, width=10)
 add('strat_contour', svg_of(ic))
 
+ic = Icon('laser', 'Laserschneiden'); pr = box(38, 38, 34)
+pr.box(ic, -19, -19, 0, 19, 19, 5)
+ic.stroke(poly([pr.p(-13, 0, 5), pr.p(0, 0, 5)], False), A3, AW)
+hx, hy = pr.p(0, 0, 5)
+ic.stroke(poly([(hx, hy), (hx, hy - 12)], False), A3, AW)
+q = poly([(hx - 3, hy - 12), (hx + 3, hy - 12), (hx + 8, hy - 20), (hx + 8, hy - 32), (hx - 8, hy - 32), (hx - 8, hy - 20)])
+ic.fill(q, P2); ic.stroke(q, INK, OW)
+ic.dot(hx, hy, 3.6, A3)
+add('laser', svg_of(ic))
+
 
 def chamfered_box(ic, pr, S, H, c, cham_cols):
     """Box -S..S × -S..S × 0..H with its two visible top edges (+x, +y)
