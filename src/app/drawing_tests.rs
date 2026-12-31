@@ -1700,7 +1700,9 @@ fn the_laser_engraves_a_text_in_its_own_program() {
     let dir = tempfile::tempdir().unwrap();
     for areas in [false, true] {
         let (mut s, _) = plate(dir.path(), MachineProcess::Laser, None);
-        commands::create_stock_from_spec(&mut s).unwrap();
+        // The areas on a flush sheet, the lines under 2 mm of stock.
+        let over = if areas { 0.0 } else { 2.0 };
+        commands::create_stock(&mut s, crate::cam::stock_spec::StockSpec { z_pos: over, ..Default::default() }).unwrap();
         write(&mut s, "Bo", DrawingUse::Engrave);
         let d = s.template_dialog.as_mut().unwrap();
         d.follow_lines = !areas;
@@ -1772,6 +1774,11 @@ fn the_laser_engraves_a_text_in_its_own_program() {
             // B: outline and two eyes, o: outline and eye.
             assert_eq!(starts, 5);
         }
+        // Down from the first line to the last, only the ends are higher;
+        // over higher stock up after every line.
+        let high = tp.points.iter().filter(|p| p.position.z > top + over + 0.5).count();
+        assert_eq!(high, if areas { 2 } else { 2 * starts }, "areas {areas}");
+        assert!(tp.points.iter().filter(|p| p.role == MoveRole::RapidTraverse).all(|p| p.position.z > top + 0.05));
         let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
         assert!(report.hits.is_empty(), "{}: {:?}", report.summary(), report.hits);
         let g = commands::build_program(&mut s, false).unwrap();
@@ -1913,9 +1920,14 @@ fn the_laser_engraves_round_a_tube_and_a_shaft() {
         let n = commands::build_program(&mut s, false).unwrap();
         eprintln!("{}", n.lines().take(45).collect::<Vec<_>>().join("\n"));
         assert_eq!(n.matches("M3 $0 S1").count(), starts);
-        let probes = n.matches("G38.2").count();
+        let probes = n.lines().filter(|l| l.starts_with("G38.2")).count();
         eprintln!("{what}: {starts} starts, {probes} probings");
         assert!(probes >= 1 && probes <= starts && (!areas || probes < starts));
+        // Z only to probe, at the start and at the end: down between lines.
+        let ups = n.lines().filter(|l| l.starts_with("G0 Z") && !l.contains("#<top>")).count();
+        let downs = n.lines().filter(|l| l.starts_with("G0 Z[#<top>")).count();
+        assert!(downs == probes && ups <= probes + 2, "{what}: {ups} ups, {downs} downs, {probes} probings");
+        assert_eq!(tp.points.iter().filter(|p| ax.cylindrical(p.position).2 > 25.5).count(), 1 + tp.points.iter().take_while(|p| p.role == MoveRole::RapidTraverse).count());
         assert!(n.contains("Leistung 10 Prozent") && n.contains(&format!("G1 Z[#<top>+{height:.3}]")), "{what}");
         // The engraving's feed on the surface, whatever the axis does.
         let feed = s.cam.tool_library.machine.laser.material().unwrap().engraving().feed;
@@ -1937,6 +1949,7 @@ fn the_laser_engraves_round_a_tube_and_a_shaft() {
         let n = commands::build_program(&mut s, false).unwrap();
         assert!(n.matches("M3 $0 S1").count() == starts && !n.lines().any(|l| l.starts_with('G') && l.contains('Z')), "{what}");
         assert!(n.contains("G93\nG1"), "{what}");
+        assert!(!n.contains("Safe Height"), "{what}: nothing swings against the head");
 
         // „Plan“: the plain part has nothing to cut but maybe its ends.
         s.cam.tool_library.machine.laser.materials[0].thickness = 5.0;

@@ -1723,6 +1723,9 @@ impl CamSession {
     /// rotary axis of the machine data) onto the spindle.
     pub fn safe_z_for(&self, id: ToolpathId) -> Option<crate::cam::collision::heuristics::SafeZ> {
         use crate::cam::collision::heuristics::SafeZ;
+        if self.toolpaths.get(&id).is_some_and(|tp| tp.stays_down) {
+            return None;
+        }
         let z = self.clearance_z_active()?;
         let rotary = match self.tool_library.machine.kinematics.rotary {
             crate::cam::machine_kinematics::RotaryConfig::Configured(a) => Some(a.axis_machine),

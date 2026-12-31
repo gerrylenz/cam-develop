@@ -376,6 +376,11 @@ davon unberührt.
    eine zum Gravieren und eine zum Schneiden. Fahre zuerst die Gravur, stelle
    dann den Laser um und fahre das Schneidprogramm. Der Nullpunkt bleibt.
 
+Zwischen den Linien bleibt der Kopf auf Gravierhöhe, nur der Strahl geht aus.
+Er hebt ab, wenn das Rohteil höher steht als die gravierte Fläche. Auf Platten
+und beim Export für 2.9 steht im Programm kein Z: Dort bestimmt QtPlasmaC, ob
+der Kopf zwischen den Linien abhebt.
+
 **Rund um ein Rohr oder eine Welle gravieren**
 
 1. Das Teil unter VORBEREITEN mit **4. Achse** ins Futter spannen. Das

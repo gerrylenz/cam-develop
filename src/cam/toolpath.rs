@@ -264,6 +264,10 @@ pub struct Toolpath {
     /// Mantel abtragen: what the whole path leaves (see [`Self::cut_mantle`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mantle: Option<crate::cam::mantle::MantleStretch>,
+    /// Laser engraving: the head stays at its height between the lines, on
+    /// purpose below the safe height (only where no stock stands higher).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays_down: bool,
 }
 
 /// Default rapid rate [units/min] when estimating cycle time without F on G0.
@@ -290,6 +294,7 @@ impl Toolpath {
             notes: Vec::new(),
             rotary: None,
             mantle: None,
+            stays_down: false,
         }
     }
 

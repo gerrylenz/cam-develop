@@ -1108,7 +1108,8 @@ fn round_tube_toolpath(
     if cuts.is_empty() {
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.tube_no_openings").into()));
     }
-    let h = PlasmaHeights { cut_z: t.outer - t.wall - THROUGH_MM, clearance: t.outer + job.clearance.max(1.0) };
+    let clearance = t.outer + job.clearance.max(1.0);
+    let h = PlasmaHeights { cut_z: t.outer - t.wall - THROUGH_MM, clearance, between: clearance };
     let pts = rolled_points(cuts, &ax, r, t.outer, h);
     let mut tp = Toolpath::new(id, &format!("{} · {} · {}", t!("operations.kind.plasma"), t!("plasma.tube"), m.name), pts);
     tp.rotary = Some(ax);
@@ -2279,6 +2280,24 @@ pub struct PlasmaHeights {
     pub cut_z: f64,
     /// Travel height.
     pub clearance: f64,
+    /// Height of the way from one cut to the next: the travel height, or an
+    /// engraving's ([`between_lines`]).
+    pub between: f64,
+}
+
+/// Up to this far over the path [mm] the head stays down between two lines
+/// of an engraving: the program moves no Z there.
+const STAY_DOWN_MM: f64 = 0.5;
+
+/// Height of the way between two lines of an engraving on `surface` (round:
+/// its radius, `round`): the nozzle stands over the material anyway, so it
+/// stays there; just clear of the surface for the picture and the check. Up
+/// to `clearance` only where the stock stands higher (`free`: it does not).
+fn between_lines(surface: f64, round: bool, free: bool, clearance: f64) -> f64 {
+    // Round the bar in steps of TURN_STEP_DEG: their chords stay outside.
+    let sag = if round { surface * (1.0 - (0.5 * TURN_STEP_DEG).to_radians().cos()) } else { 0.0 };
+    let over = 0.1 + sag;
+    if free && over + ENGRAVE_DEPTH_MM < STAY_DOWN_MM { surface + over } else { clearance }
 }
 
 /// The cuts as a toolpath: the torch a flat tool of kerf Ø through the plate.
@@ -2292,8 +2311,9 @@ pub fn cuts_toolpath(id: crate::scene::object_id::ToolpathId, name: &str, cuts: 
 /// a height of `h` (a plate: XY and Z; a tube side: its own frame).
 fn cuts_points(cuts: &[PlasmaCut], h: PlasmaHeights, at: impl Fn(DVec2, f64) -> DVec3) -> Vec<ToolpathPoint> {
     let mut pts = Vec::new();
-    for c in cuts {
-        pts.push(ToolpathPoint::xyz(at(c.pierce, h.clearance), MotionType::Rapid).with_role(MoveRole::RapidTraverse));
+    for (i, c) in cuts.iter().enumerate() {
+        let from = if i == 0 { h.clearance } else { h.between };
+        pts.push(ToolpathPoint::xyz(at(c.pierce, from), MotionType::Rapid).with_role(MoveRole::RapidTraverse));
         pts.push(ToolpathPoint::xyz(at(c.pierce, h.cut_z), MotionType::Feed).with_role(MoveRole::Plunge).with_rates(Some(c.feed * c.speed.first().copied().unwrap_or(1.0)), None));
         for (p, v) in c.cut.iter().zip(&c.speed).skip(1) {
             pts.push(ToolpathPoint::xyz(at(*p, h.cut_z), MotionType::Feed).with_role(MoveRole::Cut).with_rates(Some(c.feed * v), None));
@@ -2302,7 +2322,8 @@ fn cuts_points(cuts: &[PlasmaCut], h: PlasmaHeights, at: impl Fn(DVec2, f64) -> 
             pts.push(ToolpathPoint::xyz(at(*p, h.cut_z), MotionType::Feed).with_role(MoveRole::Link).with_rates(Some(c.feed), None));
         }
         let last = c.overcut.last().or(c.cut.last()).copied().unwrap_or(c.pierce);
-        pts.push(ToolpathPoint::xyz(at(last, h.clearance), MotionType::Rapid).with_role(MoveRole::Retract));
+        let to = if i + 1 == cuts.len() { h.clearance } else { h.between };
+        pts.push(ToolpathPoint::xyz(at(last, to), MotionType::Rapid).with_role(MoveRole::Retract));
     }
     pts
 }
@@ -2358,8 +2379,12 @@ pub fn qtplasmac_program(
                 (d - ax.dir * d.dot(ax.dir)).length()
             };
             let top = tp.points.iter().filter(|p| p.role == MoveRole::Cut).map(dist).reduce(f64::min)?;
-            let high = tp.points.iter().map(dist).reduce(f64::max)?;
-            Some(high - top)
+            // An engraving that stays down between its lines turns nothing
+            // against the head: only the ways between the lines count.
+            let engraved = tube.is_some_and(|t| t.engraved.is_some());
+            let ways = if engraved { &tp.points[1..tp.points.len() - 1] } else { &tp.points[..] };
+            let high = ways.iter().map(dist).reduce(f64::max)?;
+            Some(high - top).filter(|h| !engraved || *h > STAY_DOWN_MM)
         })
         .reduce(f64::max)
     {
@@ -2619,8 +2644,14 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
     let mut travelled = false;
     // Where an engraving's surface was probed last (part frame).
     let mut probed: Option<DVec3> = None;
+    // Lines of an engraving close together share one probing.
+    let shares = |probed: Option<DVec3>, p: &ToolpathPoint| t.engraved.is_some() && probed.is_some_and(|b| b.distance(p.position) <= PROBE_AGAIN_MM);
+    let above = |surface: f64| surface + PROBE_ABOVE_MM.max(m.pierce_height);
+    // Between two lines of an engraving: the nozzle stayed at its height, or
+    // stands ready to probe.
+    let (mut stayed, mut ready) = (false, false);
     let mut n = 110;
-    for (p, a) in &pts {
+    for (i, (p, a)) in pts.iter().enumerate() {
         let q = nozzle(p);
         let angle = a.unwrap_or(0.0);
         match p.role {
@@ -2628,8 +2659,7 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
                 if !travelled {
                     o += &travel(q, *a);
                 }
-                // Lines of an engraving close together share one probing.
-                let near = t.engraved.is_some() && probed.is_some_and(|b| b.distance(p.position) <= PROBE_AGAIN_MM);
+                let near = shares(probed, p);
                 let surface = t.tube.filter(|_| t.engraved.is_none()).and_then(|t| {
                     let up = t.axis.point + DVec3::Z * t.surface_at(angle)?;
                     Some(to_program(up).z)
@@ -2638,7 +2668,9 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
                 let feed = p.feed_rate.unwrap_or(m.feed);
                 if !near {
                     probed = Some(p.position);
-                    o += &format!("G0 Z{}\n", f(surface + PROBE_ABOVE_MM.max(m.pierce_height)));
+                    if !ready {
+                        o += &format!("G0 Z{}\n", f(above(surface)));
+                    }
                     // QtPlasmaC passes the switch on only when its last cut is over.
                     o += "G4 P0.5\n";
                     o += &format!("#<top>={}\n", f(surface));
@@ -2646,7 +2678,12 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
                     o += &format!("#<top>=[#5063+#<_hal[plasmac.float-switch-travel]>]\no{n} endif\n");
                     n += 1;
                 }
-                o += &format!("G0 Z[#<top>+{}]\nM3 $0 S1\nG1 Z[#<top>+{}] F{}\n", f(m.pierce_height), f(m.cut_height), f(feed));
+                if near && stayed {
+                    o += "M3 $0 S1\n";
+                } else {
+                    o += &format!("G0 Z[#<top>+{}]\nM3 $0 S1\nG1 Z[#<top>+{}] F{}\n", f(m.pierce_height), f(m.cut_height), f(feed));
+                }
+                (stayed, ready) = (false, false);
                 torch = true;
                 z_now = q.z;
                 (z_pierce, dz_now) = (p.position.z, 0.0);
@@ -2688,6 +2725,21 @@ fn tube_mode_program(paths: &[&Toolpath], m: &PlasmaMaterial, to_program: impl F
                     o += "G94\n";
                 }
                 let moved = at.is_none_or(|(w, b, _)| w.truncate().distance(q.truncate()) > 1e-9 || (b - angle).abs() > 1e-9);
+                if t.engraved.is_some() && (q.z - z_now).abs() <= STAY_DOWN_MM {
+                    // The next line is probed anew: up for it before the way.
+                    let next = pts[i..].iter().find(|(p, _)| p.role == MoveRole::Plunge).filter(|(n, _)| !ready && !shares(probed, n));
+                    if let Some((next, _)) = next {
+                        o += &format!("G0 Z{}\n", f(above(nozzle(next).z - m.cut_height)));
+                        ready = true;
+                    }
+                    stayed = !ready;
+                    if moved {
+                        o += &travel(q, *a);
+                        travelled = true;
+                    }
+                    at = Some((q, angle, p.position));
+                    continue;
+                }
                 // Up before across, across before down.
                 if q.z > z_now + 1e-9 || (!moved && q.z < z_now - 1e-9) {
                     o += &format!("G0 Z{}\n", f(q.z));
@@ -2780,7 +2832,8 @@ pub fn job_toolpath(job: &crate::cam::toolpath_job::ToolpathJobSpec, id: crate::
         return Err(notes.first().cloned().unwrap_or_else(|| t!("plasma.no_contour").into()));
     }
     let top = job.stock_aabb.map(|b| b.max.z).unwrap_or(hi.z).max(hi.z);
-    let h = PlasmaHeights { cut_z: lo.z - THROUGH_MM, clearance: top + job.clearance.max(1.0) };
+    let clearance = top + job.clearance.max(1.0);
+    let h = PlasmaHeights { cut_z: lo.z - THROUGH_MM, clearance, between: clearance };
     let mut tp = cuts_toolpath(id, &format!("{} · {}", t!("operations.kind.plasma"), m.name), &cuts, h);
     tp.notes = notes;
     Ok(tp)
@@ -2840,8 +2893,13 @@ fn engrave_toolpath(
     // The feature's outlines lie on its floor, its position on the surface.
     let surface = f.position.z;
     let top = job.stock_aabb.map(|b| b.max.z).unwrap_or(surface).max(surface);
-    let h = PlasmaHeights { cut_z: surface - ENGRAVE_DEPTH_MM, clearance: top + job.clearance.max(1.0) };
-    Ok(cuts_toolpath(id, &format!("{} · {}", t!("plasma.engraving"), m.name), &cuts, h))
+    let clearance = top + job.clearance.max(1.0);
+    // Unknown stock: it may stand higher.
+    let free = job.stock_aabb.is_some() && top - surface <= 0.05;
+    let h = PlasmaHeights { cut_z: surface - ENGRAVE_DEPTH_MM, clearance, between: between_lines(surface, false, free, clearance) };
+    let mut tp = cuts_toolpath(id, &format!("{} · {}", t!("plasma.engraving"), m.name), &cuts, h);
+    tp.stays_down = h.between < h.clearance;
+    Ok(tp)
 }
 
 /// Engraving round a tube or a bar: the lines planned on the mantle unrolled
@@ -2904,9 +2962,12 @@ fn wound_engraving(
     };
     let over = far(false) - r;
     let top = if over > 0.05 { far(true) } else { r };
-    let h = PlasmaHeights { cut_z: r - ENGRAVE_DEPTH_MM, clearance: top + job.clearance.max(1.0) };
+    let clearance = top + job.clearance.max(1.0);
+    let free = job.stock_aabb.is_some() && over <= 0.05;
+    let h = PlasmaHeights { cut_z: r - ENGRAVE_DEPTH_MM, clearance, between: between_lines(r, true, free, clearance) };
     let mut tp = Toolpath::new(id, &format!("{} · {} · {}", t!("plasma.engraving"), t!("plasma.engrave_round"), m.name), rolled_points(cuts, &ax, r, r, h));
     tp.rotary = Some(ax);
+    tp.stays_down = h.between < h.clearance;
     // The head beside the jaws, as for an opening of a tube.
     if on.jaw_r > 0.0 {
         let reach = first - 0.5 * width;
@@ -3025,7 +3086,8 @@ fn tube_toolpath(
         let theta = theta + 360.0 * turns_into(tube.limits_deg, theta, theta)?;
         let (cuts, more) = plan_cuts(&holes, s, m);
         notes.extend(more);
-        let h = PlasmaHeights { cut_z: side.outer - side.wall - THROUGH_MM, clearance: side.outer + job.clearance.max(1.0) };
+        let clearance = side.outer + job.clearance.max(1.0);
+        let h = PlasmaHeights { cut_z: side.outer - side.wall - THROUGH_MM, clearance, between: clearance };
         let at = |p: DVec2, z: f64| ax.point + ax.dir * p.x + y * p.y + o * z;
         let side_pts: Vec<ToolpathPoint> = cuts_points(&cuts, h, at).into_iter().map(|p| p.with_rotary(Some(theta))).collect();
         // Up out of the swing before turning; turned with the torch standing
@@ -3532,7 +3594,7 @@ mod tests {
         let s = PlasmaSettings::default();
         let m = PlasmaMaterial::example();
         let (cuts, _) = plan_cuts(&plate(), &s, &m);
-        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { cut_z: -0.5, clearance: 15.0 });
+        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { cut_z: -0.5, clearance: 15.0, between: 15.0 });
         // A title with umlauts: the program is still plain ASCII (QtPlasmaC
         // reads Latin-1).
         let g = qtplasmac_program(&[&tp], &m, |p| p, "Träger · Größe", None);
@@ -3613,7 +3675,7 @@ mod tests {
         let mut m = PlasmaMaterial::example();
         m.rules = CutRules { corner_pct: 70.0, end_pct: 50.0, ..Default::default() };
         let cuts = plan_cuts(&[PlateContour { points: rect(0.0, 0.0, 100.0, 80.0), depth: 0 }], &s, &m).0;
-        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { cut_z: -0.5, clearance: 15.0 });
+        let tp = cuts_toolpath(crate::scene::object_id::ToolpathId(1), "Plasma", &cuts, PlasmaHeights { cut_z: -0.5, clearance: 15.0, between: 15.0 });
         let g = qtplasmac_program(&[&tp], &m, |p| p, "Test", None);
         assert_eq!(g.matches("M67 E3 Q70\nM62 P2\nG1 ").count(), 4, "{g}");
         assert_eq!(g.matches("M67 E3 Q0\nM63 P2\nG1 ").count(), 4, "{g}");
