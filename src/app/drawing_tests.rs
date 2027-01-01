@@ -661,6 +661,31 @@ fn wound_round_a_tube(sample: &str, cmd: &str, kind: crate::cam::OperationKind, 
     wound_round(sample, cmd, kind, lines, false);
 }
 
+/// 2027-01-01: a tube drawn with a wall of 1.00 mm was offered one of 1.01,
+/// its bore read 0.7 nm too small. A wall really thicker is still rounded up.
+#[test]
+fn a_tube_is_offered_the_wall_it_is_drawn_with() {
+    use crate::cad::shapes::ShapeKind;
+    use crate::cam::stock_spec::{StockForm, StockSizing, StockSpec};
+    let dir = tempfile::tempdir().unwrap();
+    for (diameter, wall) in [(50.0, 1.0), (120.0, 2.25)] {
+        let step = shapes::make(&ShapeSpec { kind: ShapeKind::Tube, diameter, tube_wall: wall, length: 260.0, ..Default::default() }, dir.path()).unwrap();
+        let mut s = AppState::new();
+        import(&mut s, &step, None);
+        s.stock_spec = StockSpec { form: StockForm::Round, sizing: StockSizing::PartOnly, wall: 0.0, ..Default::default() };
+        let part = crate::cam::CamSession::union_cad_aabb(&s.scene, &s.model_object_ids()).unwrap();
+        let mut dlg = crate::ui::stock_dialog::StockDialog::open(&s, part);
+        assert!((dlg.spec.wall - wall).abs() < 1e-9, "Ø{diameter} × {wall}: {}", dlg.spec.wall);
+        let inner = dlg.inner;
+        for (off, more) in [(6.8e-7, 0.0), (-6.8e-7, 0.0), (0.001, 0.01)] {
+            dlg.inner = inner.map(|r| r - off);
+            let least = dlg.least_wall(None).unwrap();
+            assert!((least - wall - more).abs() < 1e-9, "Ø{diameter} × {wall}, {off}: {least}");
+        }
+        commands::create_stock(&mut s, dlg.spec.clone()).unwrap();
+    }
+}
+
 /// A tube as stock: only a wall that holds the part, told again when the
 /// stock is edited, and an engraving deeper than the wall is warned of.
 #[test]

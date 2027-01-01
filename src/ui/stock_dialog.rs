@@ -50,13 +50,15 @@ impl StockDialog {
 
     /// The thinnest wall of the round stock that still holds the part, up to
     /// the next hundredth; `None`: the part is solid, or several blocks.
-    fn least_wall(&self, clamped: Option<glam::DVec3>) -> Option<f64> {
+    pub fn least_wall(&self, clamped: Option<glam::DVec3>) -> Option<f64> {
         if self.parts > 1 && self.spec.per_part {
             return None;
         }
         let inner = self.inner[self.spec.resolved_axis(&self.part, clamped)];
         let wall = self.outer_radius(&self.spec, clamped)? - inner;
-        (inner > 0.05 && wall > 0.01).then(|| (wall * 100.0 - 1e-6).ceil() / 100.0)
+        // A tenth of a micron is rounding, not wall: a tube of 1.00 mm came
+        // to 1.0000007 from its file and was offered 1.01.
+        (inner > 0.05 && wall > 0.01).then(|| (wall * 100.0 - 1e-2).ceil() / 100.0)
     }
 
     fn outer_radius(&self, spec: &StockSpec, clamped: Option<glam::DVec3>) -> Option<f64> {
