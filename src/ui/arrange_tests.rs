@@ -93,7 +93,8 @@ fn arranged_parts_are_planned_in_one_run() {
     // Facing, pocket / hole and contour of each: also the lower ones beside
     // the higher part, whose top facing has to keep off it.
     assert!(ops.iter().all(|o| o.toolpath_id.is_some()), "{}: {:?}", s.status, ops.iter().map(|o| (&o.name, o.toolpath_id, o.strategy_notes.last())).collect::<Vec<_>>());
-    assert_eq!((0..3).map(planned).collect::<Vec<_>>(), [3, 3, 3]);
+    // The corners of the first one's pocket are reworked (2027-01-01).
+    assert_eq!((0..3).map(planned).collect::<Vec<_>>(), [4, 3, 3]);
     // Measured on the paths themselves: no cutter in another part.
     let shift = {
         let b = crate::app::commands::stock_aabb_from_model(&s).unwrap();
@@ -594,8 +595,9 @@ fn one_part_is_planned_and_the_parts_go_one_after_the_other() {
     assert_eq!(s.cam_engine.parts_in_plan(), 1);
     select(&mut s, 0);
     run(&mut s, "plan.part");
-    assert_eq!((of(&s, 0).len(), of(&s, 1).len()), (3, 3), "{}", s.status);
-    assert!(s.cam_engine.setups.iter().map(|x| x.operation_ids.len()).sum::<usize>() == 6);
+    // (With Ecken nacharbeiten in its pocket, 2027-01-01.)
+    assert_eq!((of(&s, 0).len(), of(&s, 1).len()), (4, 3), "{}", s.status);
+    assert!(s.cam_engine.setups.iter().map(|x| x.operation_ids.len()).sum::<usize>() == 7);
 
     // By tool the parts take turns; part by part they do not.
     let turns = |s: &AppState| s.cam_engine.operation_order.windows(2).filter(|w| body_of(s, w[0]) != body_of(s, w[1])).count();
@@ -660,7 +662,7 @@ fn one_part_is_planned_and_the_parts_go_one_after_the_other() {
     let seen = texts(&mut s, vec![]);
     let count = |seen: &[(String, egui::Rect)], what: &str| seen.iter().filter(|t| t.0.contains(what)).count();
     let heading = format!("halter ({})", of(&s, 0).len());
-    assert_eq!((count(&seen, "halter · "), count(&seen, "deckel · "), count(&seen, &heading)), (3, 3, 0), "{seen:?}");
+    assert_eq!((count(&seen, "halter · "), count(&seen, "deckel · "), count(&seen, &heading)), (4, 3, 0), "{seen:?}");
     let pos = seen.iter().find(|t| t.0 == t!("tree.by_part")).unwrap_or_else(|| panic!("{seen:?}")).1.center();
     let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
     texts(&mut s, vec![egui::Event::PointerMoved(pos)]);

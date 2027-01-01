@@ -460,7 +460,8 @@ fn a_housing_on_its_side_gets_only_what_the_tool_reaches() {
     // wall beside it, and the corners around a large island, too short across
     // for a ramp.
     let wanted: Vec<_> = [" F5", " F9", " F51"].iter().flat_map(|f| of(&s, f)).map(|(id, _)| id).collect();
-    assert_eq!(wanted.len(), 3);
+    // (One of them with Ecken nacharbeiten of the auto plan, 2027-01-01.)
+    assert_eq!(wanted.len(), 4);
     for o in s.cam_engine.operations.iter_mut() {
         o.enabled = wanted.contains(&o.id);
     }
