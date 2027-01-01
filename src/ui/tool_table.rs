@@ -3,7 +3,7 @@
 use crate::i18n::units::UnitField;
 use crate::app::state::AppState;
 use crate::cam::tool::ToolKind;
-use crate::cam::tool_library::{LibraryTool, Material, ToolWork};
+use crate::cam::tool_library::{LibraryTool, Material, ToolWork, STANDARD_FROM, shown_number};
 use crate::ui::tips::Tip as _;
 use eframe::egui;
 
@@ -399,7 +399,7 @@ impl ToolTableState {
         self.material = material;
         if self.pick < lib.tools.len() {
             let t = &lib.tools[self.pick];
-            self.edit_number = t.number.to_string();
+            self.edit_number = shown_number(t.number).to_string();
             self.edit_name = t.name.clone();
             self.edit_kind = Section::all().position(|s| s == Section::of(t)).unwrap_or(1);
             self.edit_diameter = t.diameter;
@@ -443,7 +443,7 @@ impl ToolTableState {
         } else {
             let section = Section::at(self.new_kind).unwrap_or(Section { kind: ToolKind::EndMill, engraving: false });
             let kind = section.kind;
-            let n = lib.next_free_for_kind(kind);
+            let n = lib.free_own(kind, section.engraving, self.edit_work, &[]).unwrap_or(crate::cam::tool_library::MAX_TOOL_NUMBER);
             self.edit_number = n.to_string();
             self.edit_name = format!("{} Ø6", kind.short_label());
             self.edit_kind = self.new_kind;
@@ -483,6 +483,51 @@ fn reload_editor(state: &mut AppState) {
     let mat = state.cam.library_material;
     let lib = state.cam.tool_library.clone();
     state.tool_table.load_from_library(&lib, mat);
+    // A new tool: not the number of a tool the plan cuts with.
+    let tt = &mut state.tool_table;
+    if tt.pick >= lib.tools.len() && let Some(s) = Section::at(tt.edit_kind) {
+        let kept = planned_numbers_of(&state.cam_engine, &state.clampings);
+        if let Some(n) = lib.free_own(s.kind, s.engraving, tt.edit_work, &kept) {
+            state.tool_table.edit_number = n.to_string();
+        }
+    }
+}
+
+/// Tool numbers of the plan, in every clamping.
+fn planned_numbers(state: &AppState) -> Vec<u32> {
+    planned_numbers_of(&state.cam_engine, &state.clampings)
+}
+
+fn planned_numbers_of(engine: &crate::cam::engine::CamEngine, clampings: &[crate::cam::project::Clamping]) -> Vec<u32> {
+    let parked = clampings.iter().filter_map(|c| c.project.as_ref()?.cam_plan.as_ref()).flat_map(|p| &p.operations);
+    engine.operations.iter().chain(parked).filter_map(|o| u32::try_from(o.tool_id?.0).ok()).collect()
+}
+
+/// „Auswählen“ on a standard tool: the plan takes only own tools, so it is
+/// the own one like it, or a new copy.
+fn own_for_plan(state: &mut AppState, number: u32) -> Option<u32> {
+    let lib = &mut state.cam.tool_library;
+    let t = lib.find(number)?.clone();
+    if !t.of_catalog() || !lib.has_own() {
+        return Some(number);
+    }
+    if let Some(o) = lib.own_twin(&t) {
+        return Some(o.number);
+    }
+    match lib.copy_to_own(number) {
+        Ok(n) => {
+            state.status = match state.cam.save_tool_library() {
+                Ok(()) => t!("tool_table.copied", from = shown_number(number), to = n),
+                Err(e) => t!("tool_table.not_saved", error = e),
+            };
+            sync_tools(state);
+            Some(n)
+        }
+        Err(e) => {
+            state.status = e;
+            None
+        }
+    }
 }
 
 /// Up to 2026-12-31 the windows could be folded to their title bar, and that
@@ -697,14 +742,16 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     .tool_library
                     .tools
                     .get(state.tool_table.pick)
-                    .map(|t| crate::scene::object_id::ToolId(t.number as u64))
-                    .filter(|id| state.cam.tools.contains_key(id));
+                    .filter(|t| t.of_catalog() || state.cam.tools.contains_key(&crate::scene::object_id::ToolId(t.number as u64)))
+                    .map(|t| t.number);
                 if crate::ui::chrome::icon_button_enabled(ui, picked.is_some(), "tool", t!("tool_table.choose"))
                     .on_hover_text(t!("tool_table.choose_hint"))
                     .clicked()
                 {
-                    state.tool_table.chosen = picked;
-                    state.tool_table.open = false;
+                    if let Some(n) = picked.and_then(|n| own_for_plan(state, n)) {
+                        state.tool_table.chosen = Some(crate::scene::object_id::ToolId(n as u64));
+                        state.tool_table.open = false;
+                    }
                 }
             }
             },
@@ -1234,6 +1281,7 @@ fn tool_sketch_of(state: &AppState) -> crate::ui::tool_sketch::ToolSketch {
         stickout,
         engraving: Section::at(tt.edit_kind).is_some_and(|s| s.engraving),
         tip_dia: tt.edit_tip_dia,
+        pilot_len: 0.0,
     }
 }
 
@@ -1243,6 +1291,9 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         .trim()
         .parse()
         .map_err(|_| t!("tool_table.bad_number").to_string())?;
+    // Typed as shown; a standard tool beside own ones stands higher up.
+    let high = !tt.edit_own && tt.edit_base.as_ref().is_some_and(|b| b.number > STANDARD_FROM);
+    let number = if high { number.saturating_add(STANDARD_FROM) } else { number };
     let kind = kind_at(tt.edit_kind).unwrap_or(ToolKind::EndMill);
     let base = tt.edit_base.as_ref();
     let text = |f: fn(&LibraryTool) -> &String| base.map(|b| f(b).clone()).unwrap_or_default();
@@ -1327,10 +1378,15 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
     if was != Some(n) {
         let planned = |n: u32| state.cam_engine.operations.iter().any(|o| o.tool_id.is_some_and(|t| t.0 == u64::from(n)));
         if let Some(p) = was.into_iter().chain([n]).find(|p| planned(*p)) {
+            let p = shown_number(p);
             return Err(t!("tool_table.number_in_plan", n = p));
         }
     }
-    let moved = state.cam.tool_library.put(tool, was)?;
+    let adopted = if tool.own { planned_numbers(state) } else { Vec::new() };
+    let mut lib = state.cam.tool_library.clone();
+    lib.adopt(&adopted);
+    lib.put(tool, was)?;
+    state.cam.tool_library = lib;
     state.tool_table.reveal = true;
     // Select the upserted tool
     if let Some(i) = state
@@ -1343,20 +1399,17 @@ fn apply_edits(state: &mut AppState) -> Result<String, String> {
         state.tool_table.pick = i;
     }
     let lib = &state.cam.tool_library;
-    let msg = match lib.find(n).map(|t| lib.mount_of(t)) {
-        Some(Err(why)) => t!("tool_table.saved_holder_inactive", n = n, why = why),
+    let shown = shown_number(n);
+    Ok(match lib.find(n).map(|t| lib.mount_of(t)) {
+        Some(Err(why)) => t!("tool_table.saved_holder_inactive", n = shown, why = why),
         Some(Ok(Some(m))) => {
             let note = lib
                 .find(n)
                 .and_then(|t| lib.mount_note(t))
                 .map_or(String::new(), |n| format!(" · {n}"));
-            t!("tool_table.applied_holder_active", n = n, holder = m.holder, note = note)
+            t!("tool_table.applied_holder_active", n = shown, holder = m.holder, note = note)
         }
-        _ => t!("tool_table.applied", n = n),
-    };
-    Ok(match moved {
-        Some((from, to)) => format!("{msg} · {}", t!("tool_table.standard_moved", from = from, to = to)),
-        None => msg,
+        _ => t!("tool_table.applied", n = shown),
     })
 }
 
@@ -1467,8 +1520,8 @@ fn take_click(state: &mut AppState, click: TreeClick) {
             state.tool_table.selected.clear();
             state.tool_table.pick = state.cam.tool_library.tools.len();
             state.tool_table.new_kind = kind;
-            reload_editor(state);
             state.tool_table.edit_work = work;
+            reload_editor(state);
         }
         TreeClick::Copy(numbers) => {
             if keep_edits(state) {
@@ -1490,10 +1543,20 @@ fn take_click(state: &mut AppState, click: TreeClick) {
 /// „Nach Eigene kopieren“: the copies are picked, the table saved. Of
 /// several, those that are own ones already are left out.
 fn copy_to_own(state: &mut AppState, numbers: &[u32]) {
+    let planned = planned_numbers(state);
     let lib = &mut state.cam.tool_library;
+    // (The first own ones: numbers of the standard tools change.)
+    let parted = lib.has_own();
+    let adopted = lib.adopt(&planned) > 0;
     let (mut made, mut there, mut why) = (Vec::new(), 0, None);
     for &n in numbers {
+        let n = if !parted && lib.has_own() { n + STANDARD_FROM } else { n };
         let Some(t) = lib.find(n) else { continue };
+        // (One the plan brought along is there already.)
+        if let Some(o) = lib.own_twin(t).filter(|_| adopted).map(|o| o.number) {
+            made.push((n, o));
+            continue;
+        }
         if numbers.len() > 1 {
             if t.kind == ToolKind::PlasmaTorch {
                 continue;
@@ -1513,7 +1576,7 @@ fn copy_to_own(state: &mut AppState, numbers: &[u32]) {
         }
     }
     let mut msg = match made[..] {
-        [(from, to)] => t!("tool_table.copied", from = from, to = to),
+        [(from, to)] => t!("tool_table.copied", from = shown_number(from), to = to),
         _ => t!("tool_table.copied_n", n = made.len()),
     };
     if there > 0 {
@@ -1566,7 +1629,7 @@ fn delete_tools(state: &mut AppState, numbers: &[u32]) {
     }
     let mut msg = match go[..] {
         [] => String::new(),
-        [n] => t!("tool_table.removed", n = n),
+        [n] => t!("tool_table.removed", n = shown_number(n)),
         _ => t!("tool_table.removed_n", n = go.len()),
     };
     if !go.is_empty() {
@@ -1618,7 +1681,7 @@ fn is_found(t: &LibraryTool, words: &[String]) -> bool {
         return true;
     }
     let d = crate::cam::tool_library::trim_float(t.diameter);
-    let text = format!("t{} ø{d} d{d} {} {} {} {} {}", t.number, t.name, t.vendor, t.product_id, Section::of(t).label(), t.work_material().label()).to_lowercase();
+    let text = format!("t{} ø{d} d{d} {} {} {} {} {}", shown_number(t.number), t.name, t.vendor, t.product_id, Section::of(t).label(), t.work_material().label()).to_lowercase();
     words.iter().all(|w| text.contains(w.as_str()))
 }
 
@@ -1739,7 +1802,7 @@ impl Tree<'_> {
                     self.click = Some(TreeClick::Available(with.clone(), on));
                 }
             }
-            let mut text = egui::RichText::new(format!("T{n} · Ø{} · {}", crate::cam::tool_library::trim_float(tool.diameter), tool.name));
+            let mut text = egui::RichText::new(format!("T{} · Ø{} · {}", shown_number(n), crate::cam::tool_library::trim_float(tool.diameter), tool.name));
             if tool.own && !tool.available {
                 text = text.weak();
             }
@@ -1835,7 +1898,7 @@ mod tests {
         assert_eq!(kind_at(engraving - 1), Some(ToolKind::ChamferMill));
         assert_eq!(Section::all().count(), ToolKind::ALL.len() + 1);
         let old = |n: u32, flutes: u32| -> LibraryTool {
-            serde_json::from_value(serde_json::json!({ "number": n, "name": format!("T{n}"), "kind": "chamfer_mill", "diameter": 3.175, "tip_angle_deg": 60.0, "tip_diameter": 0.2, "flutes": flutes })).unwrap()
+            serde_json::from_value(serde_json::json!({ "number": n, "own": true, "name": format!("T{n}"), "kind": "chamfer_mill", "diameter": 3.175, "tip_angle_deg": 60.0, "tip_diameter": 0.2, "flutes": flutes })).unwrap()
         };
         s.cam.tool_library.tools = vec![old(82, 1), old(83, 3)];
         assert_eq!((in_section(&s, engraving), in_section(&s, engraving - 1)), (vec![82], vec![83]));
@@ -1953,7 +2016,9 @@ mod tests {
         copy_to_own(&mut s, &[1]);
         let own: Vec<_> = s.cam.tool_library.tools.iter().filter(|t| t.own).cloned().collect();
         assert_eq!((own.len(), own[0].available), (1, true), "{}", s.status);
-        assert!(own[0].number > 3, "a free number");
+        // Each tree counts from T1, the standard ones are not planned with.
+        assert_eq!(own[0].number, 1);
+        assert_eq!(s.cam.tools.keys().map(|t| t.0).collect::<Vec<_>>(), [1]);
         assert_eq!(s.cam.tool_library.tools.len(), 4, "the standard one stays");
         s.tool_table.open = true;
         let ctx = egui::Context::default();
@@ -1971,12 +2036,20 @@ mod tests {
         let leaf = format!("T{} · Ø6 · Einschneider für Aluminium D6", own[0].number);
         assert!(y(&kind) < y(&leaf) && y(&leaf) < y("Standard (3)"));
 
-        // Its own T number: the standard tool there makes room.
+        // Chosen for an operation, a standard tool becomes an own one; the
+        // one that is an own one already is taken.
+        assert_eq!(own_for_plan(&mut s, STANDARD_FROM + 1), Some(1));
+        let wood = own_for_plan(&mut s, STANDARD_FROM + 2).unwrap();
+        assert!(s.cam.tools.contains_key(&crate::scene::object_id::ToolId(wood as u64)) && wood < 199);
+        s.cam.tool_library.remove(wood).unwrap();
+        show_tool(&mut s, 1);
+
+        // Its own T number, also one the standard tree has.
         s.tool_table.edit_number = "2".into();
         let msg = apply_edits(&mut s).unwrap();
         let lib = &s.cam.tool_library;
         assert!(lib.find(2).unwrap().own && lib.tools.len() == 4, "{msg}");
-        assert_eq!(lib.tools.iter().filter(|t| t.name.contains("Holz")).count(), 1);
+        assert_eq!(lib.find(STANDARD_FROM + 2).unwrap().name, "Fräser für Holz D6");
         // Not while an operation cuts with it.
         let mut op = crate::cam::operations::defaults_for_kind(crate::scene::object_id::OperationId(7), crate::scene::object_id::FeatureId(1), crate::cam::OperationKind::PocketMilling);
         op.tool_id = Some(crate::scene::object_id::ToolId(3));
@@ -1991,8 +2064,8 @@ mod tests {
         let back = crate::cam::tool_library::ToolLibrary::load_from_path(&dir.path().join("t.json")).unwrap();
         assert_eq!(back.tools, s.cam.tool_library.tools);
         // The standard one cannot be ticked.
-        set_available(&mut s, &[1], false);
-        assert!(s.cam.tool_library.find(1).unwrap().available);
+        set_available(&mut s, &[STANDARD_FROM + 1], false);
+        assert!(s.cam.tool_library.find(STANDARD_FROM + 1).unwrap().available);
     }
 
     /// 2026-12-31: several tools at once (Ctrl, Shift, whole folders), what is
@@ -2020,12 +2093,14 @@ mod tests {
         let sel = selection(&s);
         take_click(&mut s, TreeClick::Copy(sel));
         assert_eq!((own(&s).len(), selection(&s)), (4, own(&s)), "{}", s.status);
-        take_click(&mut s, TreeClick::Copy((1..=6).collect()));
+        take_click(&mut s, TreeClick::Copy((1..=6).map(|n| STANDARD_FROM + n).collect()));
         assert_eq!(own(&s).len(), 6, "{}", s.status);
         // One tick for all of them.
         let all = own(&s);
         take_click(&mut s, TreeClick::Available(all.clone(), false));
         assert_eq!(s.cam.tool_library.numbers_at_hand(), Some(Default::default()));
+
+        assert_eq!(all, [1, 2, 3, 4, 5, 6]);
 
         // Typed, then another tool clicked: taken over.
         take_click(&mut s, TreeClick::Pick(1));
@@ -2068,6 +2143,7 @@ mod tests {
         let leaf = |seen: &[(String, egui::Rect)], n: u32| seen.iter().find(|x| x.0.starts_with(&format!("T{n} · "))).map(|x| x.1.left_center() + egui::vec2(4.0, 0.0));
         assert!(leaf(&seen, 4).is_some() && leaf(&seen, 5).is_none(), "{seen:?}");
         s.tool_table.search = "holz".into();
+        s.cam.tool_library.tools.retain(|t| t.own);
         for _ in 0..8 {
             seen = frame(&mut s, vec![], Default::default());
         }
@@ -2079,6 +2155,37 @@ mod tests {
             }
         }
         assert_eq!(selection(&s), [4, 6]);
+    }
+
+    /// 2027-01-01: the first own tool, with a plan of standard tools there:
+    /// the plan keeps its tools, they become own ones under their numbers.
+    #[test]
+    fn a_plan_keeps_its_tools_when_the_first_own_one_comes() {
+        let made = || {
+        let mut s = AppState::new();
+        s.cam.tool_library = Default::default();
+        sync_tools(&mut s);
+        let before = s.cam.tool_library.find(3).unwrap().clone();
+        let mut op = crate::cam::operations::defaults_for_kind(crate::scene::object_id::OperationId(7), crate::scene::object_id::FeatureId(1), crate::cam::OperationKind::PocketMilling);
+        op.tool_id = Some(crate::scene::object_id::ToolId(3));
+        s.cam_engine.operations.push(op);
+        (s, before)
+        };
+        for n in [3, 1] {
+            let (mut s, before) = made();
+            copy_to_own(&mut s, &[n]);
+            let lib = &s.cam.tool_library;
+            assert_eq!(*lib.find(3).unwrap(), LibraryTool { own: true, ..before.clone() }, "{}", s.status);
+            assert_eq!(lib.tools.iter().filter(|t| t.own).count(), if n == 3 { 1 } else { 2 });
+            assert!(s.cam.tools.contains_key(&crate::scene::object_id::ToolId(3)));
+        }
+        // A new one made by hand does not take the plan's number.
+        let (mut s, _) = made();
+        s.tool_table.pick = s.cam.tool_library.tools.len();
+        reload_editor(&mut s);
+        assert_eq!(s.tool_table.edit_number, "1");
+        apply_edits(&mut s).unwrap();
+        assert!(s.cam.tool_library.find(3).unwrap().own && s.cam.tool_library.find(1).unwrap().own);
     }
 
     #[test]
@@ -2107,25 +2214,24 @@ mod tests {
         s.tool_table.pick = s.cam.tool_library.tools.len();
         reload_editor(&mut s);
         s.tool_table.edit_number = a.number.to_string();
-        // A standard tool gives its number to an own one and stays in the
-        // table under another (2026-12-31).
+        // The standard tool of that number stays as it is: each tree has
+        // numbers of its own (2027-01-01).
         let n = s.cam.tool_library.tools.len();
         apply_edits(&mut s).unwrap();
         let lib = &s.cam.tool_library;
         assert_eq!(lib.tools.len(), n + 1);
         assert!(lib.find(a.number).unwrap().own);
-        let moved = lib.tools.iter().find(|t| t.name == a.name && !t.own).unwrap();
-        assert_eq!(LibraryTool { number: a.number, ..moved.clone() }, a);
+        assert_eq!(LibraryTool { number: a.number, ..lib.find(STANDARD_FROM + a.number).unwrap().clone() }, a);
         // No other tool does: neither standard nor own.
-        for from in [b.number, a.number] {
-            let other = s.cam.tool_library.tools.iter().find(|t| t.number != from && (from == b.number || t.own)).map_or(b.number, |t| t.number);
-            if from == a.number {
-                s.cam.tool_library.find_mut(other).unwrap().own = true;
-            }
+        s.cam.tool_library.copy_to_own(STANDARD_FROM + b.number).unwrap();
+        for own in [false, true] {
+            let mut of_tree = s.cam.tool_library.tools.iter().filter(|t| t.own == own).map(|t| t.number);
+            let (from, other) = (of_tree.next().unwrap(), of_tree.next().unwrap());
+            drop(of_tree);
             let before = s.cam.tool_library.tools.clone();
             s.tool_table.pick = before.iter().position(|t| t.number == from).unwrap();
             reload_editor(&mut s);
-            s.tool_table.edit_number = other.to_string();
+            s.tool_table.edit_number = shown_number(other).to_string();
             assert!(apply_edits(&mut s).is_err(), "T{from} → T{other}");
             assert_eq!(s.cam.tool_library.tools, before);
         }

@@ -186,6 +186,26 @@ impl AppState {
         Some(done)
     }
 
+    /// A project knows its tools by their numbers, and computing again takes
+    /// them from the tool table: says which numbers of the plan stand for
+    /// another tool there (or for none).
+    fn other_tools(&self, of_project: &[crate::cam::tool::CuttingToolSpec]) -> Option<String> {
+        let table = self.cam.tool_library.to_session_tools(self.cam.library_material);
+        let same = |a: &crate::cam::tool::CuttingToolSpec, b: &crate::cam::tool::CuttingToolSpec| {
+            let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+            a.kind == b.kind && near(a.diameter, b.diameter) && near(a.corner_radius, b.corner_radius) && a.flutes == b.flutes && near(a.flute_length, b.flute_length)
+                && near(a.tip_angle_deg.unwrap_or(0.0), b.tip_angle_deg.unwrap_or(0.0)) && near(a.tip_diameter, b.tip_diameter)
+        };
+        let used: std::collections::BTreeSet<_> = self.cam_engine.operations.iter().filter_map(|o| o.tool_id).collect();
+        let other: Vec<String> = used
+            .into_iter()
+            .filter_map(|id| of_project.iter().find(|t| t.id == id))
+            .filter(|t| t.kind != crate::cam::tool::ToolKind::PlasmaTorch && !table.iter().any(|l| l.id == t.id && same(l, t)))
+            .map(|t| format!("T{} ({})", t.id.0, t.name))
+            .collect();
+        (!other.is_empty()).then(|| t!("project.other_tools", list = other.join(", ")))
+    }
+
     /// Move the loaded model so its XY move since import is the stored one.
     fn put_model_at(&mut self, w: &WorkpiecePlacement) {
         let d = DVec2::new(w.offset_xy[0], w.offset_xy[1]) - self.cam_engine.workpiece_xy;
@@ -288,6 +308,9 @@ impl AppState {
                     self.status.push_str(&t!("project.setup_safety_kept", n = n));
                 }
                 if let Some(m) = self.follow_table() {
+                    self.status.push_str(&format!(" · {m}"));
+                }
+                if let Some(m) = self.other_tools(&project.tools) {
                     self.status.push_str(&format!(" · {m}"));
                 }
                 self.cam.record_loaded_origins(&self.cam_engine, &self.scene);
@@ -646,5 +669,20 @@ mod tests {
     fn relative_paths() {
         assert_eq!(relative_path(Path::new("/a/b/c.step"), Path::new("/a/b")), Some(PathBuf::from("c.step")));
         assert_eq!(relative_path(Path::new("/a/x/c.step"), Path::new("/a/b")), Some(PathBuf::from("../x/c.step")));
+    }
+
+    /// 2027-01-01: a tool number that means another tool in the table than in
+    /// the project is said.
+    #[test]
+    fn another_tool_under_the_same_number_is_said() {
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        let of_project = s.cam.tool_library.to_session_tools(s.cam.library_material);
+        let mut op = crate::cam::operations::defaults_for_kind(crate::scene::object_id::OperationId(7), crate::scene::object_id::FeatureId(1), crate::cam::OperationKind::PocketMilling);
+        op.tool_id = Some(crate::scene::object_id::ToolId(3));
+        s.cam_engine.operations.push(op);
+        assert_eq!(s.other_tools(&of_project), None);
+        s.cam.tool_library.copy_to_own(5).unwrap();
+        assert!(s.other_tools(&of_project).unwrap().contains("T3"));
     }
 }

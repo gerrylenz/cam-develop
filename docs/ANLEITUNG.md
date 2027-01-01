@@ -922,7 +922,10 @@ Arbeitsraum passen. Im NC-Programm steht dann ein Hinweis.
 Klicke im Reiter VORBEREITEN auf **Tabelle…**. Links stehen zwei Bäume:
 
 - **Standard** enthält die mitgelieferten und die importierten Werkzeuge.
-- **Eigene** enthält deine Werkzeuge.
+- **Eigene** enthält deine Werkzeuge. Nur mit ihnen plant das Programm.
+
+In beiden Bäumen beginnen die Nummern bei T1. Ins NC-Programm kommen nur die
+Nummern deiner eigenen Werkzeuge.
 
 Beide sind zuerst nach dem Werkstoff geordnet, für den das Werkzeug gedacht ist,
 und dann nach der Art. Werkzeuge für mehrere Werkstoffe stehen unter
@@ -943,8 +946,7 @@ So legst du deine Werkzeuge an:
 1. Wähle unter **Standard** deine Werkzeuge aus und klicke auf **Nach Eigene
    kopieren**. Mit **Hinzufügen** legst du ein ganz neues an.
 2. Prüfe Durchmesser, Schneidenlänge und Auskragung aus dem Halter.
-3. Trage deine T-Nummer ein. Sie steht so im NC-Programm. Hat ein
-   Standard-Werkzeug diese Nummer, bekommt es eine andere. Nummern von
+3. Trage deine T-Nummer ein. Sie steht so im NC-Programm. Nummern von
    Werkzeugen, die im Plan benutzt werden, lassen sich nicht ändern.
 4. Klicke auf **Speichern**. Die Tabelle liegt in
    `~/.config/cambene/cam_tools.json`.
@@ -954,11 +956,17 @@ erhalten. In die Datei kommt sie mit **Speichern**.
 
 Das Häkchen vor einem eigenen Werkzeug heißt **Vorhanden**. Der Auto-Plan nimmt
 nur eigene Werkzeuge mit Häkchen. Fehlt ein passendes, meldet er es. Solange
-**Eigene** leer ist, nimmt er alle Werkzeuge der Tabelle.
+**Eigene** leer ist, plant das Programm mit den Standard-Werkzeugen. Legst du
+dann dein erstes eigenes an, kommen die Werkzeuge des vorhandenen Plans mit
+ihren Nummern dazu.
 
 Wählst du eine Bearbeitung selbst, nimmt das Programm zuerst ein vorhandenes
-eigenes Werkzeug und sonst eines aus **Standard**. Im Fenster der Operation
-kannst du jedes Werkzeug wählen.
+eigenes Werkzeug und sonst ein anderes eigenes. Im Fenster der Operation
+kannst du jedes eigene Werkzeug wählen. Wählst du dort über die Tabelle eines
+aus **Standard**, kopiert das Programm es nach **Eigene**.
+
+Steht beim Laden eines Projekts unter einer T-Nummer ein anderes Werkzeug in
+deiner Tabelle, meldet das die Statuszeile.
 
 Mit dem Import übernimmst du Werkzeuge aus einer Fusion-360-Bibliothek. Der
 Dialog öffnet den Ordner `tools` des Datenordners.

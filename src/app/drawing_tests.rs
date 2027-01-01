@@ -1989,8 +1989,8 @@ fn the_laser_engraves_round_a_tube_and_a_shaft() {
 }
 
 /// 2026-12-31: with own tools the auto plan takes those ticked as there and no
-/// others; an operation asked for by hand still gets a standard tool when no
-/// own one does it.
+/// others; an operation asked for by hand gets any own one, never one of the
+/// standard table (2027-01-01).
 #[test]
 fn the_auto_plan_takes_own_tools_that_are_there() {
     let dir = tempfile::tempdir().unwrap();
@@ -2003,8 +2003,13 @@ fn the_auto_plan_takes_own_tools_that_are_there() {
     let before = used(&s);
     assert!(!before.is_empty(), "no own tool: the whole table, {}", s.status);
 
-    let all: Vec<u32> = s.cam.tool_library.tools.iter().filter(|t| t.kind == crate::cam::tool::ToolKind::EndMill).map(|t| t.number).collect();
-    let own: Vec<u32> = all.iter().map(|n| s.cam.tool_library.copy_to_own(*n).unwrap()).collect();
+    // The standard ones get other numbers inside with the first own one.
+    let all: Vec<String> = s.cam.tool_library.tools.iter().filter(|t| t.kind == crate::cam::tool::ToolKind::EndMill).map(|t| t.name.clone()).collect();
+    let mut own: Vec<u32> = Vec::new();
+    for name in &all {
+        let n = s.cam.tool_library.tools.iter().find(|t| !t.own && t.name == *name).unwrap().number;
+        own.push(s.cam.tool_library.copy_to_own(n).unwrap());
+    }
     plan(&mut s);
     assert!(!used(&s).is_empty() && used(&s).iter().all(|n| own.contains(n)), "{:?} of {own:?}: {}", used(&s), s.status);
     // The one it took is not there: another own one, or none.
@@ -2020,11 +2025,11 @@ fn the_auto_plan_takes_own_tools_that_are_there() {
     run(&mut s, "plan.auto");
     assert_eq!(used(&s), was);
     assert!(s.status.contains("Eigene"), "{}", s.status);
-    // By hand: a standard tool, as before.
+    // By hand: an own tool, also one not ticked.
     let f = s.cam_engine.operations[0].clone();
     s.cam_engine.operations.clear();
     s.cam_engine.operation_order.clear();
     let new = commands::plan_strategy_for(&mut s, f.kind, &[f.feature_id]);
     assert_eq!(new.len(), 1, "{}", s.status);
-    assert!(used(&s).iter().all(|n| !own.contains(n)));
+    assert!(!used(&s).is_empty() && used(&s).iter().all(|n| own.contains(n)), "{:?}", used(&s));
 }

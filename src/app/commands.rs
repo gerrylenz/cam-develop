@@ -1876,8 +1876,8 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
 /// Plans `kind` for `marked` as the strategy tile does (replacing their
 /// operations by its rules). Returns the ids of the new operations.
 /// Tools for an operation asked for by hand, in turn: the own ones at hand
-/// (with those the plan has already), then the whole table — what is chosen by
-/// hand is not refused for want of an own tool.
+/// (with those the plan has already), then every own one. The standard table only
+/// serves while there is no own tool.
 fn tool_pools(s: &AppState) -> Vec<Vec<crate::cam::tool::CuttingToolSpec>> {
     let all: Vec<_> = s.cam.tools.values().cloned().collect();
     let mut own = s.cam.tools_at_hand();

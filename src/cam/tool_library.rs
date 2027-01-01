@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 /// One tool per T number 1–199.
 pub const MAX_TOOLS: usize = MAX_TOOL_NUMBER as usize;
 pub const MAX_TOOL_NUMBER: u32 = 199;
+/// Standard tools stand from this number on once there is a tool of one's
+/// own: both trees then count from T1 without meeting ([`shown_number`]).
+pub const STANDARD_FROM: u32 = 1000;
 /// Said once at the start: the tool table could not be read.
 static LOAD_NOTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// The unreadable tool table could not be kept aside: never overwritten.
@@ -1084,8 +1087,14 @@ impl LibraryTool {
             .unwrap_or(ToolWork::Any)
     }
 
+    /// Of the catalog „Standard“, which the plan leaves alone (the torch,
+    /// though not an own tool, is the machine's).
+    pub fn of_catalog(&self) -> bool {
+        !self.own && self.kind != ToolKind::PlasmaTorch
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        validate_number(self.number)?;
+        validate_number(if self.of_catalog() { shown_number(self.number) } else { self.number })?;
         if self.name.trim().is_empty() || self.name.len() > 128 {
             return Err(t!("tool_library.name_length").into());
         }
@@ -1258,9 +1267,6 @@ impl ToolLibrary {
 
     pub fn upsert(&mut self, tool: LibraryTool) -> Result<(), String> {
         tool.validate()?;
-        if self.tools.len() >= MAX_TOOLS && self.find(tool.number).is_none() {
-            return Err(t!("tool_library.max_tools", n = MAX_TOOLS));
-        }
         match self.find_mut(tool.number) {
             Some(slot) => *slot = tool,
             None => self.tools.push(tool),
@@ -1515,8 +1521,12 @@ impl ToolLibrary {
     }
 
     pub fn to_session_tools(&self, material: Material) -> Vec<CuttingToolSpec> {
+        // 2027-01-01 (the user): the plan never takes from the standard table,
+        // only own tools. Without any (a new installation) there is only it.
+        let own = self.has_own();
         self.tools
             .iter()
+            .filter(|t| !own || !t.of_catalog())
             .map(|t| {
                 let cuts = self.derive_cuts(t, material);
                 let mut spec = t.to_cutting_spec(&cuts);
@@ -1551,12 +1561,10 @@ impl ToolLibrary {
                 t.helix_angle_deg = 30.0;
             }
         }
+        self.part_trees();
         self.tools.retain(|t| t.validate().is_ok());
         self.tools.sort_by_key(|t| t.number);
         self.tools.dedup_by_key(|t| t.number);
-        if self.tools.len() > MAX_TOOLS {
-            self.tools.truncate(MAX_TOOLS);
-        }
         if self.tools.is_empty() {
             self.tools = default_catalog();
         }
@@ -1594,7 +1602,10 @@ impl ToolLibrary {
         if let Some(path) = tools_path() {
             if path.is_file() {
                 match Self::load_from_path(&path) {
-                    Ok(lib) => return lib,
+                    Ok(mut lib) => {
+                        lib.tidy_user_file(&path);
+                        return lib;
+                    }
                     // Tests never touch the user's files.
                     Err(_) if cfg!(test) => return Self::default(),
                     Err(e) => {
@@ -1629,6 +1640,46 @@ impl ToolLibrary {
         let lib = Self::new_installation();
         let _ = lib.save_user_file();
         lib
+    }
+
+    /// Standard tools that are in the table once more, alike in all but their
+    /// T number: only the one with the lowest number stays. Own tools stay,
+    /// also those copied from a standard one. Returns how many went.
+    pub fn drop_standard_doubles(&mut self) -> usize {
+        let before = self.tools.len();
+        self.tools.sort_by_key(|t| t.number);
+        let mut kept: Vec<LibraryTool> = Vec::with_capacity(before);
+        for t in std::mem::take(&mut self.tools) {
+            let alike = |k: &LibraryTool| LibraryTool { number: t.number, ..k.clone() } == t;
+            if t.own || !kept.iter().any(alike) {
+                kept.push(t);
+            }
+        }
+        self.tools = kept;
+        before - self.tools.len()
+    }
+
+    /// 2027-01-01: tables filled by earlier versions held standard tools
+    /// twice. The table as it was is kept beside it (`.with-doubles`); where
+    /// that is not possible the table stays as it is.
+    fn tidy_user_file(&mut self, path: &Path) {
+        let mut tidy = self.clone();
+        let n = tidy.drop_standard_doubles();
+        if n == 0 || cfg!(test) {
+            return;
+        }
+        let keep = path.with_extension("json.with-doubles");
+        if let Err(e) = fs::copy(path, &keep) {
+            eprintln!("cam-develop: {}: {e}", keep.display());
+            return;
+        }
+        *self = tidy;
+        if let Err(e) = self.save_user_file() {
+            eprintln!("cam-develop: {e}");
+        }
+        if let Ok(mut note) = LOAD_NOTE.lock() {
+            *note = Some(t!("tool_library.doubles_dropped", n = n, keep = keep.display()));
+        }
     }
 
     /// The table of a new installation: the standard table when it is in the
@@ -1708,15 +1759,71 @@ impl ToolLibrary {
         };
         // An own copy of it does not count.
         if let Some(t) = self.tools.iter().filter(|t| !t.own).find(|t| same(t)) {
-            return Some(t!("tool_library.already_present", number = t.number));
+            return Some(t!("tool_library.already_present", number = shown_number(t.number)));
         }
         let mut probe = tool.clone();
         probe.number = 1;
         probe.validate().err()
     }
 
+    /// Free numbers of the tree „Standard“, which imports go to.
     pub fn free_slots(&self) -> usize {
-        MAX_TOOLS.saturating_sub(self.tools.len())
+        let parted = self.has_own();
+        MAX_TOOLS.saturating_sub(self.tools.iter().filter(|t| !parted || t.of_catalog()).count())
+    }
+
+    pub fn has_own(&self) -> bool {
+        self.tools.iter().any(|t| t.own)
+    }
+
+    /// With a tool of one's own the two trees count each for itself: the
+    /// standard tools go to numbers from [`STANDARD_FROM`] on. Where they had
+    /// made room for own ones (all of them from T101 on, say) they move down
+    /// by whole tens to begin at the first ten again.
+    fn part_trees(&mut self) {
+        if !self.has_own() {
+            return;
+        }
+        let lowest = self.tools.iter().filter(|t| t.of_catalog()).map(|t| t.number).min().unwrap_or(0);
+        let parted = self.tools.iter().any(|t| t.of_catalog() && t.number > STANDARD_FROM);
+        let down = if parted { 0 } else { lowest.saturating_sub(1) / 10 * 10 };
+        self.tools.iter_mut().filter(|t| t.of_catalog() && t.number <= STANDARD_FROM).for_each(|t| t.number = t.number - down + STANDARD_FROM);
+        self.tools.sort_by_key(|t| t.number);
+    }
+
+    /// Makes the standard tools `numbers` (those of a plan) own ones under
+    /// the same numbers, so that the plan keeps its tools when the first own
+    /// tool comes. Nothing once there is an own one.
+    pub fn adopt(&mut self, numbers: &[u32]) -> usize {
+        if self.has_own() {
+            return 0;
+        }
+        let taken: Vec<LibraryTool> = self.tools.iter().filter(|t| t.of_catalog() && numbers.contains(&t.number)).map(|t| LibraryTool { own: true, available: true, ..t.clone() }).collect();
+        let n = taken.len();
+        if n > 0 {
+            self.tools.iter_mut().filter(|t| t.of_catalog()).for_each(|t| t.number += STANDARD_FROM);
+            self.tools.extend(taken);
+            self.tools.sort_by_key(|t| t.number);
+        }
+        n
+    }
+
+    /// The own tool that was copied from standard tool `t`.
+    pub fn own_twin(&self, t: &LibraryTool) -> Option<&LibraryTool> {
+        self.tools.iter().find(|o| o.own && o.name == t.name && o.product_id == t.product_id && o.kind == t.kind && o.diameter == t.diameter)
+    }
+
+    /// Number for a new own tool: after the last one of its kind and work
+    /// material, a new group from the next ten on; else the first free one.
+    /// The first own tool is T1. `kept`: numbers not to use.
+    pub fn free_own(&self, kind: ToolKind, engraving: bool, work: ToolWork, kept: &[u32]) -> Option<u32> {
+        let parted = self.has_own();
+        let free = |n: &u32| (1..=MAX_TOOL_NUMBER).contains(n) && !kept.contains(n) && !self.tools.iter().any(|t| t.number == *n && (parted || !t.of_catalog()));
+        let last = |f: &dyn Fn(&LibraryTool) -> bool| self.tools.iter().filter(|t| t.own && f(t)).map(|t| t.number).max();
+        let like = |t: &LibraryTool| t.kind == kind && t.is_engraving_point() == engraving;
+        let after = last(&|t| like(t) && t.work_material() == work).or_else(|| last(&like)).map(|n| n + 1);
+        let group = last(&|_| true).map_or(1, |n| n.div_ceil(10) * 10 + 1);
+        after.filter(free).or(Some(group).filter(free)).or_else(|| (1..=MAX_TOOL_NUMBER).find(free))
     }
 
     /// Adds `tools` under free numbers; never replaces a tool. Everything not
@@ -1724,13 +1831,17 @@ impl ToolLibrary {
     pub fn import_tools(&mut self, tools: &[LibraryTool]) -> ImportReport {
         let mut report = ImportReport::default();
         for tool in tools {
-            let mut tool = tool.clone();
+            let mut tool = LibraryTool { own: false, available: true, ..tool.clone() };
             let refused = self.import_conflict(&tool).or_else(|| {
                 if self.free_slots() == 0 {
                     return Some(t!("tool_library.library_full", n = MAX_TOOLS));
                 }
-                if self.find(tool.number).is_some() || validate_number(tool.number).is_err() {
-                    match free_number(&self.tools, tool.kind) {
+                tool.number = shown_number(tool.number);
+                let base = if self.has_own() { STANDARD_FROM } else { 0 };
+                if self.find(base + tool.number).is_none() && validate_number(tool.number).is_ok() {
+                    tool.number += base;
+                } else {
+                    match free_number(&self.tools, tool.kind, base) {
                         Some(n) => tool.number = n,
                         None => return Some(t!("tool_library.no_free_number").into()),
                     }
@@ -1761,45 +1872,37 @@ impl ToolLibrary {
         if tool.kind == ToolKind::PlasmaTorch {
             return Err(t!("tool_table.torch_not_copied").into());
         }
-        if self.free_slots() == 0 {
-            return Err(t!("tool_library.library_full", n = MAX_TOOLS));
-        }
-        tool.number = free_number(&self.tools, tool.kind).ok_or_else(|| t!("tool_library.no_free_number").to_string())?;
         (tool.own, tool.available) = (true, true);
+        tool.number = self.free_own(tool.kind, tool.is_engraving_point(), tool.work_material(), &[]).ok_or_else(|| t!("tool_library.no_free_number").to_string())?;
         let n = tool.number;
-        self.upsert(tool)?;
+        self.put(tool, None)?;
         Ok(n)
     }
 
     /// Puts `tool` into the table in place of number `was` (`None`: a new
-    /// one). An own tool takes its number from a standard one, which moves to
-    /// a free number (returned: from → to); never from another own tool.
-    pub fn put(&mut self, tool: LibraryTool, was: Option<u32>) -> Result<Option<(u32, u32)>, String> {
+    /// one). Never in place of another tool of its tree.
+    pub fn put(&mut self, tool: LibraryTool, was: Option<u32>) -> Result<(), String> {
         tool.validate()?;
         let n = tool.number;
         let mut next = self.clone();
+        if tool.own && !next.has_own() {
+            next.tools.iter_mut().filter(|t| t.of_catalog()).for_each(|t| t.number += STANDARD_FROM);
+        }
         if let Some(w) = was.filter(|w| *w != n) {
             next.tools.retain(|t| t.number != w);
         }
-        let mut moved = None;
-        if was != Some(n) && let Some(there) = next.find(n).cloned() {
-            if !tool.own || there.own || there.kind == ToolKind::PlasmaTorch {
-                return Err(t!("tool_table.number_taken", n = n));
-            }
-            let to = free_number(&next.tools, there.kind).ok_or_else(|| t!("tool_library.no_free_number").to_string())?;
-            if let Some(t) = next.find_mut(n) {
-                t.number = to;
-            }
-            moved = Some((n, to));
+        if was != Some(n) && next.find(n).is_some() {
+            return Err(t!("tool_table.number_taken", n = shown_number(n)));
         }
         next.upsert(tool)?;
         *self = next;
-        Ok(moved)
+        Ok(())
     }
+}
 
-    pub fn next_free_for_kind(&self, kind: ToolKind) -> u32 {
-        next_free_in_block(&self.tools, kind)
-    }
+/// The T number as the user reads it: both trees count from T1.
+pub fn shown_number(number: u32) -> u32 {
+    if number > STANDARD_FROM { number - STANDARD_FROM } else { number }
 }
 
 pub fn validate_number(number: u32) -> Result<(), String> {
@@ -1816,16 +1919,14 @@ pub fn validate_diameter(diameter: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// Free number: in the block of `kind`, else anywhere.
-fn free_number(tools: &[LibraryTool], kind: ToolKind) -> Option<u32> {
+/// Free number of a standard tool: in the block of `kind`, else anywhere,
+/// `base` above the one shown.
+fn free_number(tools: &[LibraryTool], kind: ToolKind, base: u32) -> Option<u32> {
     let (lo, hi) = kind.number_block();
-    (lo..=hi)
+    (lo..=hi.min(MAX_TOOL_NUMBER))
         .chain(1..=MAX_TOOL_NUMBER)
+        .map(|n| base + n)
         .find(|n| tools.iter().all(|t| t.number != *n))
-}
-
-fn next_free_in_block(tools: &[LibraryTool], kind: ToolKind) -> u32 {
-    free_number(tools, kind).unwrap_or(199)
 }
 
 /// Result of [`ToolLibrary::import_tools`].
@@ -2679,6 +2780,48 @@ mod tests {
         let mut lib = ToolLibrary::default();
         assert!(lib.take_standard(&bad).is_err());
         assert!(lib.is_built_in());
+    }
+
+    /// 2027-01-01: a standard tool stands in the table once; own copies and
+    /// tools that differ in anything but the number stay.
+    #[test]
+    fn standard_tools_stand_in_the_table_once() {
+        let mut lib = ToolLibrary::default();
+        assert_eq!(lib.drop_standard_doubles(), 0);
+        let first = lib.tools[0].clone();
+        let known = lib.tools.len();
+        lib.tools.push(LibraryTool { number: 150, ..first.clone() });
+        lib.tools.push(LibraryTool { number: 151, own: true, ..first.clone() });
+        lib.tools.push(LibraryTool { number: 152, own: true, ..first.clone() });
+        lib.tools.push(LibraryTool { number: 153, flute_length: first.flute_length + 1.0, ..first.clone() });
+        assert_eq!(lib.drop_standard_doubles(), 1);
+        assert_eq!(lib.tools.len(), known + 3);
+        assert!(lib.find(first.number).is_some() && lib.find(150).is_none());
+        // The table that comes with the program has none.
+        let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("appdata/standard/cam_tools.json");
+        assert_eq!(ToolLibrary::load_from_path(&std).unwrap().drop_standard_doubles(), 0);
+    }
+
+    /// 2027-01-01: both trees begin at T1, also in a table where the standard
+    /// tools stood above the own ones; reading it again changes nothing.
+    #[test]
+    fn both_trees_begin_at_one() {
+        let made = ToolLibrary::default().tools;
+        let known = made.len();
+        let mut lib = ToolLibrary { tools: made.iter().filter(|t| t.of_catalog()).take(3).enumerate().map(|(i, t)| LibraryTool { number: 101 + 10 * i as u32, ..t.clone() }).collect(), ..ToolLibrary::default() };
+        lib.tools.push(LibraryTool { number: 1, own: true, ..made[0].clone() });
+        lib.tools.extend(made.iter().find(|t| t.kind == ToolKind::PlasmaTorch).map(|t| LibraryTool { number: 199, ..t.clone() }));
+        assert!(known > 3);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.json");
+        for _ in 0..2 {
+            lib.save_to_path(&path).unwrap();
+            lib = ToolLibrary::load_from_path(&path).unwrap();
+            let shown: Vec<u32> = lib.tools.iter().filter(|t| t.of_catalog()).map(|t| shown_number(t.number)).collect();
+            assert_eq!(shown, [1, 11, 21]);
+            assert!(lib.find(1).is_some_and(|t| t.own));
+            assert!(lib.tools.iter().filter(|t| t.kind == ToolKind::PlasmaTorch).all(|t| t.number == 199));
+        }
     }
 
     #[test]

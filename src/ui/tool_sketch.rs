@@ -23,6 +23,8 @@ pub struct ToolSketch {
     pub engraving: bool,
     /// Its flat tip.
     pub tip_dia: f64,
+    /// Centre drill: length of the thin pilot before the 60° cone.
+    pub pilot_len: f64,
 }
 
 impl ToolSketch {
@@ -43,6 +45,7 @@ impl ToolSketch {
             stickout: Some(stickout),
             engraving: false,
             tip_dia: 0.0,
+            pilot_len: 0.0,
         };
         let neck = |mut t: ToolSketch| {
             t.shoulder_len = 30.0;
@@ -57,7 +60,8 @@ impl ToolSketch {
             ToolKind::ChamferMill => ToolSketch { tip_deg: 90.0, ..base(12.0, 6.0, 50.0, 8.0, 32.0) },
             ToolKind::TaperMill => ToolSketch { tip_deg: 20.0, ..base(6.0, 20.0, 55.0, 8.0, 38.0) },
             ToolKind::Drill => ToolSketch { tip_deg: 118.0, ..base(8.0, 40.0, 75.0, 8.0, 52.0) },
-            ToolKind::CenterDrill => ToolSketch { tip_deg: 90.0, ..base(6.0, 4.0, 40.0, 10.0, 24.0) },
+            // DIN 333 form A, Ø3.15 on a shank of Ø8.
+            ToolKind::CenterDrill => ToolSketch { tip_deg: 118.0, pilot_len: 3.9, ..base(3.15, 14.0, 40.0, 8.0, 24.0) },
             ToolKind::ThreadMill => neck(base(4.8, 2.0, 58.0, 6.0, 40.0)),
             ToolKind::Reamer => base(10.0, 40.0, 100.0, 10.0, 60.0),
             // DIN 371 M8: thread part 20 mm, overall 90 mm.
@@ -90,6 +94,7 @@ impl ToolSketch {
             stickout: Some(cone + 20.0),
             engraving: true,
             tip_dia: tip,
+            pilot_len: 0.0,
         }
     }
 
@@ -125,6 +130,21 @@ impl ToolSketch {
         .min(self.flute_len.max(0.1))
     }
 
+    /// Centre drill: where its 60° cone reaches the shank.
+    fn cone_end(&self) -> f64 {
+        self.pilot_len + (self.shank_r() - self.r()).max(0.0) / 30f64.to_radians().tan()
+    }
+
+    /// Centre drill: radius at height `y`.
+    fn centre_r(&self, y: f64) -> f64 {
+        let (r, th) = (self.r(), self.tip_height());
+        if y < th {
+            r * y / th
+        } else {
+            (r + (y - self.pilot_len).max(0.0) * 30f64.to_radians().tan()).min(self.shank_r())
+        }
+    }
+
     /// Half profile (radius, height above the tip), from the tip centre up
     /// to the end of the shank. Heights never decrease.
     pub fn profile(&self) -> Vec<(f64, f64)> {
@@ -150,6 +170,11 @@ impl ToolSketch {
                 p.push((r, th));
             }
             _ => p.push((r, 0.0)),
+        }
+        if self.pilot_len > 0.0 {
+            let rs = self.shank_r();
+            p.extend([(r, self.pilot_len), (rs, self.cone_end()), (rs, l1), (0.0, l1)]);
+            return p;
         }
         p.push((r, l2));
         let mut cur_r = r;
@@ -211,7 +236,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
     // Body as stacked trapezoids (the outline is not convex).
     for w in prof.windows(2) {
         let ((r0, y0), (r1, y1)) = (w[0], w[1]);
-        if (y1 - y0).abs() < 1e-9 && (r1 - r0).abs() < 1e-9 {
+        if (y1 - y0).abs() < 1e-9 {
             continue;
         }
         let pts = vec![at(-r0, y0), at(r0, y0), at(r1, y1), at(-r1, y1)];
@@ -225,7 +250,7 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
     let rise = 2.0 * r * helix.to_radians().tan();
     let pitch = (l2 / 6.0).clamp(r * 0.6, r * 2.5).max(0.2);
     let mut y = th - rise;
-    while y < l2 && !g.engraving {
+    while y < l2 && !g.engraving && g.pilot_len <= 0.0 {
         // Segment from (-r, y) to (r, y + rise), clipped to [th, l2].
         let (ya, yb) = (y.max(th), (y + rise).min(l2));
         if yb > ya {
@@ -234,6 +259,36 @@ pub fn show(ui: &mut egui::Ui, t: &ToolSketch) {
             painter.line_segment([at(xa, ya), at(xb, yb)], Stroke::new(2.0_f32, flute));
         }
         y += pitch;
+    }
+    // Centre drill: its two wide grooves wind from the point over the cone
+    // and run out round in the shank.
+    if g.pilot_len > 0.0 {
+        let out = l2 - g.cone_end();
+        for turn in [-1.15_f64, -1.15 - std::f64::consts::PI] {
+            let edge = |y: f64| {
+                let a = turn + y * 0.16;
+                let left = ((l2 - y) / out).clamp(0.0, 1.0);
+                let w = 1.25 * (1.0 - (1.0 - left).powi(2)).sqrt();
+                let x = |a: f64| g.centre_r(y) * a.clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2).sin();
+                (at(x(a + 1.25 - w), y), at(x(a + 1.25), y))
+            };
+            let steps: Vec<(Pos2, Pos2)> = (0..=56).map(|i| edge(l2 * i as f64 / 56.0)).collect();
+            // One mesh: single slices would show their soft edges as stripes.
+            let mut groove = egui::Mesh::default();
+            for (i, e) in steps.iter().enumerate() {
+                groove.colored_vertex(e.0, flute);
+                groove.colored_vertex(e.1, flute);
+                if i > 0 {
+                    let k = 2 * i as u32;
+                    groove.add_triangle(k - 2, k - 1, k);
+                    groove.add_triangle(k - 1, k + 1, k);
+                }
+            }
+            painter.add(egui::Shape::mesh(groove));
+            let seen: Vec<&(Pos2, Pos2)> = steps.iter().filter(|e| e.1.x - e.0.x > 0.05).collect();
+            painter.add(egui::Shape::line(seen.iter().map(|e| e.0).collect(), Stroke::new(1.0_f32, outline)));
+            painter.add(egui::Shape::line(seen.iter().map(|e| e.1).collect(), Stroke::new(1.0_f32, outline)));
+        }
     }
     // Engraving point: the flat along its middle, running out in the shank.
     if g.engraving {
@@ -394,8 +449,22 @@ mod tests {
             stickout: Some(35.0),
             engraving: false,
             tip_dia: 0.0,
+            pilot_len: 0.0,
         }
     }
+
+    /// 2027-01-01 (the user's photo): a centre drill is a thin pilot with a
+    /// drill point, then a 60° cone up to the thicker shank.
+    #[test]
+    fn a_centre_drill_has_a_pilot_and_a_cone() {
+        let t = ToolSketch::template(ToolKind::CenterDrill);
+        let p = t.profile();
+        let (foot, top) = (p[2], p[3]);
+        assert_eq!((p[1].0, foot), (1.575, (1.575, 3.9)), "{p:?}");
+        assert!(p[1].1 < foot.1 && top.0 == 4.0 && top.1 < t.flute_len, "{p:?}");
+        assert!((2.0 * ((top.0 - foot.0) / (top.1 - foot.1)).atan().to_degrees() - 60.0).abs() < 1e-9, "{p:?}");
+    }
+
 
     /// The profile climbs from the tip to l1 and passes the flute end,
     /// the neck and the shank at their diameters.

@@ -89,8 +89,8 @@ are checked automatically.
   turned to them. Click an edge of a window and clear it or cut it out along
   its edge.
 - **Your own tools and materials:** the tool table keeps yours apart from the
-  standard ones, and the Auto-Plan takes only those you have ticked as
-  available. Work materials with your own cutting values can be added.
+  standard ones. Plans use only your own tools, and the Auto-Plan only those
+  you have ticked as available. Work materials with your own cutting values can be added.
 - **Tool length sensor (LinuxCNC):** when tools are changed by hand, the
   program can measure each one on a fixed sensor.
 - **Engraving:** exactly along the lines and as deep as the operation says.
