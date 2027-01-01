@@ -489,6 +489,7 @@ impl CamSession {
                         && !crate::i18n::starts_with_key(n, OPEN_COUNTERSINK_NOTE)
                         && !crate::i18n::starts_with_key(n, OPEN_STEP_NOTE)
                         && !crate::i18n::starts_with_key(n, FREE_PART_NOTE)
+                        && !crate::i18n::starts_with_key(n, FREE_PIECE_NOTE)
                         && !crate::i18n::starts_with_key(n, CHAMFER_NOT_FREE_NOTE)
                 });
         }
@@ -551,6 +552,19 @@ impl CamSession {
         for id in free {
             if let Some(op) = engine.operation_mut(id) {
                 op.strategy_notes.push(t!("session.free_part_no_tabs", note = crate::i18n::tr(FREE_PART_NOTE)));
+            }
+        }
+        // A window cut out of a tube without tabs: its piece comes loose.
+        let loose: Vec<_> = engine
+            .operations
+            .iter()
+            .filter(|o| o.kind == crate::cam::operations::OperationKind::ContourMilling && o.tabs.is_none() && o.toolpath_id.is_some())
+            .filter(|o| engine.feature(o.feature_id).is_some_and(|f| f.is_tube_window()))
+            .map(|o| o.id)
+            .collect();
+        for id in loose {
+            if let Some(op) = engine.operation_mut(id) {
+                op.strategy_notes.push(t!("session.free_piece").into());
             }
         }
         for (id, note) in notes {

@@ -235,6 +235,13 @@ impl Default for HoldingTabs {
     }
 }
 
+impl HoldingTabs {
+    /// For a window in a tube: two that are quickly broken out of a thin wall.
+    pub fn of_tube_window() -> Self {
+        Self { count: 2, width: 2.0, height: 0.5 }
+    }
+}
+
 /// Direction of the rows of a 3D finishing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct RowDirection {

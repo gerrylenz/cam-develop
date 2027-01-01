@@ -1748,7 +1748,10 @@ kein Reststück ab.
   ein Drittel so breit ist wie das Fenster.
 - Von Hand geht es auch: Klicke auf eine Kante des Fensters, außen oder innen.
   Das Programm markiert den ganzen Rand. **Tasche** räumt das Fenster aus.
-  **Kontur** gibt es für Fenster nicht.
+  **Kontur** schneidet es nur innen am Rand aus. Das geht schneller, das
+  ausgeschnittene Stück fällt aber am Ende ins Rohr. Soll es hängen bleiben,
+  setze in der Operation auf der Seite **Durchgänge** die **Haltestege** und brich es danach
+  heraus.
 - Die Wand ist gewölbt. Der Fräser fährt deshalb in jeder Tiefe nur dort, wo
   die Wand noch steht.
 - Löcher werden immer von außen gemacht und gehen ganz durch die gewölbte Wand.

@@ -351,6 +351,7 @@ impl CamSession {
                     && !crate::i18n::starts_with_key(n, NOTHING_TO_CUT_NOTE)
                     && !crate::i18n::starts_with_key(n, UNDERSIZED_NOTE)
                     && !crate::i18n::starts_with_key(n, FREE_PART_NOTE)
+                    && !crate::i18n::starts_with_key(n, FREE_PIECE_NOTE)
                     && !crate::i18n::starts_with_key(n, OPEN_COUNTERSINK_NOTE)
                     && !crate::i18n::starts_with_key(n, OPEN_STEP_NOTE)
                     && !crate::i18n::starts_with_key(n, BORE_FINISH_NOTE)
@@ -708,7 +709,7 @@ impl CamSession {
             // their outline (accepted 2026-12-05): the cumulative material of
             // the guard, its highest point (M36 — no layer more than ap).
             let job_lowered;
-            let sloped = engine.feature(job.feature.feature_id).is_some_and(|f| f.stable_key.starts_with(crate::cam::tube_window::KEY));
+            let sloped = engine.feature(job.feature.feature_id).is_some_and(|f| f.is_tube_window());
             let job = match guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame, sloped)) {
                 Some(s) => {
                     let mut j = job.clone();

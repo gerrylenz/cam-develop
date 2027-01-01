@@ -1118,9 +1118,17 @@ fn strategy_choices(
     op: &crate::cam::operations::CamOperation,
     stored: crate::cam::OperationKind,
 ) -> Vec<crate::cam::OperationKind> {
-    let feature = state.cam_engine.feature(op.feature_id).map(|f| f.kind);
+    use crate::cam::planning::automatic_planner as ap;
+    let feature = state.cam_engine.feature(op.feature_id);
     let mut kinds = match feature {
-        Some(k) if !op.roughs_whole_part() => crate::cam::planning::automatic_planner::switchable_kinds(k),
+        Some(f) if !op.roughs_whole_part() => {
+            let mut kinds = ap::switchable_kinds(f.kind);
+            let contour = crate::cam::OperationKind::ContourMilling;
+            if !kinds.contains(&contour) && ap::scoped_base_kind_of(f, contour).is_ok() {
+                kinds.push(contour);
+            }
+            kinds
+        }
         _ => Vec::new(),
     };
     if !kinds.contains(&stored) {
@@ -1635,7 +1643,8 @@ fn page_content(
                         )
                         .changed()
                     {
-                        op.tabs = on.then(Default::default);
+                        let window = state.cam_engine.feature(op.feature_id).is_some_and(|f| f.is_tube_window());
+                        op.tabs = on.then(|| if window { crate::cam::operations::HoldingTabs::of_tube_window() } else { Default::default() });
                     }
                     if let Some(t) = op.tabs.as_mut() {
                         ui.horizontal(|ui| {

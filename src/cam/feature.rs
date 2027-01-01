@@ -380,6 +380,11 @@ pub struct ChamferGeom {
 }
 
 impl CamFeature {
+    /// A window in the wall of a round tube ([`crate::cam::tube_window`]).
+    pub fn is_tube_window(&self) -> bool {
+        self.stable_key.starts_with(crate::cam::tube_window::KEY)
+    }
+
     /// The outer contour of the part: recognised („Außenkontur …“) or a
     /// chain selected on the part's walls (rest contours are manual too, but
     /// have no faces: outside them is part).

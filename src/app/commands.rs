@@ -1427,7 +1427,7 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     // (A window beside the middle was a pocket with the bore as a wall.)
     let around: Vec<_> = wall.rims.iter().chain(&wall.bore).copied().collect();
     job.leave_out(|f| f.kind != crate::cam::FeatureKind::Hole && all_of(f, &around));
-    job.leave_out(|f| f.stable_key.starts_with(crate::cam::tube_window::KEY));
+    job.leave_out(|f| f.is_tube_window());
     // A later clamping (2026-12-23): what the clampings before finished is
     // not planned again, what they milled and left stock on is planned as
     // a rest with smaller tools, nothing the spindle cannot reach as the

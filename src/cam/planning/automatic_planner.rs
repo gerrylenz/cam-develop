@@ -136,6 +136,20 @@ pub fn scoped_base_kind(
     })
 }
 
+/// [`scoped_base_kind`] of one feature: a window in a round tube is cleared
+/// or cut out along its edge.
+pub fn scoped_base_kind_of(feat: &CamFeature, strategy: OperationKind) -> Result<OperationKind, String> {
+    if feat.is_tube_window() && strategy == OperationKind::ContourMilling {
+        return Ok(strategy);
+    }
+    scoped_base_kind(feat.kind, strategy)
+}
+
+/// A contour inside its outline: an opening, a window in a round tube.
+fn cuts_inside(feat: &CamFeature, kind: OperationKind) -> bool {
+    kind == OperationKind::ContourMilling && (feat.inner_contour || feat.is_tube_window())
+}
+
 /// Strategies a feature of `feature_kind` can be planned with, as its tile
 /// would plan them (operation window: switching an operation's strategy).
 pub fn switchable_kinds(feature_kind: FeatureKind) -> Vec<OperationKind> {
@@ -1766,7 +1780,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         // M55: scoped plan — only the marked features, strategy must fit.
         let scoped_kind = match input.scope {
             Some(sc) if !sc.features.contains(&feat.id) => continue,
-            Some(sc) => match scoped_base_kind(feat.kind, sc.strategy) {
+            Some(sc) => match scoped_base_kind_of(feat, sc.strategy) {
                 Ok(k) => Some(k),
                 Err(reason) => {
                     findings.push(crate::cam::machine_kinematics::MachineFinding {
@@ -2085,9 +2099,11 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         // Island-aware facing: Ø must fit the ring outside the boss keep-out.
         let max_d = if kind == OperationKind::FaceMilling {
             max_facing_tool_diameter(feat, cut_approach, input.features, brep_of(brep_map, feat))
-        } else if kind == OperationKind::ContourMilling && feat.inner_contour {
-            // Inside an opening: the cutter must fit its narrowest width.
-            Some(inner_contour_max_tool_d(feat))
+        } else if cuts_inside(feat, kind) {
+            // Inside an opening: the cutter must fit its narrowest width. A
+            // window in a tube: a slim one where there is, as for clearing it.
+            let slim = Some(crate::cam::tube_window::slim_tool_d(feat)).filter(|d| feat.is_tube_window() && pick_tool(input.tools, kind, feat, Some(*d)).is_some());
+            Some(slim.unwrap_or_else(|| inner_contour_max_tool_d(feat)))
         } else if let Some((_, gap)) =
             (kind == OperationKind::ContourMilling).then(|| crate::cam::validation::pocket_around_boss(feat, input.features)).flatten()
         {
@@ -2345,7 +2361,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         }
         // Inside an opening: no cutter fits → which one is needed; else the
         // radius its corners keep.
-        let inner_contour = kind == OperationKind::ContourMilling && feat.inner_contour;
+        let inner_contour = cuts_inside(feat, kind);
         if inner_contour {
             match picked {
                 None => {

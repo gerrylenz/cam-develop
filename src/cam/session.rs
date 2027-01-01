@@ -3008,6 +3008,8 @@ fn buried_below_reach(job: &crate::cam::toolpath_job::ToolpathJobSpec, tp: &Tool
 pub(crate) const CHAMFER_NOT_FREE_NOTE: &str = "session.chamfer_not_free";
 /// Language key (text without placeholders).
 const FREE_PART_NOTE: &str = "session.free_part";
+/// A window cut out of a tube: its piece comes loose.
+const FREE_PIECE_NOTE: &str = "session.free_piece";
 
 #[cfg(test)]
 mod fine_guard_tests {

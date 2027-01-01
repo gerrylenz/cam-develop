@@ -12,6 +12,12 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// [`crate::cam::feature::CamFeature::stable_key`] of the windows.
 pub const KEY: &str = "tube_window.";
+/// The widest cutter wanted for a window: small corners, little force on a
+/// thin wall.
+pub fn slim_tool_d(f: &crate::cam::feature::CamFeature) -> f64 {
+    f.dimensions.secondary / 3.0
+}
+
 /// Under the inner wall [mm].
 pub const THROUGH_MM: f64 = 0.3;
 /// More than this stays on a wall: the window is not made that way [mm].

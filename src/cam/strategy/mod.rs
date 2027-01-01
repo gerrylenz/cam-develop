@@ -643,7 +643,8 @@ fn eval_contour(
     if !matches!(
         feature.kind,
         FeatureKind::Contour | FeatureKind::Boss | FeatureKind::Other
-    ) {
+    ) && !feature.is_tube_window()
+    {
         d.push(
             StrategyVerdict::Limited,
             t!("strategy.contour.unusual", kind = feature.kind.label()),

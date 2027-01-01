@@ -5298,6 +5298,7 @@ pub(crate) fn contour_pass(
 
     // Holding tabs: below `tab_top` the contour is cut in pieces with a gap at
     // every tab (arc length of the tool centre path).
+    // (A tab holds from its own top down: round walls lie lower at the sides.)
     let (tab_top, gaps) = match job.tabs {
         Some(tabs) => tab_gaps(job, b, &loop_xy, &tabs, r, outward_sign, z_final)?,
         None => (f64::NEG_INFINITY, Vec::new()),
@@ -5405,7 +5406,8 @@ pub(crate) fn contour_pass(
                 if above > tab_top + 1e-6 && z < tab_top - 1e-6 {
                     z = tab_top;
                 }
-                let gapped = z < tab_top - 1e-6;
+                let gaps: Vec<(f64, f64)> = gaps.iter().filter(|g| z < g.2 - 1e-6).map(|g| (g.0, g.1)).collect();
+                let gapped = !gaps.is_empty();
                 // Arc leads would run into the tabs.
                 let arc_leads = arc_leads && !gapped;
                 let mut s0 = 0.0;
@@ -5664,7 +5666,7 @@ fn contour_outer_rings(
 }
 
 /// Local height of the tab top and the gaps `(from, to)` in arc length of
-/// `loop_xy`. Refused: adaptive profile is handled by the caller; no stock
+/// `loop_xy`, each with the height its tab begins at. Refused: adaptive profile is handled by the caller; no stock
 /// outside the kerf to hold on; tabs that do not fit.
 fn tab_gaps(
     job: &ToolpathJobSpec,
@@ -5674,12 +5676,14 @@ fn tab_gaps(
     r: f64,
     outward_sign: f64,
     z_final: f64,
-) -> Result<(f64, Vec<(f64, f64)>), ToolpathGenError> {
+) -> Result<(f64, Vec<(f64, f64, f64)>), ToolpathGenError> {
     let refuse = |why: &str| ToolpathGenError::KeepOutCollision(t!("toolpath_gen.tabs", why = why));
     let Some(stock) = job.stock_aabb else {
         return Err(refuse(t!("toolpath_gen.tabs_no_stock")));
     };
-    if b.frame.z.dot(DVec3::Z) < 0.999_999 {
+    // A window in a round tube: each tab is measured from the inner wall.
+    let tube = job.stock_solid.as_ref().filter(|s| job.feature.inner_contour && s.bore() > 0.0);
+    if tube.is_none() && b.frame.z.dot(DVec3::Z) < 0.999_999 {
         return Err(refuse(t!("toolpath_gen.tabs_vertical_only")));
     }
     if !(tabs.count >= 2 && tabs.width >= 0.5 && tabs.height >= 0.2) {
@@ -5687,11 +5691,11 @@ fn tab_gaps(
     }
     let under = stock.min.z - b.frame.origin.z;
     let top = under + tabs.height;
-    if z_final >= top - 1e-6 {
+    if tube.is_none() && z_final >= top - 1e-6 {
         // Does not reach the tabs: nothing to leave.
         return Ok((f64::NEG_INFINITY, Vec::new()));
     }
-    if z_final > under + crate::cam::sacrificial_plate::REACH_TOL_MM {
+    if tube.is_none() && z_final > under + crate::cam::sacrificial_plate::REACH_TOL_MM {
         return Err(refuse(t!("toolpath_gen.tabs_not_through")));
     }
     let mut cum = vec![0.0_f64];
@@ -5705,7 +5709,7 @@ fn tab_gaps(
     if pitch < gap + 2.0 * r {
         return Err(refuse(t!("toolpath_gen.tabs_too_many")));
     }
-    let mut gaps: Vec<(f64, f64)> = Vec::new();
+    let mut gaps: Vec<(f64, f64, f64)> = Vec::new();
     for i in 0..tabs.count {
         let want = (i as f64 + 0.5) * pitch;
         // On a straight edge: keep the whole gap off the corners.
@@ -5720,6 +5724,10 @@ fn tab_gaps(
             return Err(refuse(t!("toolpath_gen.tabs_too_close")));
         }
         // Stock beyond the kerf, over the whole width, holds the tab.
+        let mut tab_top = top;
+        if tube.is_some() {
+            tab_top = f64::NEG_INFINITY;
+        }
         for s in [c - tabs.width * 0.5, c, c + tabs.width * 0.5] {
             let k = cum.partition_point(|&x| x <= s).clamp(1, loop_xy.len() - 1);
             let (p, q) = (loop_xy[k - 1], loop_xy[k]);
@@ -5727,6 +5735,21 @@ fn tab_gaps(
             let t = ((q.0 - p.0) / l, (q.1 - p.1) / l);
             let (x, y) = (p.0 + t.0 * (s - cum[k - 1]), p.1 + t.1 * (s - cum[k - 1]));
             let out = r + TAB_ANCHOR_MM;
+            if let Some(tube) = tube {
+                // The wall across the kerf and beyond it on both sides, under
+                // the tool's path the upper one; as high over its highest
+                // place as wanted.
+                for k in -4..=4 {
+                    let o = out * k as f64 / 4.0;
+                    let q = b.frame.world(DVec3::new(x + t.1 * o, y - t.0 * o, 0.0));
+                    let wall = tube.ray_material(q, b.frame.z);
+                    let [_, (inner, _)] = wall[..] else {
+                        return Err(refuse(&t!("toolpath_gen.tabs_no_anchor", mm = format!("{TAB_ANCHOR_MM:.0}"))));
+                    };
+                    tab_top = tab_top.max(inner + tabs.height);
+                }
+                continue;
+            }
             let w = b.frame.world(DVec3::new(
                 x + t.1 * outward_sign * out,
                 y - t.0 * outward_sign * out,
@@ -5736,9 +5759,9 @@ fn tab_gaps(
                 return Err(refuse(&t!("toolpath_gen.tabs_no_anchor", mm = format!("{TAB_ANCHOR_MM:.0}"))));
             }
         }
-        gaps.push((c - gap * 0.5, c + gap * 0.5));
+        gaps.push((c - gap * 0.5, c + gap * 0.5, tab_top));
     }
-    Ok((top, gaps))
+    Ok((gaps.iter().map(|g| g.2).fold(f64::NEG_INFINITY, f64::max), gaps))
 }
 
 /// Stock a tab must have beyond the kerf [mm].

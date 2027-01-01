@@ -2586,7 +2586,7 @@ impl CamEngine {
 
     /// Take out the windows of a tube: their features and operations.
     pub fn drop_tube_windows(&mut self) {
-        self.drop_features_where(|f| f.stable_key.starts_with(crate::cam::tube_window::KEY));
+        self.drop_features_where(|f| f.is_tube_window());
     }
 
     fn drop_features_where(&mut self, gone: impl Fn(&CamFeature) -> bool) {
@@ -2629,7 +2629,7 @@ impl CamEngine {
         let mut said = Vec::new();
         for id in ids {
             let Some(f) = self.feature(id).cloned() else { continue };
-            let most = f.dimensions.secondary / 3.0;
+            let most = crate::cam::tube_window::slim_tool_d(&f);
             let slim: Vec<CuttingToolSpec> = tools.iter().filter(|t| t.diameter <= most + 1e-6).cloned().collect();
             let planned = |e: &Self| e.operations.iter().any(|o| o.feature_id == id);
             let mut plan = |tools: &[CuttingToolSpec]| self.run_scoped_plan_ex(tools, origin_hint, Some(stock), &[id], OperationKind::PocketMilling, body_brep);
@@ -2862,6 +2862,11 @@ impl CamEngine {
             void_mask,
         ) {
             job.facing_obstacle_polys = facing_polys;
+            // A window in a round tube cut out along its edge.
+            if op.kind == OperationKind::ContourMilling && feature.is_tube_window() {
+                job.feature.inner_contour = true;
+                job.stock_solid = stock.cloned();
+            }
             if op.kind == OperationKind::SideFacing {
                 job.stock_solid = stock.cloned();
             }
@@ -2934,7 +2939,7 @@ impl CamEngine {
             if op.kind == OperationKind::PocketMilling
                 && feature.kind == FeatureKind::Pocket
                 && feature.boundary_polyline.len() >= 3
-                && !feature.stable_key.starts_with(crate::cam::tube_window::KEY)
+                && !feature.is_tube_window()
             {
                 if let Some(path) = brep {
                     let mut is_air = |pts: &[DVec3]| -> Vec<bool> {

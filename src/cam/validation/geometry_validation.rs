@@ -77,6 +77,7 @@ pub fn check_geometry_with_body(
                 report.push(FeasibilityStatus::Unknown, t!("validation.stroke_unknown"));
             }
         }
+        (FeatureKind::Pocket, OperationKind::ContourMilling) if feature.is_tube_window() => {}
         _ => {
             // Unusual pairs already flagged by strategy; keep a soft note if still Feasible.
             if matches!(report.status, FeasibilityStatus::Feasible) {
