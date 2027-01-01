@@ -61,7 +61,7 @@ Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 Older versions and checksums are under
 [Releases](https://github.com/gerrylenz/cambene/releases). Some
 versions come with a portable ZIP for Windows, most recently
-[v0.7.129](https://github.com/gerrylenz/cambene/releases/tag/v0.7.129): unpack it and
+[v0.7.199](https://github.com/gerrylenz/cambene/releases/tag/v0.7.199): unpack it and
 start `CAMbene.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
