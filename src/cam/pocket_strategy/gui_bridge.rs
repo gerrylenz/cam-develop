@@ -445,6 +445,17 @@ pub fn generate_pocket_in_rotary_position(
             h.stock_world_aabb = local_stock.aabb;
             h
         });
+        // (Likewise the material the corners are looked at in: read in the
+        // world's place nothing of it was found.)
+        let mut local_job = local_job;
+        if let Some(c) = local_job.corners.as_mut() {
+            c.material = c.material.take().filter(|h| h.frame_matches(&frame)).map(|h| {
+                let mut h = (*h).clone();
+                h.frame = None;
+                h.stock_world_aabb = local_stock.aabb;
+                std::sync::Arc::new(h)
+            });
+        }
         // (Turned with the part as well it stood above a window cut from
         // below. About an unknown centre nobody knows better.)
         let local_table = table.map(|t| match *placement {

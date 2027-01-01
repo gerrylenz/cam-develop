@@ -311,7 +311,8 @@ This page lists every limitation the code shows.
     pre-drilled or not deep enough.
 - No pocket clearing with a tapered mill.
 - Corner rework needs a pocket or contour on the same feature before it, and
-  an end mill or bull nose; the auto plan does not add it.
+  an end mill or bull nose. The auto plan adds it only with a smaller cutter
+  at hand that reaches deep enough.
 - Stock only as a box, rotated box, cylinder or coarse voxel model, not as an
   arbitrary body.
 - If trochoidal clearing is not possible, the program falls back to stock

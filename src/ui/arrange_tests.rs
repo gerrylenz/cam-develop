@@ -1325,7 +1325,7 @@ fn a_pocket_with_an_island_is_milled_in_both_of_two_equal_parts() {
         let mut paths = Vec::new();
         for body in &s.document.as_ref().unwrap().bodies {
             let left = body.bounding_box.unwrap().min;
-            for o in s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling) {
+            for o in s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::operations::OperationKind::PocketMilling && !o.corners) {
                 if s.cam_engine.feature(o.feature_id).unwrap().body_id != body.id {
                     continue;
                 }

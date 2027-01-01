@@ -428,7 +428,7 @@ be edited, excluded or added by hand in the browser.
   when it is worth it. Engraving points and taper mills can be chosen by hand.
 - **Corner rework:** after a pocket or contour with a large cutter, a smaller
   end mill goes only into the inner corners the large one could not reach,
-  through the "Corners" tile.
+  through the "Corners" tile or right in the auto plan.
 - **Pencil finishing:** after the finishing, runs once along the inner edges
   where the cutter touches on two sides at once, for example at the foot of a
   wall or along the bottom of a narrow groove. On free-form surfaces and

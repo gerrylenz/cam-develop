@@ -1444,7 +1444,23 @@ Programm aus der Werkzeugtabelle, du kannst ihn in der Operation ändern. Eine
 spitze Innenecke behält immer den Radius des kleineren Fräsers. An einem
 Haltesteg bleibt die Ecke stehen. Steht in den Ecken nichts mehr, sagt das
 Programm das und legt keine Bahn an. Änderst du den großen Fräser, berechne
-die Bahnen neu. Der Auto-Plan legt diese Operation nicht von selbst an.
+die Bahnen neu.
+
+**Ecken im Auto-Plan:** Der Auto-Plan legt das Nacharbeiten selbst an, wenn
+ein passender kleinerer Fräser zur Verfügung steht (unter **Eigene** mit
+Häkchen bei **Vorhanden**):
+
+- Räumt ein großer Fräser die Tasche und schlichtet ein kleinerer die Wand,
+  holt der kleinere zuerst nur die Ecken. Danach fährt er einmal an der ganzen
+  Wand entlang. Ein Fräser unter Ø 4 mm fährt dort zwei oder mehr Gänge.
+- Lässt der letzte Fräser einer Tasche oder Kontur in den Innenecken Material
+  stehen, kommt am Ende **Ecken nacharbeiten** mit einem kleineren dazu.
+- Steht in den Ecken kaum noch etwas, lässt er es weg. Das gilt auch, wenn die
+  Prüfung die Bahn ablehnt; der Grund steht dann bei der Operation davor.
+
+Willst du die Ecken nicht, lösche die Operation und berechne die Bahnen neu.
+Nach einer Außenkontur muss das Teil für die Ecken noch fest sitzen. Setze
+dafür in der Kontur **Haltestege**, wenn es sonst frei wird.
 
 Stock-Räumen und Stufenfräsen einer ausgewählten Fläche bleiben bei dieser
 Fläche. Das Aufmaß auf den Nachbarseiten und auf der Oberseite daneben bleibt

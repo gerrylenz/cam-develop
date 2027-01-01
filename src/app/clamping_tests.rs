@@ -604,6 +604,10 @@ fn a_rim_far_off_does_not_block_the_rest_pocket_of_setup_2() {
     (s.stock_spec.x_neg, s.stock_spec.x_pos, s.stock_spec.y_neg, s.stock_spec.y_pos, s.stock_spec.z_neg, s.stock_spec.z_pos) = (1.0, 1.0, 1.0, 1.0, 2.0, 0.0);
     crate::app::commands::create_stock_from_spec(&mut s).unwrap();
     run(&mut s, "plan.auto");
+    // (Without Ecken nacharbeiten: the corners are the rest of Setup 2.)
+    for id in s.cam_engine.operations.iter().filter(|o| o.corners).map(|o| o.id).collect::<Vec<_>>() {
+        s.cam_engine.remove_operation(id);
+    }
     run(&mut s, "plan.toolpaths");
     run(&mut s, "clamping.add");
     run_queued_import(&mut s);
@@ -631,6 +635,7 @@ fn a_rim_far_off_does_not_block_the_rest_pocket_of_setup_2() {
     let rest: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.name.starts_with("Rest:")).collect();
     assert!(!rest.is_empty(), "{}", s.status);
     for o in rest {
+        eprintln!("{}", o.name);
         assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
         // Released: the balance on a fine grid around the pocket, not on
         // the plan's 2 mm grid whose wall cells the cutter never empties.

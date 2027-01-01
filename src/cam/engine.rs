@@ -1062,7 +1062,7 @@ impl CamEngine {
                     continue;
                 }
             };
-            let old: Vec<OperationId> = self.operations.iter().filter(|o| o.feature_id == fid && o.corners && o.runs_after.is_none() && o.tool_id == Some(tool.id)).map(|o| o.id).collect();
+            let old: Vec<OperationId> = self.operations.iter().filter(|o| o.feature_id == fid && o.corners && !o.reworks_before_wall() && o.runs_after.is_none() && o.tool_id == Some(tool.id)).map(|o| o.id).collect();
             self.operations.retain(|o| !old.contains(&o.id));
             for s in &mut self.setups {
                 s.operation_ids.retain(|id| !old.contains(id));
@@ -1130,8 +1130,9 @@ impl CamEngine {
             .filter(|o| !o.roughs_whole_part())
             // Kehlen nachfahren stands beside them: its own tile replaces it.
             .filter(|o| !o.pencil)
-            // So does Ecken nacharbeiten, after a cut of its kind.
-            .filter(|o| !(o.corners && o.kind == strategy))
+            // So does Ecken nacharbeiten, after a cut of its kind (the one
+            // before „Wand schlichten“ goes with the pair it stands between).
+            .filter(|o| !(o.corners && o.kind == strategy && !o.reworks_before_wall()))
             .map(|o| o.id)
             .collect();
         let before = PlanBefore {
@@ -2354,6 +2355,9 @@ impl CamEngine {
             if op.corners {
                 job.corners = Some(self.cut_before_corners(op, tools));
             }
+            if let Some(n) = self.passes_for_corners_left(op, tools) {
+                job.finish.wall_passes = job.finish.wall_passes.max(n);
+            }
             if let Some(d) = self.blind_full_bore_depth(op, feature, tools) {
                 if op.bore_floor {
                     job.start_depth = Some(d);
@@ -2366,20 +2370,50 @@ impl CamEngine {
         jobs
     }
 
+    /// The corners of `feature` are reworked between its roughing and „Wand
+    /// schlichten“: that operation.
+    pub fn corners_before_wall(&self, feature: FeatureId) -> Option<&CamOperation> {
+        self.operations.iter().find(|o| {
+            o.feature_id == feature && o.reworks_before_wall() && o.enabled && o.feasibility != FeasibilityStatus::Infeasible
+        })
+    }
+
+    /// „Wand schlichten“ `op`, planned for corners reworked before it, where
+    /// that operation is gone or switched off: the wall passes that take the
+    /// corners along again.
+    fn passes_for_corners_left(&self, op: &CamOperation, tools: &[CuttingToolSpec]) -> Option<u32> {
+        use crate::cam::{cutting_data as cd, operations::RoughFinish};
+        if !cd::wall_finish_after_corners(op) || self.corners_before_wall(op.feature_id).is_some() {
+            return None;
+        }
+        let d_of = |o: &CamOperation| o.tool_id.and_then(|id| tools.iter().find(|t| t.id == id)).map(|t| t.diameter);
+        let rough = self.operations.iter().find(|o| {
+            o.feature_id == op.feature_id && o.kind == OperationKind::PocketMilling && !o.corners && o.rough_finish == RoughFinish::Rough
+        })?;
+        Some(cd::pocket_wall_finish_passes(rough.finish.wall_total(), d_of(rough)?, d_of(op)?, op.finish.wall_step))
+    }
+
     /// Ecken nacharbeiten `op`: the operations before it along the same
     /// outline, with their cutters.
     fn cut_before_corners(&self, op: &CamOperation, tools: &[CuttingToolSpec]) -> crate::cam::toolpath_job::CornerJob {
         let end = self.operation_order.iter().position(|id| *id == op.id).unwrap_or(0);
         let before: Vec<&CamOperation> = self.operation_order[..end].iter().filter_map(|id| self.operation(*id)).filter(|o| o.enabled && o.feasibility != FeasibilityStatus::Infeasible && runs_along_outline(o, op.feature_id)).collect();
+        // Between roughing and „Wand schlichten“ the corners keep the
+        // allowance of the roughing.
+        let rough = |o: &CamOperation| o.rough_finish == crate::cam::operations::RoughFinish::Rough;
+        let mut allowance = 0.0;
+        let mut earlier = Vec::new();
+        for o in &before {
+            if rough(o) && !o.corners {
+                allowance = o.finish.wall_total();
+            }
+            if let Some(t) = o.tool_id.and_then(|id| tools.iter().find(|t| t.id == id)) {
+                earlier.push(crate::cam::toolpath_job::EarlierCut { radius: 0.5 * t.diameter, wall_left: if rough(o) { allowance } else { 0.0 } });
+            }
+        }
         crate::cam::toolpath_job::CornerJob {
-            earlier: before
-                .iter()
-                .filter_map(|o| {
-                    let t = o.tool_id.and_then(|id| tools.iter().find(|t| t.id == id))?;
-                    let rough = o.rough_finish == crate::cam::operations::RoughFinish::Rough;
-                    Some(crate::cam::toolpath_job::EarlierCut { radius: 0.5 * t.diameter, wall_left: if rough { o.finish.wall_total() } else { 0.0 } })
-                })
-                .collect(),
+            earlier,
+            leave: if rough(op) { allowance } else { 0.0 },
             tabs: before.iter().rev().find(|o| !o.corners).and_then(|o| o.tabs),
             material: None,
         }

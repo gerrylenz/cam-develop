@@ -154,6 +154,9 @@ pub struct EarlierCut {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CornerJob {
     pub earlier: Vec<EarlierCut>,
+    /// Stays on the walls for a „Wand schlichten“ after it [mm].
+    #[serde(default)]
+    pub leave: f64,
     /// Holding tabs the contour before left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<crate::cam::operations::HoldingTabs>,

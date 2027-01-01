@@ -707,6 +707,12 @@ impl CamOperation {
         }
     }
 
+    /// Ecken nacharbeiten between the roughing of a pocket and its „Wand
+    /// schlichten“: it leaves the allowance on the walls.
+    pub fn reworks_before_wall(&self) -> bool {
+        self.corners && self.rough_finish == RoughFinish::Rough
+    }
+
     /// 3D-Schruppen of the whole part (no feature's own operation).
     pub fn roughs_whole_part(&self) -> bool {
         self.kind == OperationKind::ThreeDRoughing && self.rough_region == RoughRegion::Part

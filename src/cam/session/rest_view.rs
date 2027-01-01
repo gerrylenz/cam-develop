@@ -949,13 +949,21 @@ impl CamSession {
     /// The material of a pocket whose corners are reworked, on a fine grid:
     /// what stands in them is narrower than a cell of the plan's volume, its
     /// balance would be drawn on walls and rounding alone. The stock over the
-    /// outline from its floor up, less every path accepted before. `cell`: its
-    /// cells [mm].
-    pub(super) fn fine_corner_volume(&self, region: &crate::cam::pocket_strategy::PocketRegion, cell: f64, priors: &[GuardPrior]) -> Option<RestVolume3D> {
+    /// outline from its floor up along `axis`, less every path accepted
+    /// before. `cell`: its cells [mm].
+    pub(super) fn fine_corner_volume(&self, outline: &[DVec3], axis: DVec3, cell: f64, priors: &[GuardPrior]) -> Option<RestVolume3D> {
         let stock = self.stock.as_ref()?;
-        let first = *region.outer_polyline.first().filter(|_| region.outer_polyline.len() >= 3)?;
-        let (lo, hi) = region.outer_polyline.iter().fold((first, first), |(a, b), p| (a.min(*p), b.max(*p)));
-        let sub = Aabb { min: DVec3::new(lo.x - 1.0, lo.y - 1.0, hi.z - 1.0), max: DVec3::new(hi.x + 1.0, hi.y + 1.0, stock.aabb.max.z) };
+        let first = *outline.first().filter(|_| outline.len() >= 3)?;
+        let (lo, hi) = outline.iter().fold((first, first), |(a, b), p| (a.min(*p), b.max(*p)));
+        let sub = if axis.z >= 1.0 - 1e-6 {
+            Aabb { min: DVec3::new(lo.x - 1.0, lo.y - 1.0, hi.z - 1.0), max: DVec3::new(hi.x + 1.0, hi.y + 1.0, stock.aabb.max.z) }
+        } else {
+            // Turned: the outline and, along the tool axis, the way out of
+            // the stock.
+            let out = axis * stock.aabb.size().length();
+            let (lo, hi) = (lo - DVec3::ONE, hi + DVec3::ONE);
+            Aabb { min: lo.min(lo + out).max(stock.aabb.min), max: hi.max(hi + out).min(stock.aabb.max) }
+        };
         if sub.size().min_element() <= 1e-9 {
             return None;
         }
@@ -971,7 +979,8 @@ impl CamSession {
     /// part: motions that stay clear of it are passed over, and a flat end
     /// mill is swept exactly instead of stamped every half cell.
     pub(super) fn carve_near(vol: &mut RestVolume3D, path: &Toolpath, r: f64, axis: DVec3, profile: RemovalProfile, flute: f64) {
-        if path.is_simultaneous() || axis.z < 1.0 - 1e-9 {
+        let upright = axis.z >= 1.0 - 1e-9;
+        if path.is_simultaneous() || !(upright || matches!(profile, RemovalProfile::FlatEnd)) {
             vol.apply_toolpath_append(path, 1.0, r, axis, profile, flute);
             return;
         }
@@ -979,6 +988,12 @@ impl CamSession {
         // (The cutter counts up to a cell wider than it is.)
         let reach = r + vol.cell_size().max_element();
         let near = |a: DVec3, b: DVec3| {
+            if !upright {
+                // The cutter lies across: its whole length counts.
+                let up = axis * flute;
+                let (min, max) = (a.min(b).min(a + up).min(b + up), a.max(b).max(a + up).max(b + up));
+                return (0..3).all(|k| min[k] - reach <= hi[k] && max[k] + reach >= lo[k]);
+            }
             let (min, max) = (a.min(b), a.max(b));
             min.z <= hi.z && (0..2).all(|k| min[k] - reach <= hi[k] && max[k] + reach >= lo[k])
         };

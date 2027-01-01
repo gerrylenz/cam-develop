@@ -418,7 +418,8 @@ mod tests {
         // The Ø8 blind hole owns its floor (2026-12-05): no Planfräsen for it — 16.
         // Its flat floor is milled after the drilling (2026-12-08) — 17.
         // The stairs of the Stufenfräsen on F12 are finished (2026-12-23) — 18.
-        assert_eq!(engine.operations.len(), 18);
+        // The corners of four pockets are reworked (2027-01-01) — 22.
+        assert_eq!(engine.operations.len(), 22);
         // M36: Innenkontur 26 is rejected by the engagement guard (its outward
         // offset cut 8 mm into the F10 pocket wall, below the floor) — 22 → 21.
         // M57: no end-mill plunge for the Ø6 bore under the Ø14 step — 20.
@@ -437,7 +438,8 @@ mod tests {
         // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
         // The slanted F12 is step milled (2026-12-18); that needs the B-Rep,
         // which this headless pipeline has not: no path for it — 16.
-        assert_eq!(cam.toolpaths.len(), 16);
+        // Ecken nacharbeiten of four pockets (2027-01-01) — 20.
+        assert_eq!(cam.toolpaths.len(), 20);
         assert!(engine.setups.iter().all(|s| s.rotary_position.is_none()));
         // The inclined corner face (28°) is not tilted silently: without a
         // configured rotary axis it is step milled (2026-12-18), its finding

@@ -362,10 +362,15 @@ mod tests {
             let after =
                 pocket_volume_above_floor_rest3d(vol, region, Some(d.material_reach_radius_mm))
                     .expect("after");
-            assert_eq!(
-                after, b.after,
-                "{rel} {name}: balance ≠ productive RestVolume3D"
-            );
+            if engine.operations.iter().any(|o| o.toolpath_id == Some(tid) && o.corners) {
+                // Ecken nacharbeiten is balanced on a fine grid of its own.
+                assert_eq!((after.volume_mm3, b.after.volume_mm3), (0.0, 0.0), "{rel} {name}");
+            } else {
+                assert_eq!(
+                    after, b.after,
+                    "{rel} {name}: balance ≠ productive RestVolume3D"
+                );
+            }
             checked += 1;
         }
         checked

@@ -173,10 +173,13 @@ impl AppState {
         let rough = self.cam_engine.operations.iter().find(|o| {
             o.feature_id == fin.feature_id
                 && o.kind == OperationKind::PocketMilling
+                && !o.corners
                 && o.rough_finish == crate::cam::operations::RoughFinish::Rough
         })?;
         let (finish_d, rough_d) = (d_of(fin)?, d_of(rough)?);
-        crate::cam::cutting_data::match_wall_finish(fin, finish_d, rough, rough_d)
+        // Corners reworked before it with a cutter no larger than this one.
+        let corners_done = self.cam_engine.corners_before_wall(fin.feature_id).and_then(d_of).is_some_and(|d| d <= finish_d + 1e-6);
+        crate::cam::cutting_data::match_wall_finish(fin, finish_d, rough, rough_d, corners_done)
     }
 
     /// Write the draft into the plan (Übernehmen). Marks this and all later
@@ -203,6 +206,7 @@ impl AppState {
         };
         let other_tool = dst.tool_id != d.draft.tool_id;
         *dst = d.draft.clone();
+        crate::cam::planning::auto_corners::now_the_users(dst);
         // Another roughing tool of a pocket: its „Wand schlichten“ gets the
         // passes for the allowance and corners this one leaves.
         let mut wall_note = None;

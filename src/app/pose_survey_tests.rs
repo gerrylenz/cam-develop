@@ -1023,7 +1023,8 @@ fn gallery_plan_bundles_operations_by_tool() {
     // smaller one (2026-12-18): Nutfräsen T9, then T10 with the Senkstufen
     // after it, the helix bore T9 again (bundled within each strategy) — 8.
     // The ball for the stairs of F12 after the pockets (2026-12-23) — 9.
-    assert_eq!(loads, 9, "{tools:?}");
+    // Ecken nacharbeiten with Ø6 and Ø4 after the pockets (2027-01-01) — 11.
+    assert_eq!(loads, 11, "{tools:?}");
 }
 
 /// Accepted 2026-12-05: the open sides of the gallery pockets — 35×20 at the
@@ -1699,7 +1700,7 @@ fn pockets_and_slots_with_a_tool_too_wide_are_asked_about() {
     let mut s = plan_with(&p, &[]);
     let base = s.cam.tools.values().find(|t| t.kind == crate::cam::tool::ToolKind::EndMill).unwrap().clone();
     let (mut asked, mut never) = (Vec::new(), Vec::new());
-    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| matches!(o.kind, K::PocketMilling | K::SlotMilling)).map(|o| (o.id, o.kind, o.feature_id)).collect();
+    let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| matches!(o.kind, K::PocketMilling | K::SlotMilling) && !o.corners).map(|o| (o.id, o.kind, o.feature_id)).collect();
     for (i, (id, kind, fid)) in ops.into_iter().enumerate() {
         let f = s.cam_engine.feature(fid).unwrap().clone();
         let mut t = base.clone();
@@ -6888,7 +6889,8 @@ fn windows_are_milled(cases: &[&str]) {
         let of_window = |o: &&crate::cam::operations::CamOperation| s.cam_engine.feature(o.feature_id).unwrap().is_tube_window();
         let windows: Vec<_> = ops.iter().filter(of_window).cloned().collect();
         let holes = s.cam_engine.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Hole).count();
-        let count = |k: K| ops.iter().filter(|o| o.kind == k).count();
+        // (Ecken nacharbeiten beside them, 2027-01-01.)
+        let count = |k: K| ops.iter().filter(|o| o.kind == k && !o.corners).count();
         assert_eq!((count(K::FaceMilling), count(K::SlotMilling), count(K::PocketMilling)), (0, 0, sizes.len() + pockets), "{case}: {names:?} {said}");
         assert!(count(K::Drilling) >= holes && holes == (if case == "holes" { 5 } else if pockets > 0 || case == "plain" { 2 } else { 0 }), "{case}: {names:?}");
         let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);

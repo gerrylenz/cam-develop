@@ -179,6 +179,18 @@ impl CamSession {
         if !retooled.is_empty() {
             msg = t!("session.retool_summary", msg = msg, list = retooled.join(", "));
         }
+        // Corners the auto plan added whose path is refused: the plan goes on
+        // without them.
+        let dropped = self.drop_refused_corners(engine, scene);
+        if !dropped.is_empty() {
+            engine.machine_findings = findings_before.clone();
+            msg = self.generate_planned_toolpaths_pass(engine, scene, doc)?;
+            msg = self.after_generation_inputs(engine, msg);
+            if self.gen_progress.as_ref().is_some_and(|p| p.cancelled()) {
+                return Ok(self.after_cancel(engine, scene, had_path));
+            }
+            msg = t!("session.corners_dropped_summary", msg = msg, list = dropped.join(", "));
+        }
         let msg = msg;
         // M65 — trochoidal clearing chosen by the auto plan is only kept when
         // its path passes every check; a refused path falls back to
@@ -230,6 +242,78 @@ impl CamSession {
         self.compare_trochoid_with_stock(engine, scene, doc, msg, findings_before, had_path)
     }
 
+    /// How high the wall allowance stands that „Wand schlichten“ `job` takes,
+    /// along `axis`: the first layer of the pocket's roughing, and one
+    /// stepdown above it (the layer came from there at most). Without a path
+    /// of the roughing nothing is known: as high as the stock. `None`: no
+    /// such job.
+    pub(super) fn allowance_top(&self, engine: &CamEngine, job: &crate::cam::toolpath_job::ToolpathJobSpec, axis: DVec3) -> Option<f64> {
+        use crate::cam::operations::{OperationKind as K, RoughFinish as R};
+        if job.operation_kind != K::PocketMilling || job.rough_finish != R::Finish || job.corners.is_some() {
+            return None;
+        }
+        let rough = engine.operations.iter().find(|o| {
+            o.feature_id == job.feature.feature_id && o.kind == K::PocketMilling && !o.corners && o.enabled && o.rough_finish == R::Rough
+        })?;
+        let path = rough.toolpath_id.and_then(|id| self.toolpaths.get(&id));
+        let first = path.and_then(|p| {
+            let level = |w: &[crate::cam::toolpath::ToolpathPoint]| {
+                let (a, b) = (w[0].position, w[1].position);
+                let flat = (a - b).dot(axis).abs() < 1e-6 && a.distance(b) > 1e-6;
+                (w[1].motion == crate::cam::toolpath::MotionType::Feed && flat).then(|| b.dot(axis))
+            };
+            p.points.windows(2).filter_map(level).reduce(f64::max)
+        });
+        Some(first.map_or(f64::INFINITY, |h| h + rough.stepdown.max(0.0)))
+    }
+
+    /// Takes out every Ecken nacharbeiten the auto plan added that got no
+    /// path, or one that is not released; the operation before it says why, and „Wand schlichten“ takes
+    /// the corners along again. Returns the features' names.
+    fn drop_refused_corners(&mut self, engine: &mut CamEngine, scene: &mut Scene) -> Vec<String> {
+        use crate::cam::operations::RoughFinish;
+        use crate::cam::planning::auto_corners::added_by_plan;
+        if self.only_path_of.is_some() {
+            return Vec::new();
+        }
+        let refused: Vec<(crate::cam::operations::CamOperation, String)> = engine
+            .operations
+            .iter()
+            .filter(|o| o.enabled && added_by_plan(o) && self.pass_redone.as_ref().is_none_or(|r| r.contains(&o.id)))
+            .filter_map(|o| {
+                let why = match o.toolpath_id {
+                    None => o.strategy_notes.iter().rev().find_map(|n| path_rejected_reason(n))?.to_string(),
+                    // A path the export would hold back holds all of it.
+                    Some(t) => (self.pocket_export_ok.get(&t) == Some(&false)).then(|| t!("session.corners_not_released").to_string())?,
+                };
+                Some((o.clone(), why))
+            })
+            .collect();
+        let mut names = Vec::new();
+        self.remove_toolpaths(scene, &refused.iter().filter_map(|(o, _)| o.toolpath_id).collect::<Vec<_>>());
+        for (op, reason) in refused {
+            engine.remove_operation(op.id);
+            let along = |o: &&mut crate::cam::operations::CamOperation| o.feature_id == op.feature_id && o.kind == op.kind && !o.corners;
+            if let Some(o) = engine.operations.iter_mut().filter(along).last() {
+                o.strategy_notes.push(t!("session.corners_dropped", reason = reason.clone()));
+            }
+            if op.reworks_before_wall() {
+                let d_of = |o: &crate::cam::operations::CamOperation| o.tool_id.and_then(|t| self.tools.get(&t)).map(|t| t.diameter);
+                let rough = engine.operations.iter().find(|o| o.feature_id == op.feature_id && o.kind == op.kind && !o.corners && o.rough_finish == RoughFinish::Rough).cloned();
+                if let Some((rough, rd)) = rough.and_then(|r| Some((d_of(&r)?, r))).map(|(d, r)| (r, d)) {
+                    for fin in engine.operations.iter_mut().filter(|o| o.feature_id == op.feature_id) {
+                        if let Some(fd) = d_of(fin) {
+                            crate::cam::cutting_data::match_wall_finish(fin, fd, &rough, rd, false);
+                        }
+                    }
+                }
+            }
+            eprintln!("cam-develop: {} left out: {reason}", op.name);
+            names.push(engine.feature(op.feature_id).map(|f| f.name.clone()).unwrap_or(op.name));
+        }
+        names
+    }
+
     /// Pockets without a path because the engagement guard refused it: the
     /// next smaller cutter that fits (as the plan chooses), its cutting
     /// values, a note with the reason. Returns „name: Ø8 → Ø6“ per change.
@@ -250,7 +334,11 @@ impl CamSession {
         let features = engine.features.clone();
         let mut out = Vec::new();
         for op in engine.operations.iter_mut() {
-            // (A cutter the user insisted on stays.)
+            // (A cutter the user insisted on stays; corners the plan added
+            // are left out instead: `drop_refused_corners`.)
+            if crate::cam::planning::auto_corners::added_by_plan(op) {
+                continue;
+            }
             if self.pass_redone.as_ref().is_some_and(|r| !r.contains(&op.id)) || op.kind != K::PocketMilling || !op.enabled || op.toolpath_id.is_some() || op.tool_anyway.is_some_and(|a| Some(a.tool_id) == op.tool_id) {
                 continue;
             }

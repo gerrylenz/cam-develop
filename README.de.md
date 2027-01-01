@@ -453,7 +453,7 @@ anlegen.
   Kegelfräser.
 - **Ecken nacharbeiten:** nach einer Tasche oder Kontur mit einem großen Fräser
   fährt ein kleinerer Schaftfräser nur in die Innenecken, die der große nicht
-  erreicht hat, über die Kachel „Ecken“.
+  erreicht hat, über die Kachel „Ecken“ oder gleich im Auto-Plan.
 - **Kehlen nachfahren (Pencil):** fährt nach dem Schlichten einmal entlang der
   Innenkanten, an denen der Fräser auf zwei Seiten zugleich anliegt, zum
   Beispiel am Fuß einer Wand oder im Grund einer engen Rille. Auf

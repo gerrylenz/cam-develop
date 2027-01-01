@@ -1,5 +1,6 @@
 //! Automatic and manual machining planners.
 
+pub(crate) mod auto_corners;
 pub(crate) mod automatic_planner;
 mod dependency_graph;
 mod manual_planner;

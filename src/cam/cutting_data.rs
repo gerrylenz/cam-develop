@@ -385,29 +385,42 @@ pub fn pocket_wall_finish_passes(wall_left: f64, rough_d: f64, finish_d: f64, st
 /// „Wand schlichten“ `fin` (tool Ø `finish_d`) after the roughing of the same
 /// pocket `rough` (tool Ø `rough_d`): as many wall passes as the allowance and
 /// the corners need ([`pocket_wall_finish_passes`]), its note with them.
-/// Returns the number of passes; `None`: not such a pair.
-pub fn match_wall_finish(fin: &mut CamOperation, finish_d: f64, rough: &CamOperation, rough_d: f64) -> Option<u32> {
+/// `corners_done`: the corners are reworked before it, only the allowance
+/// counts. Returns the number of passes; `None`: not such a pair.
+pub fn match_wall_finish(fin: &mut CamOperation, finish_d: f64, rough: &CamOperation, rough_d: f64, corners_done: bool) -> Option<u32> {
     use crate::cam::operations::RoughFinish;
-    const NOTE: &str = "planning.wall_finish_note";
     let pocket = |o: &CamOperation, rf| o.kind == OperationKind::PocketMilling && !o.corners && o.rough_finish == rf;
     if !pocket(fin, RoughFinish::Finish) || !pocket(rough, RoughFinish::Rough) || fin.feature_id != rough.feature_id {
         return None;
     }
     let (left, step) = (rough.finish.wall_total(), fin.finish.wall_step);
-    let n = pocket_wall_finish_passes(left, rough_d, finish_d, step);
+    let n = pocket_wall_finish_passes(left, if corners_done { finish_d } else { rough_d }, finish_d, step);
     fin.finish.wall_passes = n;
-    let corner = (rough_d - finish_d).max(0.0) * 0.5 * (std::f64::consts::SQRT_2 - 1.0);
-    fin.strategy_notes.retain(|n| !crate::i18n::starts_with_key(n, NOTE));
-    fin.strategy_notes.push(t!(
-        "planning.wall_finish_note",
-        finish = format!("{finish_d:.1}"),
-        rough = format!("{rough_d:.1}"),
-        n = n,
-        step = format!("{step:.2}"),
-        left = format!("{left:.2}"),
-        corner = format!("{corner:.2}")
-    ));
+    fin.strategy_notes.retain(|n| ![WALL_NOTE, WALL_AFTER_CORNERS_NOTE].iter().any(|k| crate::i18n::starts_with_key(n, k)));
+    let (finish, rough, step, left) = (format!("{finish_d:.1}"), format!("{rough_d:.1}"), format!("{step:.2}"), format!("{left:.2}"));
+    fin.strategy_notes.push(if corners_done {
+        t!("planning.wall_finish_corners_done", finish = finish, n = n, step = step, left = left)
+    } else {
+        let corner = (rough_d - finish_d).max(0.0) * 0.5 * (std::f64::consts::SQRT_2 - 1.0);
+        t!("planning.wall_finish_note", finish = finish, rough = rough, n = n, step = step, left = left, corner = format!("{corner:.2}"))
+    });
     Some(n)
+}
+
+const WALL_NOTE: &str = "planning.wall_finish_note";
+const WALL_AFTER_CORNERS_NOTE: &str = "planning.wall_finish_corners_done";
+
+/// „Wand schlichten“ whose passes count on corners reworked before it.
+pub fn wall_finish_after_corners(op: &CamOperation) -> bool {
+    op.kind == OperationKind::PocketMilling && !op.corners && op.strategy_notes.iter().any(|n| crate::i18n::starts_with_key(n, WALL_AFTER_CORNERS_NOTE))
+}
+
+/// Wall allowance of a roughing before „Wand schlichten“ with Ø `d`, as steps
+/// of its one pass (5 % Dc): one, more only where a slim cutter would take
+/// less than the roughing may leave.
+pub fn allowance_for_wall_pass(d: f64) -> (u32, f64) {
+    let step = pocket_finish_defaults(d).wall_step;
+    (((POCKET_WALL_ALLOWANCE_MM.0 / step) - 1e-9).ceil().max(1.0) as u32, step)
 }
 
 /// Warnings for a pocket's wall finishing (ae share of Dc, allowance range).

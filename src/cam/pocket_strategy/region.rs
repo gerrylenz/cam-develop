@@ -151,6 +151,28 @@ impl PocketRegion {
         }
     }
 
+    /// The region an operation works that leaves `by` on walls and islands
+    /// for a later one (in the region's own plane). Where the outline falls
+    /// apart or vanishes the region stays as it is.
+    pub fn without_allowance(mut self, by: f64) -> Self {
+        use crate::cam::toolpath_gen::offset_closed_xy_inward_multi_miter as inward;
+        if by <= 1e-9 || self.outer_polyline.len() < 3 {
+            return self;
+        }
+        let z = self.outer_polyline[0].z;
+        let ring: Vec<(f64, f64)> = self.outer_polyline.iter().map(|p| (p.x, p.y)).collect();
+        let [inner] = &inward(&ring, -by)[..] else { return self };
+        if inner.len() < 3 {
+            return self;
+        }
+        self.outer_polyline = inner.iter().map(|p| DVec3::new(p.0, p.1, z)).collect();
+        // (Circles only: an island's outline keeps the allowance counted.)
+        for i in self.islands.iter_mut().filter(|i| i.outline.is_none()) {
+            i.radius += by;
+        }
+        self
+    }
+
     pub fn contains_xy_approx(&self, p: DVec3) -> bool {
         let bb = &self.broadphase_aabb;
         p.x >= bb.min.x && p.x <= bb.max.x && p.y >= bb.min.y && p.y <= bb.max.y

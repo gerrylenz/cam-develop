@@ -320,7 +320,8 @@ Hier sind alle Grenzen aufgeführt, die der Code zeigt.
     flach vorgebohrte Bohrung.
 - Kein Taschenräumen mit Kegelfräser.
 - Ecken nacharbeiten geht nur nach einer Tasche oder Kontur am selben Feature
-  und nur mit Schaft- oder Torusfräser; der Auto-Plan legt es nicht an.
+  und nur mit Schaft- oder Torusfräser. Der Auto-Plan legt es nur mit einem
+  vorhandenen kleineren Fräser an, der tief genug reicht.
 - Rohteile nur als Quader, gedrehter Quader, Zylinder oder grobes Voxelmodell,
   nicht als beliebiger Körper.
 - Ist trochoidales Räumen nicht möglich, weicht das Programm auf Stock-Räumen

@@ -292,6 +292,8 @@ pub(crate) fn corner_pass(job: &ToolpathJobSpec, b: &mut PathBuilder, rest: Opti
     let Some(outline) = outline_of(job, b) else {
         return refuse(t!("toolpath_gen.contour_line_missing").into());
     };
+    // (An allowance for „Wand schlichten“ stays on the walls and islands.)
+    let leave = corners.leave.max(0.0);
     let step = if job.finish.wall_step > 1e-3 { job.finish.wall_step } else { 0.1 * r };
     let (z_top, z_final, retract) = if st::uses_floor_origin_axial(job) {
         let (top, floor) = st::floor_origin_axial_range(job, b);
@@ -311,20 +313,20 @@ pub(crate) fn corner_pass(job: &ToolpathJobSpec, b: &mut PathBuilder, rest: Opti
             .earlier
             .iter()
             .map(|e: &EarlierCut| {
-                let taken = obstacles(job, b, e.radius, z);
+                let taken = obstacles(job, b, e.radius + e.wall_left, z);
                 let centres = outline.centres(e.radius + e.wall_left, &taken);
                 let entry = if centres.is_empty() { Vec::new() } else { ad::offset(&centres, -ENTRY_INSET_MM, true) };
                 Reached { centres, entry, beside: e.radius - r }
             })
             .collect();
         reached.sort_by(|a, c| c.beside.total_cmp(&a.beside));
-        let taken = obstacles(job, b, r, z);
+        let taken = obstacles(job, b, r + leave, z);
         let mut runs = Vec::new();
         for level in 0..MAX_RINGS {
             let more = level as f64 * step;
             let taken = if taken.is_empty() { Vec::new() } else { ad::offset(&taken, more + st::ISLAND_CONTOUR_EPS_MM, true) };
             let before = runs.len();
-            for ring in outline.centres(r + more, &taken) {
+            for ring in outline.centres(r + leave + more, &taken) {
                 runs_of(&ring, level, &reached, &mut runs);
             }
             if runs.len() == before {
@@ -425,7 +427,7 @@ pub(crate) fn corner_pass(job: &ToolpathJobSpec, b: &mut PathBuilder, rest: Opti
                         b.push_local_role(DVec3::new(e.0, e.1, z), MotionType::Feed, MoveRole::Plunge);
                     }
                     for q in &run.pts {
-                        b.feed_local(DVec3::new(q.0, q.1, z));
+                        b.push_local_role(DVec3::new(q.0, q.1, z), MotionType::Feed, MoveRole::Cut);
                     }
                     last_level = run.level;
                     cut = true;
@@ -599,5 +601,24 @@ mod tests {
         for m in [(20.0, 0.1), (39.9, 15.0), (20.0, 29.9), (0.1, 15.0)] {
             assert!(inside(m, &cut), "allowance left at {m:?}");
         }
+    }
+
+    /// Before „Wand schlichten“: the corners are cut, the allowance stays all
+    /// along the wall and no run goes along it.
+    #[test]
+    fn the_allowance_stays_for_the_wall_finishing() {
+        let mut j = job(OperationKind::PocketMilling, &SQUARE, 12.0, 5.0);
+        j.corners.as_mut().unwrap().earlier[0].wall_left = 0.25;
+        j.corners.as_mut().unwrap().leave = 0.25;
+        let tp = super::super::generate(&j, ToolpathId(1)).unwrap();
+        let low = tp.points.iter().map(|p| p.position.z).fold(f64::INFINITY, f64::min);
+        let cut = swept(&tp, 2.5, low);
+        let area = super::super::cam_region::area;
+        let room = ad::offset(&[SQUARE.to_vec()], -0.23, false);
+        assert!(area(&ad::difference(&cut, &room)) < 0.01, "into the allowance");
+        for m in [(20.0, 0.0), (40.0, 15.0), (20.0, 30.0), (0.0, 15.0)] {
+            assert!(tp.points.iter().all(|p| gap((p.position.x, p.position.y), m) > 4.0), "at {m:?}");
+        }
+        assert!(tp.points.iter().any(|p| gap((p.position.x, p.position.y), (2.75, 2.75)) < 0.02), "not in the corner");
     }
 }

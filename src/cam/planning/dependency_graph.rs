@@ -195,10 +195,11 @@ pub fn build_edges_ex(
                     edges.push(DependencyEdge { prerequisite: f.id, dependent: p.id, reason: R_PENCIL });
                 }
             }
-            // Ecken nacharbeiten: after all other cuts along the outline.
+            // Ecken nacharbeiten: after all other cuts along the outline, or
+            // between roughing and „Wand schlichten“ (rough before finish).
             for (f, c) in [(a, b), (b, a)] {
                 let along = |o: &CamOperation| matches!(o.kind, OperationKind::PocketMilling | OperationKind::ContourMilling);
-                if f.feature_id == c.feature_id && along(f) && along(c) && !f.corners && c.corners {
+                if f.feature_id == c.feature_id && along(f) && along(c) && !f.corners && c.corners && !(c.reworks_before_wall() && f.rough_finish == RoughFinish::Finish) {
                     edges.push(DependencyEdge { prerequisite: f.id, dependent: c.id, reason: R_CORNERS });
                 }
             }

@@ -4497,6 +4497,7 @@ fn cancelling_the_paths_keeps_a_consistent_plan() {
     let made = s.cam_engine.operations.iter().filter(|o| o.toolpath_id.is_some()).count();
     assert!(made < all, "stopped early: {made} of {all} · {msg}");
     let took = done.saturating_duration_since(asked).as_secs_f64();
+    eprintln!("whole run {full_secs:.2} s, stopped {took:.2} s after it was asked to");
     assert!(took < 1.0, "stopped {took:.2} s after it was asked to");
     // Consistent: every link has its path, every path its operation.
     for o in &s.cam_engine.operations {
@@ -4923,6 +4924,130 @@ fn corners_of_a_pocket_are_reworked() {
     assert_eq!(s.cam_engine.operations.iter().filter(|o| !o.corners && o.feature_id == f).count(), 1);
 }
 
+/// The auto plan (2027-01-01): between a pocket's roughing and its „Wand
+/// schlichten“ the smaller cutter takes only the corners and leaves the
+/// allowance, then one pass runs along the whole wall. Where the last cutter
+/// leaves its radius, a smaller one follows. Every path released.
+#[test]
+fn the_auto_plan_reworks_corners() {
+    use crate::cam::operations::{OperationKind as K, RoughFinish as R};
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    for c in ["feature.recognize", "stock.from_model", "plan.auto", "plan.toolpaths"] {
+        assert_eq!(run(&mut s, c).0, Dispatch::Ran, "{c}: {}", s.status);
+    }
+    let e = &s.cam_engine;
+    let place = |id| e.operation_order.iter().position(|x| *x == id).unwrap();
+    let d = |o: &crate::cam::operations::CamOperation| s.cam.tools[&o.tool_id.unwrap()].diameter;
+    let (mut between, mut after) = (0, 0);
+    for id in &e.operation_order {
+        let o = e.operation(*id).unwrap();
+        eprintln!("{} Ø{} {:?} {:?} path {} {:?}", o.name, d(o), o.rough_finish, o.finish, o.toolpath_id.is_some(), o.strategy_notes.last());
+        if !o.corners {
+            continue;
+        }
+        assert!(o.toolpath_id.is_some(), "{}: {:?}", o.name, o.strategy_notes);
+        assert_ne!(s.cam.pocket_export_ok.get(&o.toolpath_id.unwrap()), Some(&false), "{}", o.name);
+        let of = |rf| e.operations.iter().find(|p| p.feature_id == o.feature_id && p.kind == K::PocketMilling && !p.corners && p.rough_finish == rf);
+        if o.reworks_before_wall() {
+            between += 1;
+            let (rough, fin) = (of(R::Rough).unwrap(), of(R::Finish).unwrap());
+            assert!(place(rough.id) < place(*id) && place(*id) < place(fin.id), "{}", o.name);
+            assert!(d(rough) > d(o) && o.tool_id == fin.tool_id);
+            let want = if d(fin) >= 4.0 { 1 } else { 2 };
+            assert!(fin.finish.wall_passes <= want, "{}: {} passes", fin.name, fin.finish.wall_passes);
+            assert!((rough.finish.wall_total() - fin.finish.wall_total()).abs() < 1e-9);
+            assert!(fin.toolpath_id.is_some(), "{}", fin.name);
+        } else {
+            after += 1;
+            let along = e.operations.iter().filter(|p| p.feature_id == o.feature_id && p.kind == o.kind && p.id != o.id);
+            for p in along {
+                assert!(place(p.id) < place(*id) && d(p) > d(o), "{} after {}", o.name, p.name);
+            }
+        }
+    }
+    eprintln!("between {between}, after {after}");
+    assert!(after > 0);
+    // Planned again: the same, none twice.
+    let n = e.operations.len();
+    run(&mut s, "plan.auto");
+    assert_eq!(s.cam_engine.operations.len(), n);
+}
+
+/// A pocket with a side arm only a small cutter gets into: roughed with the
+/// large one, arm and corners with the small one, then one pass along the
+/// whole wall; all released.
+#[test]
+fn the_auto_plan_reworks_corners_before_the_wall_finishing() {
+    use crate::cam::operations::{OperationKind as K, RoughFinish as R};
+    use glam::DVec3;
+    use opencascade::primitives::{Edge, Face, Shape, Wire};
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("arm.step");
+    let body = Shape::box_from_corners(DVec3::ZERO, DVec3::new(120.0, 90.0, 20.0));
+    let at = [(15.0, 15.0), (85.0, 15.0), (85.0, 40.0), (100.0, 40.0), (100.0, 50.0), (85.0, 50.0), (85.0, 75.0), (15.0, 75.0)].map(|(x, y)| DVec3::new(x, y, 12.0));
+    let edges: Vec<Edge> = (0..at.len()).map(|i| Edge::segment(at[i], at[(i + 1) % at.len()])).collect();
+    let room: Shape = Face::from_wire(&Wire::from_edges(&edges)).extrude(DVec3::Z * 10.0).into();
+    crate::cad::step_io::write_step(&body.subtract(&room).into(), &step).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    for c in ["feature.recognize", "stock.from_model", "plan.auto", "plan.toolpaths"] {
+        assert_eq!(run(&mut s, c).0, Dispatch::Ran, "{c}: {}", s.status);
+    }
+    let e = &s.cam_engine;
+    let ops: Vec<_> = e.operation_order.iter().filter_map(|id| e.operation(*id)).filter(|o| o.kind == K::PocketMilling).collect();
+    for o in &ops {
+        let t = &s.cam.tools[&o.tool_id.unwrap()];
+        let feed: f64 = o.toolpath_id.map_or(0.0, |p| s.cam.toolpaths[&p].points.windows(2).filter(|w| w[1].motion == crate::cam::toolpath::MotionType::Feed).map(|w| w[0].position.distance(w[1].position)).sum());
+        eprintln!("{} Ø{} {:?} {:?} {feed:.0} mm {:#?}", o.name, t.diameter, o.rough_finish, o.finish, o.strategy_notes);
+    }
+    assert_eq!(ops.iter().take(3).map(|o| (o.corners, o.rough_finish)).collect::<Vec<_>>(), [(false, R::Rough), (true, R::Rough), (false, R::Finish)]);
+    assert_eq!(ops[2].finish.wall_passes, 1);
+    assert_eq!(ops[1].tool_id, ops[2].tool_id);
+    assert!((ops[0].finish.wall_total() - ops[2].finish.wall_total()).abs() < 1e-9);
+    for o in &ops {
+        assert_eq!(s.cam.pocket_export_ok.get(&o.toolpath_id.expect("a path")), Some(&true), "{}", o.name);
+    }
+}
+
+/// A pocket with a neck only the small cutter passes: the pair with the
+/// corners between; without them (taken out, switched off) the wall
+/// finishing takes as many passes as before.
+#[test]
+fn without_the_corner_operation_the_wall_finishing_takes_the_corners() {
+    use crate::cam::operations::{OperationKind as K, RoughFinish as R, defaults_for_kind};
+    use crate::cam::tool::CuttingToolSpec;
+    use crate::scene::object_id::{OperationId, ToolId};
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    run(&mut s, "feature.recognize");
+    let f = s.cam_engine.features.iter().find(|f| f.kind == crate::cam::FeatureKind::Pocket).unwrap().clone();
+    let tools = [CuttingToolSpec::end_mill(ToolId(1), "a", 12.0), CuttingToolSpec::end_mill(ToolId(2), "b", 6.0)];
+    for (id, tool, rf, corners) in [(901, 1, R::Rough, false), (902, 2, R::Rough, true), (903, 2, R::Finish, false)] {
+        let mut o = defaults_for_kind(OperationId(id), f.id, K::PocketMilling);
+        (o.tool_id, o.rough_finish, o.corners) = (Some(ToolId(tool)), rf, corners);
+        o.approach = f.orientation;
+        (o.finish.wall_passes, o.finish.wall_step) = (1, 0.3);
+        s.cam_engine.operations.push(o);
+    }
+    let rough = s.cam_engine.operation(OperationId(901)).unwrap().clone();
+    let fin = s.cam_engine.operation_mut(OperationId(903)).unwrap();
+    assert_eq!(crate::cam::cutting_data::match_wall_finish(fin, 6.0, &rough, 12.0, true), Some(1));
+    s.cam_engine.recompute_order();
+    assert_eq!(s.cam_engine.operation_order, [901, 902, 903].map(OperationId));
+    let jobs = |s: &AppState| s.cam_engine.toolpath_jobs(&tools, None);
+    let j = jobs(&s);
+    assert_eq!(j.len(), 3);
+    assert_eq!(j[1].corners.as_ref().unwrap().leave, 0.3);
+    assert_eq!(j[2].finish.wall_passes, 1);
+    s.cam_engine.operation_mut(OperationId(902)).unwrap().enabled = false;
+    // 0.3 + 3 · 0.4142 = 1.54 mm in steps of 0.3.
+    assert_eq!(jobs(&s).last().unwrap().finish.wall_passes, 6);
+    s.cam_engine.remove_operation(OperationId(902));
+    assert_eq!(jobs(&s).last().unwrap().finish.wall_passes, 6);
+}
+
 /// The inner corner of an angle's outer contour.
 #[test]
 fn the_inner_corner_of_an_angle_is_reworked() {
@@ -4940,4 +5065,9 @@ fn the_inner_corner_of_an_angle_is_reworked() {
     s.stock_spec = crate::cam::stock_spec::StockSpec { x_neg: 3.0, x_pos: 3.0, y_neg: 3.0, y_pos: 3.0, z_neg: 0.0, z_pos: 1.0, ..Default::default() };
     commands::create_stock_from_spec(&mut s).unwrap();
     assert_eq!(with_corners(&mut s, "strat.contour", |f| f.kind == crate::cam::FeatureKind::Contour), 1);
+    // The auto plan adds it, too, once.
+    run(&mut s, "plan.auto");
+    run(&mut s, "plan.toolpaths");
+    let contour = |s: &AppState| s.cam_engine.operations.iter().filter(|o| o.kind == crate::cam::operations::OperationKind::ContourMilling).map(|o| (o.corners, o.toolpath_id.is_some())).collect::<Vec<_>>();
+    assert_eq!(contour(&s), [(false, true), (true, true)]);
 }

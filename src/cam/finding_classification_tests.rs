@@ -153,7 +153,8 @@ mod tests {
         // The Ø8 blind hole owns its floor (2026-12-05): no Planfräsen for it — 16.
         // Its flat floor is milled after the drilling (2026-12-08) — 17.
         // The stairs of the Stufenfräsen on F12 are finished (2026-12-23) — 18.
-        assert_eq!(engine.operations.len(), 18);
+        // The corners of four pockets are reworked (2027-01-01) — 22.
+        assert_eq!(engine.operations.len(), 22);
         // M36: Innenkontur 26 rejected by the engagement guard — 22 → 21 paths.
         // M57: the Ø6 bore under the Ø14 step no longer plunges an end mill
         // that is not marked centre cutting (closest drill Ø8 → Infeasible) — 20.
@@ -168,7 +169,8 @@ mod tests {
         // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
         // The slanted F12 is step milled (2026-12-18); that needs the B-Rep,
         // which this headless pipeline has not: no path for it — 16.
-        assert_eq!(cam.toolpaths.len(), 16);
+        // Ecken nacharbeiten of four pockets (2027-01-01) — 20.
+        assert_eq!(cam.toolpaths.len(), 20);
         let fs = &engine.machine_findings;
         // M38: the duplicate Innenkontur and its guard finding are gone (M36: 12).
         // M57: 10 — the Ø12-step bore is Infeasible already (closest axially

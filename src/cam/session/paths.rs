@@ -5,6 +5,9 @@ use super::*;
 /// The guard's fine field round an engraving goes this far beyond the tool [mm].
 const ENGRAVING_FIELD_MARGIN_MM: f64 = 1.0;
 
+/// Cells on which the balance of „Wand schlichten“ is drawn [mm].
+const WALL_BALANCE_CELL_MM: f64 = 0.3;
+
 impl CamSession {
     pub(super) fn generate_planned_toolpaths_pass(
         &mut self,
@@ -710,7 +713,15 @@ impl CamSession {
             // the guard, its highest point (M36 — no layer more than ap).
             let job_lowered;
             let sloped = engine.feature(job.feature.feature_id).is_some_and(|f| f.is_tube_window());
-            let job = match guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame, sloped || job.corners.is_some())) {
+            let top = guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame, sloped || job.corners.is_some()));
+            // „Wand schlichten“: the allowance stands as high as the roughing
+            // began, too thin for the field's cells to show it.
+            let wall_allowance = self.allowance_top(engine, job, job_frame.z);
+            let top = match wall_allowance {
+                Some(h) => top.map(|s| s.max(h)),
+                None => top,
+            };
+            let job = match top {
                 Some(s) => {
                     let mut j = job.clone();
                     j.feature.material_top_axis = Some(s);
@@ -724,7 +735,11 @@ impl CamSession {
             let with_material;
             let job = if job.corners.is_some() {
                 let mut j = job.clone();
+                // (Layers from the highest material the fine field shows.)
                 let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles, &mut kept_fine));
+                if let Some(h) = fine.as_ref().and_then(|f| outline_material_top(job, &f.field, &job_frame, true)) {
+                    j.feature.material_top_axis = j.feature.material_top_axis.map(|t| t.max(h));
+                }
                 if let Some(c) = j.corners.as_mut() {
                     c.material = fine.map(|f| std::sync::Arc::new(f.field));
                 }
@@ -1571,6 +1586,9 @@ impl CamSession {
                             let footprint = pending_pocket_diag.as_ref().and_then(|d| {
                                 d.material_region
                                     .clone()
+                                    // What stays for „Wand schlichten“ is
+                                    // not this operation's to take.
+                                    .map(|r| r.without_allowance(job.corners.as_ref().map_or(0.0, |c| c.leave)))
                                     .map(|r| (r, d.material_reach_radius_mm))
                             });
                             // 3+1: the region is in the job frame (pocket
@@ -1601,8 +1619,18 @@ impl CamSession {
                             // drowns in them. The balance is then drawn on a
                             // fine grid around the pocket: the stock's own
                             // columns, less what this plan took before.
-                            let mut fine = if turned { None } else { footprint.as_ref().and_then(|(r, _)| {
-                                self.fine_pocket_volume(vol, r).or_else(|| job.corners.as_ref().and_then(|c| self.fine_corner_volume(r, c.cell_mm(0.5 * job.tool.diameter), &guard_priors)))
+                            let mut fine = if turned && job.corners.is_none() && wall_allowance.is_none() { None } else { footprint.as_ref().and_then(|(r, _)| {
+                                (!turned).then(|| self.fine_pocket_volume(vol, r)).flatten().or_else(|| {
+                                    // (Likewise what only a corner or the
+                                    // thin allowance on the walls holds.)
+                                    let cell = match &job.corners {
+                                        Some(c) => c.cell_mm(0.5 * job.tool.diameter),
+                                        None => wall_allowance.map(|_| WALL_BALANCE_CELL_MM)?,
+                                    };
+                                    // (Turned, the region is in the job frame.)
+                                    let ring: Vec<DVec3> = r.outer_polyline.iter().map(|p| if turned { job_frame.world(*p) } else { *p }).collect();
+                                    self.fine_corner_volume(&ring, job_frame.z, cell, &guard_priors)
+                                })
                             }) };
                             let before = match fine.as_ref() {
                                 Some(f) => footprint.as_ref().and_then(|(r, reach)| sample(f, r, *reach)),
@@ -1637,7 +1665,7 @@ impl CamSession {
                                 );
                                 if let Some(f) = fine.as_mut() {
                                     let flute = job.tool.flute_length.max(0.0);
-                                    if job.corners.is_some() {
+                                    if job.corners.is_some() || wall_allowance.is_some() {
                                         Self::carve_near(f, path, radius, job_frame.z, profile, flute);
                                     } else {
                                         f.apply_toolpath_append(path, 1.0, radius, job_frame.z, profile, flute);

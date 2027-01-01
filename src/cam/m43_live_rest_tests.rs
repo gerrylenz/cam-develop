@@ -413,7 +413,8 @@ fn m47_gallery_plan_has_no_gouge_refusals() {
     // The slanted face F12 is Stufenfräsen instead of a tilted facing the
     // 3-axis machine cannot run (2026-12-18); its 3D roughing needs the
     // part's B-Rep, which this pipeline has no document for — 16.
-    assert_eq!((paths, nothing), (16, 0), "gallery paths");
+    // Ecken nacharbeiten of four pockets (2027-01-01) — 20.
+    assert_eq!((paths, nothing), (20, 0), "gallery paths");
     let f5 = engine.features.iter().find(|f| f.name.ends_with("F5")).unwrap().id;
     assert!(
         engine.operations.iter().any(|o| o.feature_id == f5
@@ -514,7 +515,7 @@ fn m55_scoped_pocket_plan_replaces_only_marked() {
     let old_marked: Vec<_> = engine
         .operations
         .iter()
-        .filter(|o| o.feature_id == f10 || o.feature_id == f42)
+        .filter(|o| (o.feature_id == f10 || o.feature_id == f42) && !o.corners)
         .map(|o| o.id)
         .collect();
     let msg = engine.run_scoped_plan(&tools, cam.wcs_origin, cam.stock.as_ref(), &marked, K::PocketMilling);
@@ -527,9 +528,10 @@ fn m55_scoped_pocket_plan_replaces_only_marked() {
         .map(|o| o.id)
         .collect();
     assert_eq!(others_before, others_after);
+    // (Ecken nacharbeiten of the auto plan stays beside it.)
     // Each pocket: exactly one Taschenfräsen (rough + finishing passes), new id.
     for f in [f10, f42] {
-        let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == f).collect();
+        let ops: Vec<_> = engine.operations.iter().filter(|o| o.feature_id == f && !o.corners).collect();
         assert_eq!(ops.len(), 1, "{msg}");
         assert!(ops.iter().all(|o| o.kind == K::PocketMilling && !old_marked.contains(&o.id)));
         assert!(ops.iter().all(|o| o.rough_finish == RoughFinish::Single && o.finish.wall_passes > 0));

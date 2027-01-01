@@ -1500,6 +1500,15 @@ pub(crate) fn as_corners(op: &mut CamOperation, feat: &CamFeature, tool: &Cuttin
     apply_tool_defaults(op, tool);
 }
 
+/// The outline of `feat` the operation `last` runs along, as its cutters see
+/// it.
+pub(crate) fn corner_outline(feat: &CamFeature, last: &CamOperation) -> Option<crate::cam::toolpath_gen::corners::Outline> {
+    let frame = crate::cam::cut_frame::CutFrame::from_approach(feat.position, last.approach);
+    let ring = feat.boundary_polyline.iter().map(|p| frame.local_xy(*p)).collect();
+    let outside = last.kind == OperationKind::ContourMilling && !feat.inner_contour && !feat.is_tube_window();
+    crate::cam::toolpath_gen::corners::Outline::new(ring, outside)
+}
+
 /// The cutter for the corners a cutter of Ø `before` left in `feat` (`last`:
 /// the operation it ran in): the largest that gets into rounded corners
 /// completely, in sharp ones the largest up to half that Ø, else the smallest.
@@ -1515,10 +1524,7 @@ pub(crate) fn corner_tool<'a>(
     const NOTHING_MM2: f64 = 0.2;
     /// This share may stay for a still smaller cutter.
     const ALL_BUT: f64 = 0.02;
-    let frame = crate::cam::cut_frame::CutFrame::from_approach(feat.position, last.approach);
-    let ring = feat.boundary_polyline.iter().map(|p| frame.local_xy(*p)).collect();
-    let outside = last.kind == OperationKind::ContourMilling && !feat.inner_contour && !feat.is_tube_window();
-    let Some(outline) = crate::cam::toolpath_gen::corners::Outline::new(ring, outside) else {
+    let Some(outline) = corner_outline(feat, last) else {
         return Err(Refusal::new(&feat.name, t!("toolpath_gen.contour_line_missing")));
     };
     let r0 = 0.5 * before;
@@ -2988,6 +2994,10 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
     // M49 — second pass: weigh every pocket again knowing all tools the rest of
     // the plan uses (the first pass sees only features planned before it).
     reweigh_pocket_tools(&mut operations, input.features, input.tools, brep_map, input.stock, &outside);
+    // Ecken nacharbeiten (a strategy chosen on the ribbon stays just that).
+    if input.scope.is_none() {
+        super::auto_corners::add_corners(&mut operations, input.features, input.tools, input.stock, input.setups, ids);
+    }
     pocket_flute_findings(&mut operations, input.features, input.tools, input.stock, &mut findings);
 
     let assigned = operations.iter().filter(|o| o.tool_id.is_some()).count();

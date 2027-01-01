@@ -439,6 +439,7 @@ mod tests {
         // Bohrungsgrund planen of the Ø8 blind hole (2026-12-08) — 17.
         // Step milling F12 needs the B-Rep, which this headless pipeline has
         // not: no path for it — 16.
-        assert_eq!(report.toolpaths, 16, "{}", report.status_line());
+        // Ecken nacharbeiten of four pockets (2027-01-01) — 20.
+        assert_eq!(report.toolpaths, 20, "{}", report.status_line());
     }
 }
