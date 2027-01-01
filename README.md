@@ -61,11 +61,11 @@ Linux x86_64 (glibc ≥ 2.39, e.g. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 Older versions and checksums are under
 [Releases](https://github.com/gerrylenz/cambene/releases). Some
 versions come with a portable ZIP for Windows, most recently
-[v0.7.199](https://github.com/gerrylenz/cambene/releases/tag/v0.7.199): unpack it and
+[v0.7.256](https://github.com/gerrylenz/cambene/releases/tag/v0.7.256): unpack it and
 start `CAMbene.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.199](https://github.com/gerrylenz/cambene/releases/tag/v0.7.199) has a ZIP for Macs with an
+**macOS (experimental):** [v0.7.256](https://github.com/gerrylenz/cambene/releases/tag/v0.7.256) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `CAMbene.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
