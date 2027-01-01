@@ -26,6 +26,7 @@ pub mod template_window;
 pub mod surface_window;
 pub mod svg_icons;
 pub mod theme;
+pub(crate) mod tips;
 pub mod title_bar;
 pub mod setup_window;
 pub mod view_gizmo;

@@ -5,6 +5,7 @@
 use crate::app::state::AppState;
 use crate::cad::shapes::{self, BarAxis, CORNERS, MAX_MM, MIN_MM, ShapeKind, ShapeSpec, TriangleKind};
 use crate::i18n::units::UnitField;
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 use glam::{DVec2, DVec3};
 use std::path::PathBuf;
@@ -143,52 +144,57 @@ fn preview(ui: &mut egui::Ui, spec: &ShapeSpec) {
 
 fn sizes(ui: &mut egui::Ui, s: &mut ShapeSpec) {
     use ShapeKind as K;
+    crate::ui::tips::rows(ui, egui::Id::new("shape_size_tips"), |ui| {
+    let name = |ui: &mut egui::Ui, key: &str| {
+        crate::ui::tips::row_begins(ui, crate::ui::tips::of(key));
+        ui.label(crate::i18n::tr(key));
+    };
     egui::Grid::new("shape_sizes").num_columns(2).spacing([14.0, 7.0]).show(ui, |ui| {
-        let row = |ui: &mut egui::Ui, label: &str, v: &mut f64| {
-            ui.label(label);
+        let row = |ui: &mut egui::Ui, key: &str, v: &mut f64| {
+            name(ui, key);
             ui.add(egui::DragValue::new(v).speed(0.5).range(MIN_MM..=MAX_MM).unit(" mm").max_decimals(3));
             ui.end_row();
         };
         match s.kind {
             K::Rect | K::Frame => {
-                row(ui, t!("shapes.length_x"), &mut s.len_x);
-                row(ui, t!("shapes.width_y"), &mut s.len_y);
+                row(ui, "shapes.length_x", &mut s.len_x);
+                row(ui, "shapes.width_y", &mut s.len_y);
                 if s.kind == K::Frame {
-                    row(ui, t!("shapes.wall"), &mut s.frame_wall);
+                    row(ui, "shapes.wall", &mut s.frame_wall);
                 }
             }
             K::Triangle => {
-                ui.label(t!("shapes.triangle"));
+                name(ui, "shapes.triangle");
                 ui.vertical(|ui| {
                     ui.radio_value(&mut s.triangle, TriangleKind::Equal, t!("shapes.triangle_equal"));
                     ui.radio_value(&mut s.triangle, TriangleKind::Isosceles, t!("shapes.triangle_isosceles"));
                     ui.radio_value(&mut s.triangle, TriangleKind::Right, t!("shapes.triangle_right"));
                 });
                 ui.end_row();
-                row(ui, t!("shapes.base"), &mut s.len_x);
+                row(ui, "shapes.base", &mut s.len_x);
                 if s.triangle != TriangleKind::Equal {
-                    row(ui, t!("shapes.triangle_height"), &mut s.len_y);
+                    row(ui, "shapes.triangle_height", &mut s.len_y);
                 }
             }
             K::Polygon => {
-                ui.label(t!("shapes.corners"));
+                name(ui, "shapes.corners");
                 ui.add(egui::DragValue::new(&mut s.corners).speed(0.05).range(CORNERS));
                 ui.end_row();
-                row(ui, t!("shapes.flats"), &mut s.flats);
+                row(ui, "shapes.flats", &mut s.flats);
             }
             K::Disc | K::Shaft | K::Tube => {
-                row(ui, t!("shapes.diameter"), &mut s.diameter);
+                row(ui, "shapes.diameter", &mut s.diameter);
                 if s.kind == K::Tube {
-                    row(ui, t!("shapes.wall"), &mut s.tube_wall);
-                    ui.label(t!("shapes.bore"));
+                    row(ui, "shapes.wall", &mut s.tube_wall);
+                    name(ui, "shapes.bore");
                     ui.label(crate::i18n::units::shown(format!("{:.2} mm", (s.diameter - 2.0 * s.tube_wall).max(0.0))));
                     ui.end_row();
                 }
             }
         }
         if s.kind.bar() {
-            row(ui, t!("shapes.length"), &mut s.length);
-            ui.label(t!("shapes.axis"));
+            row(ui, "shapes.length", &mut s.length);
+            name(ui, "shapes.axis");
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut s.axis, BarAxis::X, t!("shapes.axis_x"));
                 ui.selectable_value(&mut s.axis, BarAxis::Y, t!("shapes.axis_y"));
@@ -196,8 +202,9 @@ fn sizes(ui: &mut egui::Ui, s: &mut ShapeSpec) {
             });
             ui.end_row();
         } else {
-            row(ui, t!("shapes.height"), &mut s.height);
+            row(ui, "shapes.height", &mut s.height);
         }
+    });
     });
 }
 
@@ -233,7 +240,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal(|ui| {
                 for k in ShapeKind::ALL {
-                    ui.selectable_value(&mut w.spec.kind, k, k.label());
+                    ui.selectable_value(&mut w.spec.kind, k, k.label()).tip(t!("shapes.kind_tip"));
                 }
             });
             ui.add_space(8.0);
@@ -257,12 +264,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             use crate::ui::chrome::{icon_button, icon_button_enabled};
             close |= icon_button(ui, "close", t!("common.cancel")).clicked();
             let ready = bad.is_none() && !busy && !importing;
-            if icon_button_enabled(ui, ready, "check", if loaded { t!("shapes.replace") } else { t!("shapes.create") }).clicked() {
+            if icon_button_enabled(ui, ready, "check", if loaded { t!("shapes.replace") } else { t!("shapes.create") }).tip(t!("shapes.create_tip")).clicked() {
                 start = Some(false);
             }
             if loaded {
                 let r = icon_button_enabled(ui, ready && beside.is_ok(), "part_add", t!("shapes.beside"));
-                if r.on_hover_text(beside.err().unwrap_or(t!("shapes.beside_tip"))).clicked() {
+                if r.tip(beside.err().unwrap_or(t!("shapes.beside_tip"))).clicked() {
                     start = Some(true);
                 }
             }

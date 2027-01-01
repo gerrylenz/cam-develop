@@ -4,6 +4,7 @@
 //! milled as pockets, cut through the part or cut out of it
 //! ([`crate::app::drawing`]).
 
+use crate::ui::tips::Tip as _;
 use crate::app::drawing::{DrawingDialog, DrawingUse, Written, TEXT_HEIGHT};
 use crate::app::fonts;
 use crate::app::state::AppState;
@@ -94,7 +95,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                apply = ui.add_enabled(bad.is_none() && !busy && !importing, egui::Button::new(t!("template.apply"))).clicked();
+                apply = ui.add_enabled(bad.is_none() && !busy && !importing, egui::Button::new(t!("template.apply"))).tip(t!("template.apply_tip")).clicked();
                 cancel = ui.button(t!("template.cancel")).clicked();
                 if busy {
                     ui.spinner();
@@ -145,7 +146,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
 /// cannot be read (the one before stays).
 fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
     let l = &mut w.letters;
-    let edit = ui.add(egui::TextEdit::multiline(&mut l.text).id(egui::Id::new("lettering_text")).desired_rows(2).desired_width(f32::INFINITY).hint_text(t!("lettering.hint")));
+    let edit = ui.add(egui::TextEdit::multiline(&mut l.text).id(egui::Id::new("lettering_text")).desired_rows(2).desired_width(f32::INFINITY).hint_text(t!("lettering.hint"))).tip(t!("lettering.text_tip"));
     let first = egui::Id::new("lettering_first");
     let now = ui.ctx().cumulative_pass_nr();
     if ui.data(|m| m.get_temp::<u64>(first)).is_none_or(|seen| now > seen + 1) {
@@ -158,7 +159,7 @@ fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
     ui.data_mut(|m| m.insert_temp(first, now));
     let mut chosen = Ok(());
     ui.horizontal(|ui| {
-        ui.label(t!("lettering.font"));
+        ui.label(t!("lettering.font")).tip(t!("lettering.font_tip"));
         let mut family: Option<fonts::Family> = None;
         egui::ComboBox::from_id_salt("lettering_font")
             .selected_text(&w.font.family)
@@ -194,7 +195,9 @@ fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
                 if family.is_some() {
                     ui.memory_mut(|m| m.close_popup());
                 }
-            });
+            })
+            .response
+            .tip(t!("lettering.font_tip"));
         if let Some(f) = family {
             // The same style again where the family has it.
             let style = f.offered(&l.text).find(|s| s.name == w.font.style.name).or_else(|| f.offered(&l.text).next());
@@ -210,7 +213,9 @@ fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
                         style = Some(*s);
                     }
                 }
-            });
+            })
+            .response
+            .tip(t!("lettering.style_tip"));
         });
         if let Some(s) = style {
             let name = w.font.family.clone();
@@ -225,10 +230,10 @@ fn text_fields(ui: &mut egui::Ui, w: &mut Written) -> Result<(), String> {
         ui.label(t!("lettering.spacing")).on_hover_text(t!("lettering.spacing_hint"));
         ui.add(egui::DragValue::new(&mut l.spacing).range(-50.0..=300.0).speed(0.5).max_decimals(1).suffix(" %")).on_hover_text(t!("lettering.spacing_hint"));
         ui.add_enabled_ui(lines, |ui| {
-            ui.label(t!("lettering.line"));
-            ui.add(egui::DragValue::new(&mut l.line).range(30.0..=400.0).speed(1.0).max_decimals(0).suffix(" %"));
+            ui.label(t!("lettering.line")).tip(t!("lettering.line_tip"));
+            ui.add(egui::DragValue::new(&mut l.line).range(30.0..=400.0).speed(1.0).max_decimals(0).suffix(" %")).tip(t!("lettering.line_tip"));
             for (a, name) in [(Align::Left, t!("lettering.left")), (Align::Centre, t!("lettering.centre")), (Align::Right, t!("lettering.right"))] {
-                ui.selectable_value(&mut l.align, a, name);
+                ui.selectable_value(&mut l.align, a, name).tip(t!("lettering.align_tip"));
             }
         });
     });
@@ -239,17 +244,17 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64, laser: bool) {
     let natural = d.template.size().x;
     let corner = d.area().0;
     egui::Grid::new("engrave_template_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
-        ui.label(t!("template.width"));
+        ui.label(t!("template.width")).tip(t!("template.width_tip"));
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut d.place.width).range(crate::app::drawing::MIN_WIDTH..=5000.0).speed(0.5).max_decimals(2).unit(" mm"));
+            ui.add(egui::DragValue::new(&mut d.place.width).range(crate::app::drawing::MIN_WIDTH..=5000.0).speed(0.5).max_decimals(2).unit(" mm")).tip(t!("template.width_tip"));
             ui.label(egui::RichText::new(t!("template.height", h = format!("{:.1}", d.place.width * aspect * d.place.stretch))).weak());
         });
         ui.end_row();
         // A text is set anew in every size: its letters' height says it.
         if d.text.is_none() {
-            ui.label(t!("template.scale"));
+            ui.label(t!("template.scale")).tip(t!("template.scale_tip"));
             let mut pct = if natural > 1e-9 { d.place.width / natural * 100.0 } else { 100.0 };
-            if ui.add(egui::DragValue::new(&mut pct).range(0.1..=100_000.0).speed(1.0).max_decimals(1).suffix(" %")).changed() {
+            if ui.add(egui::DragValue::new(&mut pct).range(0.1..=100_000.0).speed(1.0).max_decimals(1).suffix(" %")).tip(t!("template.scale_tip")).changed() {
                 d.place.width = natural * pct / 100.0;
             }
             ui.end_row();
@@ -261,7 +266,7 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64, laser: bool) {
                 if ui.add(egui::DragValue::new(&mut pct).range(1.0..=10_000.0).speed(1.0).max_decimals(1).suffix(" %")).on_hover_text(t!("template.stretch_hint")).changed() {
                     d.place.stretch = pct / 100.0;
                 }
-                if ui.button(t!("template.unstretch")).clicked() {
+                if ui.button(t!("template.unstretch")).tip(t!("template.unstretch_tip")).clicked() {
                     d.place.stretch = 1.0;
                 }
             });
@@ -275,19 +280,19 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64, laser: bool) {
             }
             ui.end_row();
         }
-        ui.label(t!("drawing.angle"));
+        ui.label(t!("drawing.angle")).tip(t!("drawing.angle_tip"));
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut d.place.angle_deg).range(-360.0..=360.0).speed(1.0).max_decimals(2).suffix("°"));
-            if ui.button("+90°").clicked() {
+            ui.add(egui::DragValue::new(&mut d.place.angle_deg).range(-360.0..=360.0).speed(1.0).max_decimals(2).suffix("°")).tip(t!("drawing.angle_tip"));
+            if ui.button("+90°").tip(t!("drawing.quarter_tip")).clicked() {
                 d.place.angle_deg = (d.place.angle_deg + 90.0).rem_euclid(360.0);
             }
         });
         ui.end_row();
         ui.label("");
-        ui.checkbox(&mut d.place.mirror, t!("drawing.mirror"));
+        ui.checkbox(&mut d.place.mirror, t!("drawing.mirror")).tip(t!("drawing.mirror_tip"));
         ui.end_row();
         ui.label("");
-        if ui.button(t!("drawing.centre")).clicked() {
+        if ui.button(t!("drawing.centre")).tip(t!("drawing.centre_tip")).clicked() {
             let (lo, hi) = d.area();
             d.place.center = 0.5 * (lo + hi);
         }
@@ -307,11 +312,9 @@ fn fields(ui: &mut egui::Ui, d: &mut DrawingDialog, aspect: f64, laser: bool) {
         }
         // Under the laser power and feed decide how deep it gets.
         if d.what.has_depth() && !laser {
-            ui.label(t!("template.depth"));
-            let r = ui.add(egui::DragValue::new(&mut d.depth).range(0.01..=500.0).speed(0.05).max_decimals(2).unit(" mm"));
-            if d.what == DrawingUse::Engrave {
-                r.on_hover_text(t!("template.depth_hint"));
-            }
+            let tip = if d.what == DrawingUse::Engrave { t!("template.depth_hint") } else { t!("template.depth_tip") };
+            ui.label(t!("template.depth")).tip(tip);
+            ui.add(egui::DragValue::new(&mut d.depth).range(0.01..=500.0).speed(0.05).max_decimals(2).unit(" mm")).tip(tip);
             ui.end_row();
         }
     });

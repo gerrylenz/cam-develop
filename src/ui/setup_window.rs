@@ -6,6 +6,7 @@ use crate::app::state::AppState;
 use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName, RotaryConfig};
 use crate::cam::tool_library::MachineClass;
 use crate::ui::chrome::{self, IconKind};
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 use glam::DVec3;
 
@@ -55,7 +56,12 @@ const GROUPS: &[(&str, &[Page])] = &[
 ];
 
 const WIN_W: f32 = 920.0;
-const WIN_H: f32 = 620.0;
+fn win_h() -> f32 {
+    #[cfg(test)]
+    return crate::ui::tips::audit::height(620.0);
+    #[cfg(not(test))]
+    620.0
+}
 const NAV_W: f32 = 196.0;
 
 fn page_key() -> egui::Id {
@@ -157,11 +163,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .collapsible(false)
         .resizable(false)
         .movable(true)
-        .default_pos(ctx.screen_rect().center() - egui::vec2(WIN_W * 0.5, WIN_H * 0.5))
+        .default_pos(ctx.screen_rect().center() - egui::vec2(WIN_W * 0.5, win_h() * 0.5))
         .show(ctx, |ui| {
             ui.set_width(WIN_W);
             ui.set_max_width(WIN_W);
-            ui.set_height(WIN_H);
+            ui.set_height(win_h());
             if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
                 ui.memory_mut(|m| m.request_focus(search_id));
             }
@@ -178,11 +184,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                             .id(search_id)
                             .hint_text(t!("setup.search_hint"))
                             .desired_width(220.0),
-                    );
+                    )
+                    .tip(t!("setup.search_tip"));
                 });
             });
             ui.separator();
-            let body_h = WIN_H - 92.0;
+            let body_h = win_h() - 92.0;
             ui.horizontal_top(|ui| {
                 // —— Left navigation ——
                 ui.allocate_ui_with_layout(
@@ -299,6 +306,11 @@ pub(crate) fn contents(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn page_keys() -> Vec<&'static str> {
+    pages().map(|p| p.title).collect()
+}
+
 /// Shows the page with the text key `key` (e.g. `"setup.page.holder"`).
 pub fn open_section(ctx: &egui::Context, key: &str) {
     if let Some(p) = pages().find(|p| p.title == key) {
@@ -337,7 +349,9 @@ fn machine_block(ui: &mut egui::Ui, title: &str, id: &str, add: impl FnOnce(&mut
         ui.add_space(6.0);
         // Rows well apart; a value and its note (inside a cell) a little.
         ui.spacing_mut().item_spacing.y = 5.0;
-        egui::Grid::new(id).num_columns(2).spacing([16.0, 14.0]).min_col_width(130.0).show(ui, add);
+        crate::ui::tips::rows(ui, egui::Id::new((id, "tips")), |ui| {
+            egui::Grid::new(id).num_columns(2).spacing([16.0, 14.0]).min_col_width(130.0).show(ui, add);
+        });
     });
     ui.add_space(4.0);
 }
@@ -353,18 +367,29 @@ fn sub_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 /// A parameter's label with its tooltip, the text of `{key}_tip`.
-fn param(ui: &mut egui::Ui, key: &str) -> egui::Response {
-    ui.label(crate::i18n::tr(key)).on_hover_text(tip(key))
+/// It shows over the whole row.
+fn param(ui: &mut egui::Ui, key: &str) {
+    named(ui, crate::i18n::tr(key), tip(key));
+}
+
+/// A row's label with a tooltip of its own.
+fn named(ui: &mut egui::Ui, label: &str, tip: &str) {
+    crate::ui::tips::row_begins(ui, tip);
+    ui.label(label);
 }
 
 /// [`sub_label`] with its tooltip, the text of `{key}_tip`.
-fn sub_param(ui: &mut egui::Ui, key: &str) -> egui::Response {
-    sub_label(ui, crate::i18n::tr(key)).on_hover_text(tip(key))
+fn sub_param(ui: &mut egui::Ui, key: &str) {
+    sub_named(ui, crate::i18n::tr(key), tip(key));
 }
 
-fn tip(key: &str) -> &'static str {
-    crate::i18n::tr(&format!("{key}_tip"))
+/// [`named`] for an optional value.
+fn sub_named(ui: &mut egui::Ui, label: &str, tip: &str) {
+    crate::ui::tips::row_begins(ui, tip);
+    sub_label(ui, label);
 }
+
+use crate::ui::tips::of as tip;
 
 /// Chuck measures from the chuck STEP the machine uses (`own` empty: the
 /// shipped one).
@@ -640,7 +665,7 @@ const NOTE_W: f32 = WIN_W - NAV_W - 24.0 - 16.0 - 16.0 - 130.0 - 16.0 - 8.0;
 fn language(ui: &mut egui::Ui, state: &mut AppState) {
     use crate::i18n::{self, Lang};
     machine_block(ui, t!("lang.name"), "setup_language_grid", |ui| {
-        ui.label(t!("lang.choice")).on_hover_text(t!("lang.choice_tip"));
+        named(ui, t!("lang.choice"), t!("lang.choice_tip"));
         ui.horizontal_wrapped(|ui| {
             for lang in Lang::all() {
                 if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() && i18n::lang() != lang {
@@ -718,7 +743,7 @@ fn language(ui: &mut egui::Ui, state: &mut AppState) {
 
 fn updates(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("update.setup_title"), "setup_update_grid", |ui| {
-        ui.label(t!("update.setup_auto")).on_hover_text(t!("update.setup_auto_tip"));
+        named(ui, t!("update.setup_auto"), t!("update.setup_auto_tip"));
         ui.checkbox(&mut state.updater.auto_check, t!("update.setup_auto_check"));
         ui.end_row();
         ui.label("");
@@ -1013,7 +1038,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
             note(ui, t!("setup.spin_up_note"));
         });
         ui.end_row();
-        ui.label(t!("setup.stiffness")).on_hover_text(t!("setup.stiffness_hint"));
+        named(ui, t!("setup.stiffness"), t!("setup.stiffness_hint"));
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 commit |= value(ui, &mut m.stiffness_pct, 1.0, 100.0, " %", 0.5);
@@ -1117,7 +1142,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.end_row();
                 if let Some(c) = &mut a.center_wcs {
                     for (l, v) in [("X", &mut c.x), ("Y", &mut c.y), ("Z", &mut c.z)] {
-                        sub_label(ui, &t!("setup.center_coord", axis = l)).on_hover_text(t!("setup.center_coord_tip", axis = l));
+                        sub_named(ui, &t!("setup.center_coord", axis = l), &t!("setup.center_coord_tip", axis = l));
                         ui.add(egui::DragValue::new(v).speed(0.1).unit(" mm"));
                         ui.end_row();
                     }
@@ -1166,7 +1191,7 @@ fn machine(ui: &mut egui::Ui, state: &mut AppState) {
                         (t!("setup.chuck_len"), &mut c.body_len, t!("setup.chuck_len_hint")),
                         (t!("setup.jaw_len"), &mut c.jaw_len, t!("setup.jaw_len_hint")),
                     ] {
-                        sub_label(ui, label).on_hover_text(tip);
+                        sub_named(ui, label, tip);
                         ui.add(egui::DragValue::new(v).speed(0.5).unit(" mm")).on_hover_text(tip);
                         ui.end_row();
                     }
@@ -1391,6 +1416,11 @@ fn cutter(ui: &mut egui::Ui, state: &mut AppState, laser: bool) {
         let r = ui.add_sized([w, 20.0], egui::DragValue::new(v).range(lo..=hi).unit(suffix).speed(speed));
         r.drag_stopped() || r.lost_focus()
     };
+    // (A cell of the cut chart, with the tooltip of its column.)
+    let cell = |ui: &mut egui::Ui, tip: &str, v: &mut f64, lo: f64, hi: f64, suffix: &str, speed: f64, w: f32| -> bool {
+        let r = ui.add_sized([w, 20.0], egui::DragValue::new(v).range(lo..=hi).unit(suffix).speed(speed)).tip(tip);
+        r.drag_stopped() || r.lost_focus()
+    };
     let s = if laser { &mut m.laser } else { &mut m.plasma };
     // Kerf steps finer than the plasma's.
     let fine = if laser { 0.002 } else { 0.01 };
@@ -1411,22 +1441,23 @@ fn cutter(ui: &mut egui::Ui, state: &mut AppState, laser: bool) {
             }
             ui.end_row();
             let n = s.materials.len();
+            let col = |h: &str| tip(&format!("setup.plasma.col_{h}"));
             for (i, mat) in s.materials.iter_mut().enumerate() {
                 if ui.radio(s.active == i, "").on_hover_text(t!("setup.plasma.active")).clicked() {
                     s.active = i;
                 }
-                edited |= ui.add(egui::TextEdit::singleline(&mut mat.name).desired_width(170.0)).lost_focus();
-                edited |= num(ui, &mut mat.thickness, 0.1, 100.0, " mm", 0.1, 70.0);
-                edited |= num(ui, &mut mat.kerf, 0.1, 10.0, " mm", fine, 70.0);
-                edited |= num(ui, &mut mat.feed, 10.0, 30_000.0, "", 10.0, 70.0);
-                edited |= num(ui, &mut mat.pierce_height, 0.0, 20.0, " mm", 0.05, 70.0);
-                edited |= num(ui, &mut mat.pierce_delay, 0.0, 10.0, " s", 0.01, 60.0);
-                edited |= num(ui, &mut mat.cut_height, 0.0, 20.0, " mm", 0.05, 70.0);
+                edited |= ui.add(egui::TextEdit::singleline(&mut mat.name).desired_width(170.0)).tip(col("name")).lost_focus();
+                edited |= cell(ui, col("thickness"), &mut mat.thickness, 0.1, 100.0, " mm", 0.1, 70.0);
+                edited |= cell(ui, col("kerf"), &mut mat.kerf, 0.1, 10.0, " mm", fine, 70.0);
+                edited |= cell(ui, col("feed"), &mut mat.feed, 10.0, 30_000.0, "", 10.0, 70.0);
+                edited |= cell(ui, col("pierce_height"), &mut mat.pierce_height, 0.0, 20.0, " mm", 0.05, 70.0);
+                edited |= cell(ui, col("pierce_delay"), &mut mat.pierce_delay, 0.0, 10.0, " s", 0.01, 60.0);
+                edited |= cell(ui, col("cut_height"), &mut mat.cut_height, 0.0, 20.0, " mm", 0.05, 70.0);
                 if laser {
                     let l = mat.laser.get_or_insert_with(Default::default);
-                    edited |= num(ui, &mut l.power_pct, 1.0, 100.0, " %", 1.0, 60.0);
+                    edited |= cell(ui, col("power"), &mut l.power_pct, 1.0, 100.0, " %", 1.0, 60.0);
                 } else {
-                    edited |= num(ui, &mut mat.amps, 0.0, 400.0, " A", 1.0, 60.0);
+                    edited |= cell(ui, col("amps"), &mut mat.amps, 0.0, 400.0, " A", 1.0, 60.0);
                 }
                 if n > 1 && ui.small_button("✕").on_hover_text(t!("setup.plasma.remove")).clicked() {
                     remove = Some(i);
@@ -1442,7 +1473,7 @@ fn cutter(ui: &mut egui::Ui, state: &mut AppState, laser: bool) {
                 s.active = s.materials.len().saturating_sub(1);
             }
         }
-        if ui.button(t!("setup.plasma.add")).clicked() {
+        if ui.button(t!("setup.plasma.add")).tip(t!("setup.plasma.add_tip")).clicked() {
             let copy = s.material().cloned().unwrap_or_else(if laser { PlasmaMaterial::laser_example } else { PlasmaMaterial::example });
             s.materials.push(copy);
             s.active = s.materials.len() - 1;
@@ -1669,7 +1700,7 @@ fn holder(ui: &mut egui::Ui, state: &mut AppState) {
                 for name in lib.holder_names() {
                     ui.selectable_value(&mut lib.default_holder, name.clone(), &name);
                 }
-            });
+            }).response.tip(t!("setup.default_holder_tip"));
     });
     let lib = &state.cam.tool_library;
     for text in [t!("setup.holder_catalog_note"), t!("setup.holder_all_note")] {
@@ -1814,7 +1845,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(z) = state.cam.tool_library.machine.machine_zero.as_mut() {
             for (i, a) in ["X", "Y", "Z"].into_iter().enumerate() {
                 if plasma && i == 2 {
-                    ui.label(a).on_hover_text(t!("setup.machine_zero_z_plasma_tip"));
+                    named(ui, a, t!("setup.machine_zero_z_plasma_tip"));
                     let was = z[i] - lift;
                     let mut v = was;
                     field(ui, &mut v);
@@ -1822,7 +1853,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
                         z[i] = v + lift;
                     }
                 } else {
-                    ui.label(a).on_hover_text(t!("setup.machine_zero_axis_tip", axis = a));
+                    named(ui, a, &t!("setup.machine_zero_axis_tip", axis = a));
                     field(ui, &mut z[i]);
                 }
                 ui.end_row();
@@ -1860,7 +1891,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
         if let Some(w) = state.cam.tool_library.machine.work_envelope.as_mut() {
             for (label, lo, hi) in [("X", &mut w.x_min, &mut w.x_max), ("Y", &mut w.y_min, &mut w.y_max)] {
-                ui.label(t!("setup.axis_from_to", axis = label)).on_hover_text(t!("setup.axis_from_to_tip", axis = label));
+                named(ui, &t!("setup.axis_from_to", axis = label), &t!("setup.axis_from_to_tip", axis = label));
                 ui.horizontal(|ui| {
                     field(ui, lo);
                     ui.label("…");
@@ -1870,7 +1901,7 @@ fn soft_limits(ui: &mut egui::Ui, state: &mut AppState) {
             }
             if machine_coords {
                 // Machine coordinates: Z has a lower end as well.
-                ui.label(t!("setup.axis_from_to", axis = "Z")).on_hover_text(t!("setup.axis_from_to_tip", axis = "Z"));
+                named(ui, &t!("setup.axis_from_to", axis = "Z"), &t!("setup.axis_from_to_tip", axis = "Z"));
                 ui.horizontal(|ui| {
                     field(ui, &mut w.z_min);
                     ui.label("…");
@@ -1982,7 +2013,7 @@ fn safety(ui: &mut egui::Ui, state: &mut AppState) {
         ui.end_row();
     });
     machine_block(ui, t!("setup.show_keepouts"), "setup_keepout_grid", |ui| {
-        ui.label(t!("setup.display")).on_hover_text(t!("setup.keepouts_display_tip"));
+        named(ui, t!("setup.display"), t!("setup.keepouts_display_tip"));
         ui.horizontal(|ui| {
             ui.checkbox(&mut state.cam.show_keepouts, t!("setup.keepouts"));
             ui.checkbox(&mut state.cam.show_material_islands, t!("setup.islands"));
@@ -2047,7 +2078,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
             ui.end_row();
             let mut new = (a.changed() || b.changed()).then_some(Some(p));
             if let Some(why) = state.cam.plate_fixture_conflict(&state.scene) {
-                ui.label(t!("setup.fixtures")).on_hover_text(t!("setup.plate_fixtures_tip"));
+                named(ui, t!("setup.fixtures"), t!("setup.plate_fixtures_tip"));
                 ui.vertical(|ui| {
                     ui.colored_label(egui::Color32::from_rgb(220, 120, 40), why);
                     if plate.margin > 0.0 && chrome::icon_button(ui, "plate", t!("setup.margin_zero")).clicked() {
@@ -2126,7 +2157,7 @@ fn clamping(ui: &mut egui::Ui, state: &mut AppState) {
 fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
     machine_block(ui, t!("setup.wcs_origin"), "setup_wcs_grid", |ui| {
         if !state.cam.show_wcs {
-            ui.label(t!("setup.display")).on_hover_text(t!("setup.wcs_display_tip"));
+            named(ui, t!("setup.display"), t!("setup.wcs_display_tip"));
             note(ui, t!("setup.wcs_hidden"));
             ui.end_row();
             return;
@@ -2134,7 +2165,7 @@ fn wcs_origin(ui: &mut egui::Ui, state: &mut AppState) {
         let mut o = state.cam.wcs_origin;
         let mut done = false;
         for (a, v) in [("X", &mut o.x), ("Y", &mut o.y), ("Z", &mut o.z)] {
-            ui.label(a).on_hover_text(t!("setup.wcs_axis_tip", axis = a));
+            named(ui, a, &t!("setup.wcs_axis_tip", axis = a));
             let r = ui.add(egui::DragValue::new(v).speed(0.5).max_decimals(3).unit(" mm"));
             done |= r.drag_stopped() || r.lost_focus();
             ui.end_row();
@@ -2313,6 +2344,7 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
         let mut res = state.cam.heightfield_resolution as u32;
         if ui
             .add(egui::Slider::new(&mut res, 16..=96).text(t!("setup.resolution")))
+            .tip(tip("setup.grid_label"))
             .changed()
         {
             state.cam.heightfield_resolution = res as usize;
@@ -2408,6 +2440,7 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
             let mut ores = state.cam.occupancy_resolution as u32;
             if ui
                 .add(egui::Slider::new(&mut ores, 8..=32).text("n³"))
+                .tip(t!("setup.voxel_tip"))
                 .changed()
             {
                 state.cam.occupancy_resolution = ores as usize;
@@ -2443,6 +2476,7 @@ fn raster(ui: &mut egui::Ui, state: &mut AppState) {
             let mut depth = state.cam.octree_max_depth as u32;
             if ui
                 .add(egui::Slider::new(&mut depth, 2..=7).text(t!("setup.depth")))
+                .tip(t!("setup.octree_tip"))
                 .changed()
             {
                 state.cam.octree_max_depth = depth as u8;

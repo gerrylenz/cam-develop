@@ -4,6 +4,7 @@
 use crate::app::state::AppState;
 use crate::cam::surface_measure::{LIMITS_MM, SurfaceFigures};
 use crate::i18n::units::length;
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 
 /// Share as text: „all of it“ only when it is.
@@ -47,7 +48,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             ui.label(egui::RichText::new(t!("surface.note", ray = length(now.ray_mm, 2))).small().weak());
         }
         ui.add_space(4.0);
-        again = ui.add_enabled(!busy, egui::Button::new(t!("surface.again"))).clicked();
+        again = ui.add_enabled(!busy, egui::Button::new(t!("surface.again"))).tip(t!("surface.again_tip")).clicked();
     });
     state.cam.surface.open = open;
     if again {

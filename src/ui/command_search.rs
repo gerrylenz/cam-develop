@@ -6,7 +6,16 @@
 use crate::app::commands::{self, Availability, CommandSpec};
 use crate::app::state::AppState;
 use crate::ui::theme::{self, metrics};
+use crate::ui::tips::Tip as _;
 use eframe::egui;
+
+/// Height of the list of commands.
+fn list_h() -> f32 {
+    #[cfg(test)]
+    return crate::ui::tips::audit::height(360.0);
+    #[cfg(not(test))]
+    360.0
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct CommandSearchState {
@@ -86,13 +95,16 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                 egui::TextEdit::singleline(&mut query)
                     .hint_text(t!("command_search.hint"))
                     .desired_width(f32::INFINITY),
-            );
+            ).on_hover_text(t!("command_search.field_tip"));
             if focus {
                 edit.request_focus();
             }
             ui.separator();
             egui::ScrollArea::vertical()
-                .max_height(360.0)
+                .max_height(list_h())
+                // (The window has no height of its own to hand on: without
+                // this only three commands were in view.)
+                .min_scrolled_height(list_h())
                 .show(ui, |ui| {
                     for (c, avail) in hits.iter().take(40) {
                         let enabled = avail.is_ok();
@@ -100,10 +112,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                         if !enabled {
                             text = text.color(t.text_dim.gamma_multiply(0.6));
                         }
-                        let mut tip = c.id.to_string();
-                        if let Some(k) = c.key() {
-                            tip.push_str(&format!("  [{k}]"));
-                        }
+                        let tip = crate::ui::toolbar::command_tooltip(c.id, state, importing);
                         let row = ui.horizontal(|ui| {
                             let r = ui.add_enabled(enabled, egui::Button::new(text).frame(false));
                             if let Some(k) = c.key() {
@@ -114,7 +123,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                             }
                             r
                         });
-                        if row.inner.on_hover_text(tip).clicked() {
+                        if row.inner.tip(&tip).clicked() {
                             chosen = Some(c.id);
                         }
                     }

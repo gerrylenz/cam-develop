@@ -135,7 +135,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                                 let _ = state.select_toolpath_gui(*id);
                             }
                         }
-                    });
+                    }).response.on_hover_text(t!("cam_panel.path_tip"));
 
                     // Time on the right, the position fills the rest.
                     let time = state.cam.active_toolpath.and_then(|id| state.cam.toolpaths.get(&id)).map(|tp| {
@@ -164,6 +164,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, card: egui::Rect, drag_bo
                             ui.spacing_mut().slider_width = (w - 60.0).max(60.0);
                             if ui
                                 .add(egui::Slider::new(&mut progress, 0.0..=1.0).show_value(true).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)))
+                                .on_hover_text(t!("cam_panel.progress_tip"))
                                 .changed()
                             {
                                 // Defer the rebuild: one frame busy, then the full rebuild.

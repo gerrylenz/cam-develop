@@ -269,11 +269,11 @@ pub fn show_tool_question(ctx: &egui::Context, state: &mut AppState) {
         ui.label(t!("error_modal.tool_body"));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button(t!("error_modal.tool_yes")).clicked() {
+            if ui.button(t!("error_modal.tool_yes")).on_hover_text(t!("error_modal.tool_yes_tip")).clicked() {
                 answer = Some(ToolAnswer::Anyway);
             }
             // Nothing else to make when only this path was asked for.
-            if q.only.is_none() && ui.button(t!("error_modal.tool_without")).clicked() {
+            if q.only.is_none() && ui.button(t!("error_modal.tool_without")).on_hover_text(t!("error_modal.tool_without_tip")).clicked() {
                 answer = Some(ToolAnswer::Without);
             }
             if crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked() {
@@ -396,10 +396,10 @@ pub fn show_mount_offer(ctx: &egui::Context, state: &mut AppState) -> Option<boo
             ui.label(t!("error_modal.mount_offer_body", clamp_len = format!("{:.1}", offer.clamp_len)));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(t!("error_modal.mount_offer_yes")).clicked() {
+                if ui.button(t!("error_modal.mount_offer_yes")).on_hover_text(t!("error_modal.mount_offer_yes_tip")).clicked() {
                     answer = Some(true);
                 }
-                if ui.button(t!("error_modal.mount_offer_no")).clicked() {
+                if ui.button(t!("error_modal.mount_offer_no")).on_hover_text(t!("error_modal.mount_offer_no_tip")).clicked() {
                     answer = Some(false);
                 }
             });

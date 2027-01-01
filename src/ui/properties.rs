@@ -945,7 +945,9 @@ pub(crate) fn show_operation_advanced(
                 }
                 ui.label(t!("properties.quality.no_release"));
             }
-        });
+        })
+        .header_response
+        .on_hover_text(t!("properties.finish3d.title_tip"));
     }
     // Phase 14.32.5 — pocket engine diagnosis from the productive GUI path.
     if matches!(op.kind, crate::cam::OperationKind::PocketMilling) {

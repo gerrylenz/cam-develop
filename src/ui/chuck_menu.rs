@@ -144,7 +144,7 @@ fn num(ui: &mut egui::Ui, label: &str, v: &mut f64, tip: &str) -> bool {
     .inner
 }
 
-fn menu(ui: &mut egui::Ui, state: &mut AppState) {
+pub(crate) fn menu(ui: &mut egui::Ui, state: &mut AppState) {
     let RotaryConfig::Configured(axis) = state.cam.tool_library.machine.kinematics.rotary else {
         ui.label(t!("chuck_menu.no_rotary"));
         ui.label(egui::RichText::new(t!("chuck_menu.no_rotary_hint")).small().weak());
@@ -160,7 +160,7 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
     let before = (c, state.cam.tool_library.machine.chuck_step.clone());
-    ui.checkbox(&mut c.on_table, t!("chuck_menu.on_table"));
+    ui.checkbox(&mut c.on_table, t!("chuck_menu.on_table")).on_hover_text(t!("chuck_menu.on_table_tip"));
     ui.separator();
     // Model file.
     ui.label(egui::RichText::new(t!("chuck_menu.model")).strong());
@@ -172,7 +172,7 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
             std::path::Path::new(&own).file_name().map_or(own.clone(), |n| n.to_string_lossy().into_owned())
         };
         ui.label(egui::RichText::new(shown).small());
-        if ui.button(t!("chuck_menu.file")).clicked() {
+        if ui.button(t!("chuck_menu.file")).on_hover_text(t!("chuck_menu.file_tip")).clicked() {
             if let Some(p) = crate::ui::dialogs::pick_fixture_file() {
                 let own = p.to_string_lossy().into_owned();
                 match dims_for(&own) {
@@ -184,7 +184,7 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             }
         }
-        if !own.is_empty() && ui.button(t!("chuck_menu.default")).clicked() {
+        if !own.is_empty() && ui.button(t!("chuck_menu.default")).on_hover_text(t!("chuck_menu.default_tip")).clicked() {
             state.cam.tool_library.machine.chuck_step.clear();
             if let Ok((d, l, j)) = dims_for("") {
                 (c.chuck_d, c.body_len, c.jaw_len) = (d, l, j);
@@ -219,7 +219,7 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
     num(ui, t!("chuck_menu.face_pos"), &mut c.face_pos, t!("chuck_menu.face_pos_tip"));
     ui.horizontal(|ui| {
         let on = state.chuck_align;
-        if ui.button(if on { t!("chuck_menu.align_stop") } else { t!("chuck_menu.align_gizmo") }).clicked() {
+        if ui.button(if on { t!("chuck_menu.align_stop") } else { t!("chuck_menu.align_gizmo") }).on_hover_text(t!("chuck_menu.align_tip")).clicked() {
             state.chuck_align = !on;
             if !on {
                 let _ = state.cam.add_machine_table(&mut state.scene);
@@ -231,12 +231,12 @@ fn menu(ui: &mut egui::Ui, state: &mut AppState) {
     // Clamping.
     ui.label(egui::RichText::new(t!("chuck_menu.clamp_part")).strong());
     ui.horizontal(|ui| {
-        ui.label(t!("chuck_menu.clamp_len"));
-        ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).unit(" mm"));
-        ui.checkbox(&mut state.mount_flip, t!("chuck_menu.other_end"));
+        ui.label(t!("chuck_menu.clamp_len")).on_hover_text(t!("chuck_menu.clamp_len_tip"));
+        ui.add(egui::DragValue::new(&mut state.mount_clamp_len).range(0.0..=500.0).speed(0.5).unit(" mm")).on_hover_text(t!("chuck_menu.clamp_len_tip"));
+        ui.checkbox(&mut state.mount_flip, t!("chuck_menu.other_end")).on_hover_text(t!("chuck_menu.other_end_tip"));
     });
     apply(state, c, before);
-    if ui.button(t!("chuck_menu.mount_a")).clicked() {
+    if ui.button(t!("chuck_menu.mount_a")).on_hover_text(t!("chuck_menu.mount_a_tip")).clicked() {
         match crate::app::part_pose::mount_on_rotary_pose(state, state.mount_clamp_len, state.mount_flip) {
             Ok((change, mount)) => {
                 state.request_mount(change, mount, |_| crate::app::commands::Answer::Ask);

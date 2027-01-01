@@ -4,6 +4,7 @@ use crate::i18n::units::UnitField;
 use crate::app::state::AppState;
 use crate::cam::tool::ToolKind;
 use crate::cam::tool_library::{LibraryTool, Material, ToolWork};
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 
 #[derive(Debug, Clone)]
@@ -202,7 +203,7 @@ fn run_import(state: &mut AppState) {
     state.tool_table.import = Some(imp);
 }
 
-fn show_import(ctx: &egui::Context, state: &mut AppState) {
+pub(crate) fn show_import(ctx: &egui::Context, state: &mut AppState) {
     let Some(mut imp) = state.tool_table.import.take() else {
         return;
     };
@@ -233,8 +234,8 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
             }
             let lib = &state.cam.tool_library;
             ui.horizontal(|ui| {
-                ui.label(t!("tool_table.search"));
-                ui.add(egui::TextEdit::singleline(&mut imp.search).desired_width(160.0));
+                ui.label(t!("tool_table.search")).tip(t!("tool_table.search_hint"));
+                ui.add(egui::TextEdit::singleline(&mut imp.search).desired_width(160.0)).tip(t!("tool_table.search_hint"));
                 egui::ComboBox::from_id_salt("tt_import_kind")
                     .selected_text(imp.kind.map_or(t!("tool_table.all_kinds"), |k| k.short_label()))
                     .show_ui(ui, |ui| {
@@ -242,9 +243,11 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
                         for k in ToolKind::ALL {
                             ui.selectable_value(&mut imp.kind, Some(k), k.short_label());
                         }
-                    });
+                    })
+                    .response
+                    .tip(t!("tool_table.import_kind_tip"));
                 ui.label("Ø").on_hover_text(t!("tool_table.cutting_dia_hint"));
-                ui.add(egui::DragValue::new(&mut imp.dia_min).range(0.0..=200.0).speed(0.1));
+                ui.add(egui::DragValue::new(&mut imp.dia_min).range(0.0..=200.0).speed(0.1)).tip(t!("tool_table.cutting_dia_hint"));
                 ui.label(t!("tool_table.to"));
                 ui.add(
                     egui::DragValue::new(&mut imp.dia_max)
@@ -263,10 +266,10 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
                     selected = imp.selected.len(),
                     free = free
                 ));
-                if crate::ui::chrome::icon_button(ui, "select_all", t!("tool_table.select_shown")).clicked() {
+                if crate::ui::chrome::icon_button(ui, "select_all", t!("tool_table.select_shown")).tip(t!("tool_table.select_shown_tip")).clicked() {
                     imp.selected.extend(visible.iter().copied());
                 }
-                if crate::ui::chrome::icon_button(ui, "select_none", t!("tool_table.select_none")).clicked() {
+                if crate::ui::chrome::icon_button(ui, "select_none", t!("tool_table.select_none")).tip(t!("tool_table.select_none_tip")).clicked() {
                     imp.selected.clear();
                 }
             });
@@ -277,7 +280,8 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
                 ui.checkbox(
                     &mut imp.with_holders,
                     t!("tool_table.import_holders", n = imp.file.holders),
-                );
+                )
+                .tip(t!("tool_table.import_holders_tip"));
             }
             egui::ScrollArea::vertical()
                 .max_height(280.0)
@@ -299,6 +303,7 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
                         };
                         if ui
                             .add_enabled(conflict.is_none() || on, egui::Checkbox::new(&mut on, label))
+                            .tip(t!("tool_table.import_one_tip"))
                             .changed()
                         {
                             if on {
@@ -318,7 +323,7 @@ fn show_import(ctx: &egui::Context, state: &mut AppState) {
             let holders = imp.with_holders && imp.file.holders > 0;
             ui.horizontal(|ui| {
                 let ok = imp.selected.len() <= free && (!imp.selected.is_empty() || holders);
-                go = crate::ui::chrome::icon_button_enabled(ui, ok, "import", t!("tool_table.import")).clicked();
+                go = crate::ui::chrome::icon_button_enabled(ui, ok, "import", t!("tool_table.import")).tip(t!("tool_table.import_go_tip")).clicked();
                 close = crate::ui::chrome::icon_button(ui, "close", t!("common.cancel")).clicked();
             });
         });
@@ -358,6 +363,11 @@ impl Section {
     fn label(self) -> &'static str {
         if self.engraving { t!("tool_table.engraving_points") } else { self.kind.short_label() }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn kind_count() -> usize {
+    Section::all().count()
 }
 
 /// The kind chosen in the editor.
@@ -501,6 +511,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
     // First opening centred in the app window (egui keeps the position the
     // user moves it to afterwards).
     let size = egui::vec2(1150.0, 560.0_f32.min(bounds.height() - 40.0));
+    #[cfg(test)]
+    let size = egui::vec2(size.x, crate::ui::tips::audit::height(size.y));
     let id = egui::Id::new("Werkzeugtabelle");
     unfold(ctx, id);
     egui::Window::new(t!("tool_table.title"))
@@ -643,11 +655,11 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     // All table actions in one row below the machine header.
     ui.horizontal(|ui| {
-        if crate::ui::chrome::icon_button(ui, "op_add", t!("tool_table.add")).clicked() {
+        if crate::ui::chrome::icon_button(ui, "op_add", t!("tool_table.add")).tip(t!("tool_table.add_tip")).clicked() {
             click = Some(TreeClick::New(state.tool_table.edit_work, state.tool_table.new_kind.max(1)));
         }
         let label = if state.tool_table.confirm_delete { t!("tool_table.delete_really", n = picked.len()) } else { t!("common.delete").into() };
-        if crate::ui::chrome::icon_button_enabled(ui, !picked.is_empty(), "op_remove", &label).clicked() {
+        if crate::ui::chrome::icon_button_enabled(ui, !picked.is_empty(), "op_remove", &label).tip(t!("tool_table.delete_tip")).clicked() {
             do_delete = true;
         }
         let label = if picked.len() > 1 { t!("tool_table.copy_n_to_own", n = picked.len()) } else { t!("tool_table.copy_to_own").into() };
@@ -657,7 +669,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
         {
             click = Some(TreeClick::Copy(picked.clone()));
         }
-        if crate::ui::chrome::icon_button(ui, "import", t!("tool_table.import_dots")).clicked() {
+        if crate::ui::chrome::icon_button(ui, "import", t!("tool_table.import_dots")).tip(t!("tool_table.import_tip")).clicked() {
             do_import = true;
         }
         ui.add_space(16.0);
@@ -824,13 +836,13 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             }
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Ø");
+                            ui.label("Ø").tip(t!("tool_table.cutting_dia_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_diameter)
                                     .range(0.1..=200.0)
                                     .speed(0.1)
                                     .unit(" mm"),
-                            );
+                            ).tip(t!("tool_table.cutting_dia_hint"));
                             ui.label("RE").on_hover_text(t!("tool_table.corner_hint"));
                             ui.add(
                                 egui::DragValue::new(&mut state.tool_table.edit_corner)
@@ -892,7 +904,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                             ui.label(egui::RichText::new(t!("tool_table.empty_assumed", def = def, suffix = suffix)).small().weak());
                                         }
                                     }
-                                });
+                                }).response.tip(t!("tool_table.kind_hint"));
                             };
                             let el = &mut state.tool_table.edit_entry_limits;
                             opt_field(
@@ -1058,7 +1070,7 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                             }
                         })
                         .response
-                        .on_hover_text(t!("tool_table.holder_hint"));
+                        .tip(t!("tool_table.holder_hint"));
                 });
                 }
 
@@ -1642,9 +1654,10 @@ impl Tree<'_> {
             .default_open(self.searching)
             .open((self.reveal && holds).then_some(true))
             .show(ui, |ui| paint(self, ui));
+        let header = r.header_response.tip(t!("tool_table.folder_tip"));
         if !tools.is_empty() {
             let own = tools[0].own;
-            r.header_response.context_menu(|ui| self.menu(ui, own, tools.iter().map(|t| t.number).collect(), true));
+            header.context_menu(|ui| self.menu(ui, own, tools.iter().map(|t| t.number).collect(), true));
         }
     }
 

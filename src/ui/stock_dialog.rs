@@ -6,6 +6,7 @@ use crate::app::state::AppState;
 use crate::cam::stock_spec::{StockForm, StockSizing, StockSpec};
 use crate::cam::tool_library::{Material, MaterialGroup};
 use crate::geometry::bounding_box::Aabb;
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 
 /// Open dialog: values being edited (taken over into `AppState::stock_spec`
@@ -329,7 +330,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         if dlg.parts > 1 {
             ui.horizontal(|ui| {
                 ui.label(t!("stock_dialog.parts"));
-                ui.selectable_value(&mut spec.per_part, false, t!("stock_dialog.one_plate"));
+                ui.selectable_value(&mut spec.per_part, false, t!("stock_dialog.one_plate")).tip(t!("stock_dialog.one_plate_tip"));
                 ui.selectable_value(&mut spec.per_part, true, t!("stock_dialog.block_each")).on_hover_text(t!("stock_dialog.block_each_hint"));
                 ui.add_enabled(spec.per_part, egui::Checkbox::new(&mut spec.own_zero, t!("stock_dialog.own_zero")))
                     .on_hover_text(t!("stock_dialog.own_zero_hint"));
@@ -337,8 +338,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         }
         ui.horizontal(|ui| {
             ui.label(t!("stock_dialog.form"));
-            let rect = ui.selectable_value(&mut spec.form, StockForm::Rect, t!("stock_dialog.rect")).clicked();
-            let round = ui.selectable_value(&mut spec.form, StockForm::Round, t!("stock_dialog.round")).clicked();
+            let rect = ui.selectable_value(&mut spec.form, StockForm::Rect, t!("stock_dialog.rect")).tip(t!("stock_dialog.rect_tip")).clicked();
+            let round = ui.selectable_value(&mut spec.form, StockForm::Round, t!("stock_dialog.round")).tip(t!("stock_dialog.round_tip")).clicked();
             if rect || round {
                 dlg.form_before = None;
             }
@@ -351,7 +352,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             ui.horizontal(|ui| {
                 ui.label(t!("stock_dialog.axis"));
                 for a in [RoundAxis::Auto, RoundAxis::X, RoundAxis::Y, RoundAxis::Z] {
-                    ui.selectable_value(&mut spec.round_axis, a, a.label());
+                    ui.selectable_value(&mut spec.round_axis, a, a.label()).tip(t!("stock_dialog.axis_tip"));
                 }
                 if spec.round_axis == RoundAxis::Auto {
                     let why = if clamped.is_some() { t!("stock_dialog.axis_rotary") } else { t!("stock_dialog.axis_round_section") };
@@ -361,9 +362,9 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         }
         ui.horizontal(|ui| {
             ui.label(t!("stock_dialog.size"));
-            ui.selectable_value(&mut spec.sizing, StockSizing::PartOnly, t!("stock_dialog.sizing_part_only"));
-            ui.selectable_value(&mut spec.sizing, StockSizing::FromPart, t!("stock_dialog.sizing_from_part"));
-            ui.selectable_value(&mut spec.sizing, StockSizing::Exact, t!("stock_dialog.sizing_exact"));
+            ui.selectable_value(&mut spec.sizing, StockSizing::PartOnly, t!("stock_dialog.sizing_part_only")).tip(t!("stock_dialog.sizing_part_only_tip"));
+            ui.selectable_value(&mut spec.sizing, StockSizing::FromPart, t!("stock_dialog.sizing_from_part")).tip(t!("stock_dialog.sizing_from_part_tip"));
+            ui.selectable_value(&mut spec.sizing, StockSizing::Exact, t!("stock_dialog.sizing_exact")).tip(t!("stock_dialog.sizing_exact_tip"));
         });
         ui.add_space(6.0);
         let axis_k = spec.resolved_axis(&dlg.part, clamped);
@@ -398,7 +399,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 if let Some(least) = least {
                     ui.add_space(10.0);
                     ui.label(egui::RichText::new(t!("stock_dialog.wall_fit", need = format!("{least:.2}"))).weak());
-                    if ui.button(t!("stock_dialog.wall_take")).clicked() {
+                    if ui.button(t!("stock_dialog.wall_take")).tip(t!("stock_dialog.wall_take_tip")).clicked() {
                         spec.wall = least;
                     }
                 }
@@ -459,7 +460,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                 cancel = true;
             }
             let ok = if dlg.edited.is_some() { t!("stock_dialog.apply") } else { t!("stock_dialog.create") };
-            if crate::ui::chrome::icon_button(ui, "check", ok).clicked() {
+            if crate::ui::chrome::icon_button(ui, "check", ok).tip(t!("stock_dialog.create_tip")).clicked() {
                 create = true;
             }
         });

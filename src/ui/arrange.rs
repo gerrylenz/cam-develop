@@ -12,6 +12,7 @@ use crate::cam::nest::{self, NestPart, Nesting, SheetSettings};
 use crate::i18n::units::UnitField;
 use crate::scene::object::BodyRole;
 use crate::ui::svg_icons::menu_entry;
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 use glam::{DMat4, DQuat, DVec2};
 use std::path::PathBuf;
@@ -818,9 +819,9 @@ impl ArrangeWindow {
             }
             let p = &mut self.pieces[i];
             ui.label("∠");
-            ui.add(egui::DragValue::new(&mut p.angle_deg).range(-360.0..=360.0).suffix("°").speed(0.5));
+            ui.add(egui::DragValue::new(&mut p.angle_deg).range(-360.0..=360.0).suffix("°").speed(0.5)).tip(t!("arrange.angle_tip"));
             for (label, by) in [("⟲ 90°", 90.0), ("⟳ 90°", -90.0)] {
-                if ui.button(label).clicked() {
+                if ui.button(label).tip(t!("arrange.turn_tip")).clicked() {
                     p.angle_deg = snapped(p.angle_deg + by);
                 }
             }
@@ -927,7 +928,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                 }
                 for i in 0..w.rows.len() {
                     let mut n = w.count(i);
-                    if ui.add_enabled(!busy, egui::DragValue::new(&mut n).range(1..=99).speed(0.1)).on_hover_text(t!("arrange.count_tip")).changed() {
+                    if ui.add_enabled(!busy, egui::DragValue::new(&mut n).range(1..=99).speed(0.1)).tip(t!("arrange.count_tip")).changed() {
                         w.set_count(i, n, area);
                     }
                     let (r, (lo, hi)) = (&w.rows[i], w.rows[i].bounds());
@@ -954,10 +955,10 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             ui.label(egui::RichText::new(t!("arrange.empty")).weak());
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy, egui::Button::new(t!("arrange.add"))).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(t!("arrange.add"))).tip(t!("arrange.add_tip")).clicked() {
                 w.read(crate::ui::dialogs::pick_part_files(), false, ctx);
             }
-            if ui.add_enabled(!busy && !w.pieces.is_empty(), menu_entry(ui.ctx(), Some("nest"), t!("arrange.auto"))).on_hover_text(t!("arrange.auto_note")).clicked() {
+            if ui.add_enabled(!busy && !w.pieces.is_empty(), menu_entry(ui.ctx(), Some("nest"), t!("arrange.auto"))).tip(t!("arrange.auto_note")).clicked() {
                 w.start_layout(area, ctx);
             }
             if w.job.is_some() {
@@ -965,23 +966,23 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             }
         });
         ui.horizontal(|ui| {
-            ui.label(t!("arrange.area"));
+            ui.label(t!("arrange.area")).tip(t!("arrange.area_tip"));
             let mut a = area;
-            let mut changed = ui.add_enabled(!busy, egui::DragValue::new(&mut a.x).range(20.0..=12_000.0).unit(" mm").speed(1.0)).changed();
+            let mut changed = ui.add_enabled(!busy, egui::DragValue::new(&mut a.x).range(20.0..=12_000.0).unit(" mm").speed(1.0)).tip(t!("arrange.area_tip")).changed();
             ui.label("×");
-            changed |= ui.add_enabled(!busy, egui::DragValue::new(&mut a.y).range(20.0..=6_000.0).unit(" mm").speed(1.0)).changed();
+            changed |= ui.add_enabled(!busy, egui::DragValue::new(&mut a.y).range(20.0..=6_000.0).unit(" mm").speed(1.0)).tip(t!("arrange.area_tip")).changed();
             if changed {
                 w.area = Some(a);
             }
-            if w.area.is_some() && ui.add_enabled(!busy, egui::Button::new(t!("arrange.as_table")).small()).clicked() {
+            if w.area.is_some() && ui.add_enabled(!busy, egui::Button::new(t!("arrange.as_table")).small()).tip(t!("arrange.as_table_tip")).clicked() {
                 w.area = None;
             }
             ui.separator();
-            ui.label(t!("arrange.gap"));
-            ui.add_enabled(!busy, egui::DragValue::new(&mut w.gap).range(0.5..=500.0).unit(" mm").speed(0.2)).on_hover_text(t!("arrange.gap_note"));
+            ui.label(t!("arrange.gap")).tip(t!("arrange.gap_note"));
+            ui.add_enabled(!busy, egui::DragValue::new(&mut w.gap).range(0.5..=500.0).unit(" mm").speed(0.2)).tip(t!("arrange.gap_note"));
         });
         // The same choice as in the stock window.
-        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.stock_spec.per_part, t!("arrange.own_block"))).on_hover_text(t!("arrange.own_block_tip"));
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut state.stock_spec.per_part, t!("arrange.own_block"))).tip(t!("arrange.own_block_tip"));
         if state.stock_spec.per_part && state.stock_spec.own_zero && w.pieces.len() > 6 {
             let post = &state.cam.tool_library.machine.post;
             if w.offsets.as_ref().is_none_or(|o| o.0 != *post) {
@@ -1003,7 +1004,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         if wrong {
             ui.colored_label(RED, t!("arrange.conflict"));
         }
-        if ui.add_enabled(!busy && !wrong && !w.pieces.is_empty(), egui::Button::new(egui::RichText::new(t!("arrange.load")).strong())).clicked() {
+        if ui.add_enabled(!busy && !wrong && !w.pieces.is_empty(), egui::Button::new(egui::RichText::new(t!("arrange.load")).strong())).tip(t!("arrange.load_note")).clicked() {
             w.start_writing(area, ctx);
         }
         ui.label(egui::RichText::new(t!("arrange.load_note")).small().weak());

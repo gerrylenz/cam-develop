@@ -7,6 +7,7 @@ use crate::i18n::units::UnitField;
 use crate::app::state::AppState;
 use crate::cad::nest_io::{self, PlateAt, PlateShape};
 use crate::cam::nest::{self, NestPart, Nesting, Progress, Search, SheetSettings};
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 use glam::DVec2;
 use std::path::{Path, PathBuf};
@@ -305,7 +306,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                 for (i, r) in w.rows.iter_mut().enumerate() {
                     let size = r.size();
                     ui.add_enabled_ui(!busy, |ui| {
-                        if ui.add(egui::DragValue::new(&mut r.count).range(0..=999).speed(0.2)).changed() {
+                        if ui.add(egui::DragValue::new(&mut r.count).range(0..=999).speed(0.2)).tip(t!("plasma.nest.count_tip")).changed() {
                             w.result = None;
                         }
                     });
@@ -327,12 +328,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             w.result = None;
         }
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy, egui::Button::new(t!("plasma.nest.add"))).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(t!("plasma.nest.add"))).tip(t!("plasma.nest.add_tip")).clicked() {
                 let files = crate::ui::dialogs::pick_plate_files();
                 w.read(files, state.dxf_thickness, ctx);
             }
-            ui.label(t!("plasma.nest.dxf_thickness"));
-            let r = ui.add_enabled(!busy, egui::DragValue::new(&mut state.dxf_thickness).range(0.1..=100.0).unit(" mm").speed(0.1));
+            ui.label(t!("plasma.nest.dxf_thickness")).tip(t!("plasma.nest.dxf_thickness_tip"));
+            let r = ui.add_enabled(!busy, egui::DragValue::new(&mut state.dxf_thickness).range(0.1..=100.0).unit(" mm").speed(0.1)).tip(t!("plasma.nest.dxf_thickness_tip"));
             if !r.dragged() && !r.has_focus() && w.dxf_thickness.is_some_and(|t| (t - state.dxf_thickness).abs() > 1e-9) && !busy {
                 let mut files: Vec<PathBuf> = w.rows.iter().map(|r| r.file.clone()).filter(|f| is_dxf(f)).collect();
                 files.dedup();
@@ -344,21 +345,21 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
         });
         ui.separator();
         egui::Grid::new("plasma_nest_sheet").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-            let mut num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64| {
-                let r = ui.add_enabled(!busy, egui::DragValue::new(v).range(lo..=hi).unit(" mm").speed(1.0));
+            let mut num = |ui: &mut egui::Ui, tip: &str, v: &mut f64, lo: f64, hi: f64| {
+                let r = ui.add_enabled(!busy, egui::DragValue::new(v).range(lo..=hi).unit(" mm").speed(1.0)).tip(tip);
                 settled |= r.drag_stopped() || r.lost_focus();
             };
-            ui.label(t!("plasma.nest.sheet"));
+            ui.label(t!("plasma.nest.sheet")).tip(t!("plasma.nest.sheet_tip"));
             ui.horizontal(|ui| {
-                num(ui, &mut sheet.width, 20.0, 12_000.0);
+                num(ui, t!("plasma.nest.sheet_tip"), &mut sheet.width, 20.0, 12_000.0);
                 ui.label("×");
-                num(ui, &mut sheet.height, 20.0, 6_000.0);
+                num(ui, t!("plasma.nest.sheet_tip"), &mut sheet.height, 20.0, 6_000.0);
             });
             ui.end_row();
-            ui.label(t!("plasma.nest.margin"));
-            num(ui, &mut sheet.margin, 0.0, 200.0);
+            ui.label(t!("plasma.nest.margin")).tip(t!("plasma.nest.margin_tip"));
+            num(ui, t!("plasma.nest.margin_tip"), &mut sheet.margin, 0.0, 200.0);
             ui.end_row();
-            ui.label(t!("plasma.nest.turn"));
+            ui.label(t!("plasma.nest.turn")).tip(t!("plasma.nest.turn_tip"));
             ui.horizontal(|ui| {
                 for step in [nest::ANY_TURN, 90.0, 180.0, 0.0] {
                     let label = match step {
@@ -366,12 +367,12 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
                         s if s < 0.0 => t!("plasma.nest.any_turn").to_string(),
                         s => format!("{s:.0}°"),
                     };
-                    settled |= ui.add_enabled_ui(!busy, |ui| ui.radio_value(&mut sheet.step_deg, step, label).changed()).inner;
+                    settled |= ui.add_enabled_ui(!busy, |ui| ui.radio_value(&mut sheet.step_deg, step, label).tip(t!("plasma.nest.turn_tip")).changed()).inner;
                 }
             });
             ui.end_row();
-            ui.label(t!("plasma.nest.share"));
-            settled |= ui.add_enabled(!busy, egui::Checkbox::new(&mut sheet.share, t!("plasma.nest.share_on", kerf = format!("{kerf:.2}")))).changed();
+            ui.label(t!("plasma.nest.share")).tip(t!("plasma.nest.share_tip"));
+            settled |= ui.add_enabled(!busy, egui::Checkbox::new(&mut sheet.share, t!("plasma.nest.share_on", kerf = format!("{kerf:.2}")))).tip(t!("plasma.nest.share_tip")).changed();
             ui.end_row();
         });
         ui.label(egui::RichText::new(t!("plasma.nest.gap", gap = format!("{gap:.1}"))).small().weak());
@@ -398,17 +399,17 @@ pub fn show(ctx: &egui::Context, state: &mut AppState, importing: bool) -> Optio
             let used = SheetSettings { margin: sheet.margin.max(gap), ..sheet };
             let ready = !busy && any && mixed.is_none();
             let best = egui::Button::new(egui::RichText::new(t!("plasma.nest.optimise")).strong());
-            if ui.add_enabled(ready, best).on_hover_text(t!("plasma.nest.optimise_note", s = format!("{SEARCH_SECONDS:.0}"))).clicked() {
+            if ui.add_enabled(ready, best).tip(&t!("plasma.nest.optimise_note", s = format!("{SEARCH_SECONDS:.0}"))).clicked() {
                 w.start_nesting(used, Search { gap, kerf, seconds: SEARCH_SECONDS }, ctx);
             }
-            if ui.add_enabled(ready, egui::Button::new(t!("plasma.nest.run"))).on_hover_text(t!("plasma.nest.run_note")).clicked() {
+            if ui.add_enabled(ready, egui::Button::new(t!("plasma.nest.run"))).tip(t!("plasma.nest.run_note")).clicked() {
                 w.start_nesting(used, Search { gap, kerf, seconds: 0.0 }, ctx);
             }
             if let Some(job) = &w.job {
                 ui.spinner();
                 if let Job::Nest(_, Some(p)) = job {
                     ui.label(t!("plasma.nest.tried", n = p.tried.load(Relaxed)));
-                    if ui.button(t!("plasma.nest.enough")).clicked() {
+                    if ui.button(t!("plasma.nest.enough")).tip(t!("plasma.nest.enough_tip")).clicked() {
                         p.stop.store(true, Relaxed);
                     }
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));

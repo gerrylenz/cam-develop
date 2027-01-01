@@ -5,6 +5,7 @@ use crate::app::state::AppState;
 use crate::cam::tool_library::{MachineClass, Material, ToolWork};
 use crate::cam::work_material::{self, IsoGroup, MaterialGroup, OwnMaterial};
 use crate::i18n::units::UnitField;
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 
 /// What the saved material is taken for.
@@ -105,29 +106,34 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             ui.vertical(|ui| {
                 ui.set_width(200.0);
                 egui::ScrollArea::vertical().id_salt("own_materials_list").max_height(300.0).show(ui, |ui| {
-                    if ui.selectable_label(w.fresh, t!("tool_table.new")).clicked() && !w.fresh {
+                    if ui.selectable_label(w.fresh, t!("tool_table.new")).tip(t!("own_material.new_tip")).clicked() && !w.fresh {
                         (w.draft, w.fresh) = (fresh(state, w.draft.like), true);
                         (w.confirm_delete, w.error) = (false, None);
                     }
                     for o in &all {
-                        if ui.selectable_label(!w.fresh && w.draft.id == o.id, &o.name).clicked() {
+                        if ui.selectable_label(!w.fresh && w.draft.id == o.id, &o.name).tip(t!("own_material.pick_tip")).clicked() {
                             (w.draft, w.fresh) = (o.clone(), false);
                             (w.confirm_delete, w.error) = (false, None);
                         }
                     }
                 });
             });
-            ui.separator();
-            ui.vertical(|ui| paint_draft(ui, state, &mut w));
+            ui.add_space(6.0);
+            let (x, top) = (ui.cursor().left(), ui.cursor().top());
+            ui.add_space(6.0);
+            let drawn = ui.vertical(|ui| paint_draft(ui, state, &mut w)).response.rect;
+            // (A separator here would take the height left on the screen, and
+            // the window would grow with every frame.)
+            ui.painter().vline(x, top..=drawn.bottom(), ui.visuals().widgets.noninteractive.bg_stroke);
         });
         if let Some(e) = &w.error {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
         ui.separator();
         ui.horizontal(|ui| {
-            do_save = crate::ui::chrome::icon_button(ui, "save", t!("common.save")).clicked();
+            do_save = crate::ui::chrome::icon_button(ui, "save", t!("common.save")).tip(t!("own_material.save_tip")).clicked();
             let label = if w.confirm_delete { t!("own_material.delete_really") } else { t!("common.delete") };
-            do_delete = crate::ui::chrome::icon_button_enabled(ui, !w.fresh, "op_remove", label).clicked();
+            do_delete = crate::ui::chrome::icon_button_enabled(ui, !w.fresh, "op_remove", label).tip(t!("own_material.delete_tip")).clicked();
             close = crate::ui::chrome::icon_button(ui, "close", t!("common.close")).clicked();
         });
     });
@@ -152,8 +158,8 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
 
 fn paint_draft(ui: &mut egui::Ui, state: &AppState, w: &mut OwnMaterials) {
     egui::Grid::new("own_material_values").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-        ui.label(t!("tool_table.name"));
-        ui.add(egui::TextEdit::singleline(&mut w.draft.name).hint_text(t!("own_material.name_example")).desired_width(240.0));
+        ui.label(t!("tool_table.name")).tip(t!("own_material.name_tip"));
+        ui.add(egui::TextEdit::singleline(&mut w.draft.name).hint_text(t!("own_material.name_example")).desired_width(240.0)).tip(t!("own_material.name_tip"));
         ui.end_row();
 
         ui.label(t!("own_material.like")).on_hover_text(t!("own_material.like_hint"));

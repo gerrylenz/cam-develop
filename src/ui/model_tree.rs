@@ -4,6 +4,7 @@ use crate::scene::object_id::{CadObjectId, FeatureId};
 use crate::ui::chrome;
 use crate::ui::shell;
 use crate::ui::svg_icons::menu_entry;
+use crate::ui::tips::Tip as _;
 use eframe::egui::{self, Rect, Sense, collapsing_header::CollapsingState};
 
 /// Floating left browser: Struktur-Baum (ein-/ausklappbar) + Setups/Ops.
@@ -91,7 +92,9 @@ pub fn show(
                                 .default_open(false)
                                 .show(ui, |ui| {
                                     show_stock_info(ui, state);
-                                });
+                                })
+                                .header_response
+                                .on_hover_text(t!("tree.stock_tip"));
                         } else {
                             // M75: document summary and multi-selection (were
                             // the properties panel) live in the browser.
@@ -101,7 +104,9 @@ pub fn show(
                                     .default_open(false)
                                     .show(ui, |ui| {
                                         crate::ui::properties::show_document_summary(ui, state);
-                                    });
+                                    })
+                                    .header_response
+                                    .on_hover_text(t!("tree.document_tip"));
                             }
                             if state.scene.selection.len() > 1 {
                                 egui::CollapsingHeader::new(t!(
@@ -112,7 +117,9 @@ pub fn show(
                                 .default_open(true)
                                 .show(ui, |ui| {
                                     crate::ui::properties::show_multi_selection(ui, state);
-                                });
+                                })
+                                .header_response
+                                .on_hover_text(t!("tree.objects_selected_tip"));
                             }
                             show_picks(ui, state, &mut feat_select, &mut picks_taken, &mut feat_delete);
                             let n_features = state.cam_engine.features.iter().filter(|f| !f.picked).count();
@@ -232,6 +239,7 @@ pub fn show(
                                 || state.cam_engine.selected_operation.is_some(),
                             egui::Button::new(t!("tree.clear_selection")),
                         )
+                        .tip(t!("tree.clear_selection_tip"))
                         .clicked()
                     {
                         state.scene.set_selection(None);
@@ -626,7 +634,9 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
                         .default_open(false)
                         .show(ui, |ui| {
                             crate::ui::properties::show_setup_props_for(ui, state, *sid);
-                        });
+                        })
+                        .header_response
+                        .on_hover_text(t!("tree.properties_tip"));
                 }
                 if rows.is_empty() {
                     ui.label(egui::RichText::new(t!("tree.no_operation")).small().weak().italics());
@@ -649,7 +659,9 @@ fn show_cam_tree(ui: &mut egui::Ui, state: &mut AppState) {
         egui::CollapsingHeader::new(t!("tree.without_setup", n = orphan.len()))
             .id_salt("cam_setup_none")
             .default_open(true)
-            .show(ui, |ui| show_operation_rows(ui, state, &orphan));
+            .show(ui, |ui| show_operation_rows(ui, state, &orphan))
+            .header_response
+            .on_hover_text(t!("tree.without_setup_tip"));
     }
     if let Some(id) = setup_click {
         select_setup(state, id);
@@ -963,7 +975,7 @@ fn show_operation_rows(
             let mut vis = local_vis;
             let cb = ui
                 .add_enabled(scene_oid.is_some(), egui::Checkbox::new(&mut vis, ""))
-                .on_hover_text(if scene_oid.is_some() {
+                .tip(if scene_oid.is_some() {
                     t!("tree.op.toggle_path_tip")
                 } else {
                     t!("tree.op.no_path")
@@ -1485,9 +1497,7 @@ fn draw_tab_row(ui: &mut egui::Ui, names: &[String], on: Option<usize>, why_not:
             if wide > room {
                 resp = resp.on_hover_text(label);
             }
-            if *what != TabPick::Model {
-                resp = resp.on_hover_text(t!("clamping.tree_tip"));
-            }
+            resp = resp.on_hover_text(if *what == TabPick::Model { t!("tree.model_tab_tip") } else { t!("clamping.tree_tip") });
             if resp.clicked() {
                 pick = Some(*what);
             }
@@ -1839,7 +1849,9 @@ fn show_orphan_features(
             for f in &orphans {
                 feature_row(ui, state, f, reveal, feat_select, feat_toggle, feat_edit, feat_delete, feat_open);
             }
-        });
+        })
+        .header_response
+        .on_hover_text(t!("tree.features_orphan_tip"));
 }
 
 fn show_node(
@@ -1982,7 +1994,9 @@ fn show_node(
                 .default_open(false)
                 .show(ui, |ui| {
                     crate::ui::properties::show_object_props(ui, state, id);
-                });
+                })
+                .header_response
+                .on_hover_text(t!("tree.properties_tip"));
             for child in &children {
                 show_node(
                     ui,

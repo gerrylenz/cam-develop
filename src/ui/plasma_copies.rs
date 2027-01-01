@@ -4,6 +4,7 @@
 use crate::i18n::units::UnitField;
 use crate::app::state::AppState;
 use crate::cam::plasma::NestGrid;
+use crate::ui::tips::Tip as _;
 use eframe::egui;
 
 /// The window (open: `state.plasma_copies_open`). „Übernehmen“ stores the
@@ -28,17 +29,17 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .resizable(false)
         .show(ctx, |ui| {
             egui::Grid::new("plasma_copies_grid").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                ui.label(t!("plasma.copies.count"));
-                ui.add(egui::DragValue::new(&mut edit.0).range(1..=999).speed(0.2));
+                ui.label(t!("plasma.copies.count")).tip(t!("plasma.copies.count_tip"));
+                ui.add(egui::DragValue::new(&mut edit.0).range(1..=999).speed(0.2)).tip(t!("plasma.copies.count_tip"));
                 ui.end_row();
                 ui.label(t!("plasma.copies.mode"));
                 ui.vertical(|ui| {
-                    ui.radio_value(&mut edit.2, false, t!("plasma.copies.web_mode"));
-                    ui.radio_value(&mut edit.2, true, t!("plasma.copies.common_mode"));
+                    ui.radio_value(&mut edit.2, false, t!("plasma.copies.web_mode")).tip(t!("plasma.copies.web_mode_tip"));
+                    ui.radio_value(&mut edit.2, true, t!("plasma.copies.common_mode")).tip(t!("plasma.copies.common_mode_tip"));
                 });
                 ui.end_row();
-                ui.label(t!("plasma.copies.web"));
-                ui.add_enabled(!edit.2, egui::DragValue::new(&mut edit.1).range(0.0..=200.0).unit(" mm").speed(0.1));
+                ui.label(t!("plasma.copies.web")).tip(t!("plasma.copies.web_tip"));
+                ui.add_enabled(!edit.2, egui::DragValue::new(&mut edit.1).range(0.0..=200.0).unit(" mm").speed(0.1)).tip(t!("plasma.copies.web_tip"));
                 ui.end_row();
             });
             ui.add_space(4.0);
@@ -58,7 +59,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                apply = ui.button(t!("plasma.copies.apply")).clicked();
+                apply = ui.button(t!("plasma.copies.apply")).tip(t!("plasma.copies.apply_tip")).clicked();
                 close = ui.button(t!("plasma.copies.close")).clicked();
             });
         });

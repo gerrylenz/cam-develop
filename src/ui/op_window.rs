@@ -7,10 +7,16 @@ use crate::i18n::units::UnitField;
 use crate::app::op_dialog::OpPage;
 use crate::app::state::AppState;
 use crate::ui::chrome::{self, IconKind};
+use crate::ui::tips::Tip as _;
 use eframe::egui::{self, Color32, CornerRadius, Sense, Stroke};
 
 const WIN_W: f32 = 920.0;
-const WIN_H: f32 = 620.0;
+fn win_h() -> f32 {
+    #[cfg(test)]
+    return crate::ui::tips::audit::height(620.0);
+    #[cfg(not(test))]
+    620.0
+}
 const NAV_W: f32 = 196.0;
 
 fn page_icon(p: OpPage, kind: crate::cam::OperationKind) -> IconKind {
@@ -37,7 +43,7 @@ fn rough_region_rows(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::o
     let Some(kind) = state.cam_engine.feature(op.feature_id).map(|f| f.kind) else {
         return;
     };
-    row(ui, t!("op_window.region"), |ui| {
+    row(ui, "op_window.region", |ui| {
         if ui.selectable_label(op.rough_region.is_feature_only(kind), R::Feature.label()).clicked() {
             op.rough_region = R::feature_only(kind);
         }
@@ -54,11 +60,11 @@ fn rough_region_rows(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::o
 /// Stufenfräsen: the stair height (the stepdown) and how far the stairs keep
 /// off the face (0: up to it).
 fn steps_rows(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
-    row(ui, t!("op_window.steps.height"), |ui| {
+    row(ui, "op_window.steps.height", |ui| {
         ui.add(egui::DragValue::new(&mut op.stepdown).speed(0.05).range(0.1..=20.0).max_decimals(2).unit(" mm"))
             .on_hover_text(t!("op_window.steps.height_hint"));
     });
-    row(ui, t!("op_window.steps.allowance"), |ui| {
+    row(ui, "op_window.steps.allowance", |ui| {
         ui.add(egui::DragValue::new(&mut op.floor_allowance).speed(0.01).range(0.0..=5.0).max_decimals(2).unit(" mm"))
             .on_hover_text(t!("op_window.steps.allowance_hint"));
     });
@@ -68,7 +74,7 @@ fn steps_rows(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) 
 }
 
 fn rough_depth_row(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOperation) {
-    row(ui, t!("rough3d.depth_limit"), |ui| {
+    row(ui, "rough3d.depth_limit", |ui| {
         ui.add(
             egui::DragValue::new(&mut op.rough_depth)
                 .speed(0.1)
@@ -110,8 +116,14 @@ fn card(ui: &mut egui::Ui, icon: IconKind, title: &str, body: impl FnOnce(&mut e
     ui.add_space(8.0);
 }
 
-fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
+/// A setting: the text of `key` with the tooltip `{key}_tip` over the whole
+/// row.
+fn row(ui: &mut egui::Ui, key: &str, add: impl FnOnce(&mut egui::Ui)) {
+    row_text(ui, crate::i18n::tr(key), crate::ui::tips::of(key), add);
+}
+
+fn row_text(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let r = ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             egui::vec2(150.0, 20.0),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -120,12 +132,23 @@ fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
                 ui.label(label);
             },
         );
-        add(ui);
+        // What does not fit goes on below: a row never widens the window.
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(egui::vec2(w, 20.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+            ui.set_max_width(w);
+            add(ui);
+        });
     });
+    crate::ui::tips::over(ui, r.response.rect, r.response.id.with("tip"), tip);
 }
 
-fn info(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
-    row(ui, label, |ui| {
+/// A value to read, with its tooltip like [`row`].
+fn info(ui: &mut egui::Ui, key: &str, value: impl Into<String>) {
+    info_text(ui, crate::i18n::tr(key), crate::ui::tips::of(key), value);
+}
+
+fn info_text(ui: &mut egui::Ui, label: &str, tip: &str, value: impl Into<String>) {
+    row_text(ui, label, tip, |ui| {
         ui.label(egui::RichText::new(value.into()).weak());
     });
 }
@@ -158,11 +181,11 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
         .collapsible(false)
         .resizable(false)
         .movable(true)
-        .default_pos(ctx.screen_rect().center() - egui::vec2(WIN_W * 0.5, WIN_H * 0.5))
+        .default_pos(ctx.screen_rect().center() - egui::vec2(WIN_W * 0.5, win_h() * 0.5))
         .show(ctx, |ui| {
             ui.set_width(WIN_W);
             ui.set_max_width(WIN_W);
-            ui.set_height(WIN_H);
+            ui.set_height(win_h());
             // —— Header ——
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
@@ -183,12 +206,13 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                             .id(search_id)
                             .hint_text(t!("op_window.search_hint"))
                             .desired_width(220.0),
-                    );
+                    )
+                    .tip(t!("op_window.search_tip"));
                 });
             });
             ui.separator();
 
-            let body_h = WIN_H - 92.0;
+            let body_h = win_h() - 92.0;
             ui.horizontal_top(|ui| {
                 // —— Left navigation ——
                 ui.allocate_ui_with_layout(
@@ -332,6 +356,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) {
                             dirty_now,
                             egui::Button::new(t!("op_window.apply")).min_size(egui::vec2(80.0, 26.0)),
                         )
+                        .tip(t!("op_window.apply_tip"))
                         .clicked()
                     {
                         action_apply = true;
@@ -415,31 +440,31 @@ fn cutting_data_page(
     let mut input = None;
     card(ui, IconKind::Path, t!("op_window.cutting.feed_speed"), |ui| {
         if let Some(d) = data {
-            row(ui, t!("op_window.cutting.vc"), |ui| {
+            row(ui, "op_window.cutting.vc", |ui| {
                 input = entry(ui, d.vc, 1.0, 0.1..=5000.0, 1, " m/min").map(CutInput::Vc);
             });
         }
-        row(ui, t!("op_window.cutting.spindle_s"), |ui| {
+        row(ui, "op_window.cutting.spindle_s", |ui| {
             if let Some(v) = entry(ui, op.spindle_rpm, 50.0, 1.0..=100000.0, 0, " 1/min") {
                 input = Some(CutInput::Rpm(v));
             }
         });
         if let Some(d) = data {
-            let label = if drill { t!("op_window.cutting.feed_rev") } else { t!("op_window.cutting.feed_tooth") };
+            let label = if drill { "op_window.cutting.feed_rev" } else { "op_window.cutting.feed_tooth" };
             row(ui, label, |ui| {
                 if let Some(v) = entry(ui, d.fz, 0.001, 0.0001..=10.0, 4, " mm") {
                     input = Some(CutInput::Fz(v));
                 }
             });
         }
-        row(ui, t!("op_window.cutting.feed_f"), |ui| {
+        row(ui, "op_window.cutting.feed_f", |ui| {
             if let Some(v) = entry(ui, op.feed_rate, 10.0, 1.0..=100000.0, 1, " mm/min") {
                 input = Some(CutInput::Vf(v));
             }
         });
         match &tool {
-            Some(t) if !drill => info(ui, t!("op_window.cutting.flutes_dia"), crate::i18n::units::shown(format!("{} / {:.2} mm", t.flutes, t.diameter))),
-            Some(t) => info(ui, "Ø", crate::i18n::units::shown(format!("{:.2} mm", t.diameter))),
+            Some(t) if !drill => info(ui, "op_window.cutting.flutes_dia", crate::i18n::units::shown(format!("{} / {:.2} mm", t.flutes, t.diameter))),
+            Some(t) => info_text(ui, "Ø", t!("op_window.tool.diameter_tip"), crate::i18n::units::shown(format!("{:.2} mm", t.diameter))),
             None => {
                 ui.label(egui::RichText::new(t!("op_window.cutting.no_tool")).small().weak());
             }
@@ -469,13 +494,13 @@ fn cutting_data_page(
         thread_power_card(ui, state, op, tool.as_ref(), &machine);
     } else {
     card(ui, IconKind::Tess, t!("op_window.cutting.stepdown"), |ui| {
-        row(ui, t!("op_window.cutting.stepdown_axial"), |ui| {
+        row(ui, "op_window.cutting.stepdown_axial", |ui| {
             if let Some(v) = entry(ui, op.stepdown, 0.05, 0.01..=100.0, 3, " mm") {
                 op.stepdown = v;
             }
         });
         if !drill {
-            row(ui, t!("op_window.cutting.stepover_side"), |ui| {
+            row(ui, "op_window.cutting.stepover_side", |ui| {
                 if let Some(v) = entry(ui, op.stepover, 0.05, 0.01..=100.0, 3, " mm") {
                     op.stepover = v;
                 }
@@ -518,19 +543,17 @@ fn cutting_data_page(
             let material = state.cam.library_material;
             card(ui, IconKind::Scan, t!("op_window.cutting.computed"), |ui| {
                 if let Some((ae, why)) = formula_ae(op, t.diameter) {
-                    info(ui, t!("op_window.cutting.computed_with"), crate::i18n::units::shown(format!("ae {ae:.2} mm · {why}")));
+                    info(ui, "op_window.cutting.computed_with", crate::i18n::units::shown(format!("ae {ae:.2} mm · {why}")));
                 }
-                info(ui, t!("op_window.cutting.mrr"), format!("{q:.2} cm³/min"));
-                info(ui, t!("op_window.cutting.max_chip"), crate::i18n::units::shown(format!("{hex:.4} mm")));
+                info(ui, "op_window.cutting.mrr", format!("{q:.2} cm³/min"));
+                info(ui, "op_window.cutting.max_chip", crate::i18n::units::shown(format!("{hex:.4} mm")));
                 // Measured along the planned path: the largest engagement.
                 if let (Some(rep), Some(k)) =
                     (report, crate::cam::cutting_data::Kienzle::of(material, t.tool_material))
                 {
                     let ae = rep.max_ae.min(t.diameter);
                     let pc = crate::cam::cutting_data::net_power_kw(op.stepdown, ae, op.feed_rate, d.fz, t.diameter, &k);
-                    info(
-                        ui,
-                        t!("op_window.cutting.path_measured_max"),
+                    info(ui, "op_window.cutting.path_measured_max",
                         crate::i18n::units::shown(format!("ae {ae:.2} mm · Q {:.2} cm³/min · Pc {pc:.2} kW", op.stepdown * ae * op.feed_rate / 1000.0)),
                     );
                 }
@@ -542,23 +565,17 @@ fn cutting_data_page(
         use crate::cam::engagement_angle::{angle_deg, hex_at};
         let fz = cut_data(op, t).map(|d| d.fz);
         card(ui, IconKind::Path, t!("op_window.cutting.engagement"), |ui| {
-            info(
-                ui,
-                t!("op_window.cutting.planned"),
+            info(ui, "op_window.cutting.planned",
                 if rep.planned_ae > 1e-6 {
                     crate::i18n::units::shown(format!("ae {:.2} mm · φ {:.0}°", rep.planned_ae, angle_deg(rep.planned_ae, rep.tool_d)))
                 } else {
                     t!("op_window.cutting.no_stepover").to_string()
                 },
             );
-            info(
-                ui,
-                t!("op_window.cutting.measured_median"),
+            info(ui, "op_window.cutting.measured_median",
                 crate::i18n::units::shown(format!("ae {:.2} mm · φ {:.0}°", rep.median_ae, angle_deg(rep.median_ae, rep.tool_d))),
             );
-            info(
-                ui,
-                t!("op_window.cutting.measured_max"),
+            info(ui, "op_window.cutting.measured_max",
                 crate::i18n::units::shown(format!(
                     "ae {:.2} mm · φ {:.0}° · ap {:.2} mm",
                     rep.max_ae,
@@ -567,7 +584,7 @@ fn cutting_data_page(
                 )),
             );
             if let Some(fz) = fz {
-                info(ui, t!("op_window.cutting.hex_there"), crate::i18n::units::shown(format!("{:.4} mm", hex_at(fz, rep.max_ae, rep.tool_d))));
+                info(ui, "op_window.cutting.hex_there", crate::i18n::units::shown(format!("{:.4} mm", hex_at(fz, rep.max_ae, rep.tool_d))));
             }
             ui.label(
                 egui::RichText::new({
@@ -628,25 +645,25 @@ fn face_cutting_page(
                 input = i;
             }
         };
-        row(ui, t!("op_window.cutting.vc"), |ui| {
+        row(ui, "op_window.cutting.vc", |ui| {
             put(entry(ui, now.vc, 1.0, 0.1..=5000.0, 1, " m/min").map(FaceInput::Vc));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text("vc = π·Dc·n / 1000");
         });
-        row(ui, t!("op_window.cutting.spindle_n"), |ui| {
+        row(ui, "op_window.cutting.spindle_n", |ui| {
             put(entry(ui, op.spindle_rpm, 50.0, 1.0..=100000.0, 0, " 1/min").map(FaceInput::Rpm));
         });
-        row(ui, t!("op_window.cutting.feed_tooth"), |ui| {
+        row(ui, "op_window.cutting.feed_tooth", |ui| {
             put(entry(ui, now.fz, 0.001, 0.0001..=10.0, 4, " mm").map(FaceInput::Fz));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text("vf = n·zc·fz");
         });
-        row(ui, t!("op_window.cutting.max_chip"), |ui| {
+        row(ui, "op_window.cutting.max_chip", |ui| {
             put(entry(ui, hex, 0.001, 0.0001..=10.0, 4, " mm").map(FaceInput::Hex));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(t!("op_window.cutting.hex_hint"));
         });
-        row(ui, t!("op_window.cutting.feed_vf"), |ui| {
+        row(ui, "op_window.cutting.feed_vf", |ui| {
             put(entry(ui, op.feed_rate, 10.0, 1.0..=100000.0, 1, " mm/min").map(FaceInput::Vf));
         });
-        row(ui, t!("op_window.cutting.stepover_ae"), |ui| {
+        row(ui, "op_window.cutting.stepover_ae", |ui| {
             put(entry(ui, op.stepover, 0.05, 0.01..=d, 2, " mm").map(FaceInput::Ae));
             let pct = op.stepover / d * 100.0;
             put(entry(ui, pct, 1.0, 0.1..=100.0, 1, " % Dc").map(|p| FaceInput::Ae(p / 100.0 * d)));
@@ -654,15 +671,15 @@ fn face_cutting_page(
             t!("op_window.cutting.face_ae_hint"),
         );
         });
-        row(ui, t!("op_window.cutting.stepdown_ap"), |ui| {
+        row(ui, "op_window.cutting.stepdown_ap", |ui| {
             put(entry(ui, op.stepdown, 0.05, 0.01..=100.0, 2, " mm").map(FaceInput::Ap));
             ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(
             t!("op_window.cutting.face_ap_hint"),
         );
         });
-        info(ui, t!("op_window.cutting.flutes_dia"), crate::i18n::units::shown(format!("{} / {:.2} mm", t.flutes, d)));
+        info(ui, "op_window.cutting.flutes_dia", crate::i18n::units::shown(format!("{} / {:.2} mm", t.flutes, d)));
         if let Some(q) = now.q {
-            info(ui, t!("op_window.cutting.mrr"), format!("{q:.2} cm³/min"));
+            info(ui, "op_window.cutting.mrr", format!("{q:.2} cm³/min"));
         }
         kienzle_rows(ui, op, t, &machine, material, crate::cam::cutting_data::cut_load(op, t, &machine, material));
         if crate::ui::chrome::icon_button(ui, "calc", t!("op_window.cutting.recalc"))
@@ -708,34 +725,34 @@ fn chamfer_cutting_page(
     card(ui, IconKind::Path, t!("op_window.cutting.values"), |ui| {
         match chamfer_vc_at_dcap(op, t) {
             Some((vc, dcap)) => {
-                row(ui, t!("op_window.cutting.vc_at_dcap"), |ui| {
+                row(ui, "op_window.cutting.vc_at_dcap", |ui| {
                     input = entry(ui, vc, 1.0, 0.1..=5000.0, 1, " m/min").map(CutInput::Vc);
                     ui.label(egui::RichText::new("ⓘ").weak()).on_hover_text(
                         t!("op_window.cutting.vc_dcap_hint"),
                     );
                 });
-                info(ui, "D_cap", t!("op_window.cutting.dcap_value", dcap = format!("{dcap:.2}"), dia = format!("{:.2}", t.diameter)));
+                info_text(ui, "D_cap", t!("op_window.cutting.dcap_tip"), t!("op_window.cutting.dcap_value", dcap = format!("{dcap:.2}"), dia = format!("{:.2}", t.diameter)));
             }
-            None => info(ui, "D_cap", t!("op_window.cutting.dcap_none").to_string()),
+            None => info_text(ui, "D_cap", t!("op_window.cutting.dcap_tip"), t!("op_window.cutting.dcap_none").to_string()),
         }
-        row(ui, t!("op_window.cutting.spindle_n"), |ui| {
+        row(ui, "op_window.cutting.spindle_n", |ui| {
             if let Some(v) = entry(ui, op.spindle_rpm, 50.0, 1.0..=100000.0, 0, " 1/min") {
                 input = Some(CutInput::Rpm(v));
             }
         });
         if let Some(d) = cut_data(op, t) {
-            row(ui, t!("op_window.cutting.feed_tooth"), |ui| {
+            row(ui, "op_window.cutting.feed_tooth", |ui| {
                 if let Some(v) = entry(ui, d.fz, 0.001, 0.0001..=10.0, 4, " mm") {
                     input = Some(CutInput::Fz(v));
                 }
             });
         }
-        row(ui, t!("op_window.cutting.feed_vf"), |ui| {
+        row(ui, "op_window.cutting.feed_vf", |ui| {
             if let Some(v) = entry(ui, op.feed_rate, 10.0, 1.0..=100000.0, 1, " mm/min") {
                 input = Some(CutInput::Vf(v));
             }
         });
-        row(ui, t!("op_window.cutting.stepdown_per_level"), |ui| {
+        row(ui, "op_window.cutting.stepdown_per_level", |ui| {
             if let Some(v) = entry(ui, op.stepdown, 0.05, 0.01..=100.0, 2, " mm") {
                 op.stepdown = v;
             }
@@ -769,29 +786,29 @@ fn chamfer_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operat
     card(ui, IconKind::StratContour, t!("op_window.chamfer.title"), |ui| {
         let model = geom.and_then(|g| g.model_width);
         if let Some(w) = model {
-            info(ui, t!("op_window.chamfer.width_model"), crate::i18n::units::shown(format!("{w:.2} mm")));
+            info(ui, "op_window.chamfer.width_model", crate::i18n::units::shown(format!("{w:.2} mm")));
             if let Some(a) = geom.and_then(|g| g.model_half_angle_deg) {
-                info(ui, t!("op_window.chamfer.angle_model"), t!("op_window.chamfer.angle_value", a = format!("{a:.1}")));
+                info(ui, "op_window.chamfer.angle_model", t!("op_window.chamfer.angle_value", a = format!("{a:.1}")));
             }
         } else {
-            row(ui, t!("op_window.chamfer.width"), |ui| {
+            row(ui, "op_window.chamfer.width", |ui| {
                 ui.add(egui::DragValue::new(&mut op.chamfer.width).speed(0.05).range(0.05..=20.0).max_decimals(2).unit(" mm"))
                     .on_hover_text(t!("op_window.chamfer.width_hint"));
             });
         }
-        row(ui, t!("op_window.chamfer.tip_offset"), |ui| {
+        row(ui, "op_window.chamfer.tip_offset", |ui| {
             ui.add(egui::DragValue::new(&mut op.chamfer.tip_offset).speed(0.05).range(0.0..=10.0).max_decimals(2).unit(" mm"))
                 .on_hover_text(t!("op_window.chamfer.tip_offset_hint"));
         });
         if let Some(g) = geom {
-            info(ui, t!("op_window.chamfer.side"), if g.part_inside { t!("op_window.chamfer.side_outer") } else { t!("op_window.chamfer.side_opening") });
+            info(ui, "op_window.chamfer.side", if g.part_inside { t!("op_window.chamfer.side_outer") } else { t!("op_window.chamfer.side_opening") });
         }
         match tool.as_ref().map(|t| crate::cam::chamfer::chamfer_cut(t, &op.chamfer, geom.as_ref())) {
             Some(Ok(c)) => {
-                info(ui, t!("op_window.chamfer.height"), crate::i18n::units::shown(format!("{:.2} mm (α {:.1}°)", c.height, c.half_angle_deg)));
-                info(ui, t!("op_window.chamfer.tip_depth"), t!("op_window.chamfer.below_edge", d = format!("{:.2}", c.depth)));
-                info(ui, t!("op_window.chamfer.axis"), t!("op_window.chamfer.beside_edge", d = format!("{:.2}", c.offset)));
-                info(ui, "D_cap", crate::i18n::units::shown(format!("{:.2} mm", c.dcap)));
+                info(ui, "op_window.chamfer.height", crate::i18n::units::shown(format!("{:.2} mm (α {:.1}°)", c.height, c.half_angle_deg)));
+                info(ui, "op_window.chamfer.tip_depth", t!("op_window.chamfer.below_edge", d = format!("{:.2}", c.depth)));
+                info(ui, "op_window.chamfer.axis", t!("op_window.chamfer.beside_edge", d = format!("{:.2}", c.offset)));
+                info_text(ui, "D_cap", t!("op_window.cutting.dcap_tip"), crate::i18n::units::shown(format!("{:.2} mm", c.dcap)));
             }
             Some(Err(e)) => {
                 ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(e).small());
@@ -811,11 +828,11 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
     let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
     card(ui, IconKind::StratDrill, t!("op_window.thread.title"), |ui| {
         let t = &mut op.thread;
-        row(ui, t!("op_window.kind"), |ui| {
+        row(ui, "op_window.kind", |ui| {
             ui.selectable_value(&mut t.internal, true, t!("op_window.thread.internal"));
             ui.selectable_value(&mut t.internal, false, t!("op_window.thread.external"));
         });
-        row(ui, t!("op_window.thread.series"), |ui| {
+        row(ui, "op_window.thread.series", |ui| {
             for se in thread::ThreadSeries::ALL {
                 if ui.selectable_label(t.series == se, se.label()).clicked() && t.series != se {
                     t.series = se;
@@ -824,7 +841,7 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                 }
             }
         });
-        row(ui, t!("op_window.size"), |ui| {
+        row(ui, "op_window.size", |ui| {
             let table = thread::series_table(t.series);
             let current = table
                 .iter()
@@ -841,24 +858,25 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                 }
             });
         });
-        row(ui, t!("op_window.thread.nominal"), |ui| {
+        row(ui, "op_window.thread.nominal", |ui| {
             ui.add(egui::DragValue::new(&mut t.nominal_d).speed(0.1).range(0.0..=200.0).max_decimals(2).unit(" mm"))
                 .on_hover_text(t!("op_window.thread.nominal_hint"));
-            ui.label(t!("op_window.thread.pitch"));
+        });
+        row(ui, "op_window.thread.pitch", |ui| {
             ui.add(egui::DragValue::new(&mut t.pitch).speed(0.01).range(0.0..=10.0).max_decimals(4).unit(" mm"))
                 .on_hover_text(t!("op_window.thread.pitch_hint"));
         });
-        row(ui, t!("op_window.thread.hand"), |ui| {
+        row(ui, "op_window.thread.hand", |ui| {
             ui.selectable_value(&mut t.right_hand, true, t!("op_window.thread.right"));
             ui.selectable_value(&mut t.right_hand, false, t!("op_window.thread.left"));
             ui.label(t!("op_window.thread.starts"));
             ui.add(egui::DragValue::new(&mut t.starts).range(1..=8));
         });
-        row(ui, t!("op_window.thread.length"), |ui| {
+        row(ui, "op_window.thread.length", |ui| {
             ui.add(egui::DragValue::new(&mut t.length).speed(0.1).range(0.0..=500.0).max_decimals(2).unit(" mm"))
                 .on_hover_text(t!("op_window.thread.length_hint"));
         });
-        row(ui, t!("op_window.thread.radial_passes"), |ui| {
+        row(ui, "op_window.thread.radial_passes", |ui| {
             ui.add(egui::DragValue::new(&mut t.passes).range(1..=10))
                 .on_hover_text(t!("op_window.thread.passes_hint"));
             ui.checkbox(&mut t.spring_pass, t!("op_window.thread.spring_pass"));
@@ -867,15 +885,15 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
         let site = thread::site_of(f.kind, f.dimensions.primary, op.depth.max(f.dimensions.depth), f.hole_kind);
         match op.thread.resolve(&site) {
             Ok(r) => {
-                info(ui, t!("op_window.thread.title"), format!("{} {}", r.designation(), if r.right_hand { t!("op_window.thread.right") } else { t!("op_window.thread.left") }));
+                info(ui, "op_window.thread.title", format!("{} {}", r.designation(), if r.right_hand { t!("op_window.thread.right") } else { t!("op_window.thread.left") }));
                 match r.series {
                     thread::ThreadSeries::Metric => {}
                     thread::ThreadSeries::Npt => {
                         if let Some(g) = thread::npt_geometry(r.nominal) {
                             let (lo, hi) = thread::npt_core_range(&g);
-                            info(ui, "NPT (ASME B1.20.1)", t!("op_window.thread.npt_value", tpi = format!("{:.1}", 25.4 / r.pitch), h = format!("{:.3}", r.depth)));
-                            info(ui, "E0 / E1 · L1 / L2", crate::i18n::units::shown(format!("Ø{:.3} / Ø{:.3} mm · {:.2} / {:.2} mm", g.e0, g.e1, g.l1, g.l2)));
-                            info(ui, t!("op_window.thread.straight_core"), t!("op_window.thread.straight_core_value", lo = format!("{lo:.2}"), hi = format!("{hi:.2}")));
+                            info_text(ui, "NPT (ASME B1.20.1)", t!("op_window.thread.npt_tip"), t!("op_window.thread.npt_value", tpi = format!("{:.1}", 25.4 / r.pitch), h = format!("{:.3}", r.depth)));
+                            info_text(ui, "E0 / E1 · L1 / L2", t!("op_window.thread.npt_sizes_tip"), crate::i18n::units::shown(format!("Ø{:.3} / Ø{:.3} mm · {:.2} / {:.2} mm", g.e0, g.e1, g.l1, g.l2)));
+                            info(ui, "op_window.thread.straight_core", t!("op_window.thread.straight_core_value", lo = format!("{lo:.2}"), hi = format!("{hi:.2}")));
                         }
                         if let Some(f) = feature.as_ref() {
                             let site = thread::site_of(f.kind, f.dimensions.primary, op.depth.max(f.dimensions.depth), f.hole_kind);
@@ -884,11 +902,9 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                             }
                         }
                     }
-                    _ => info(ui, t!("op_window.thread.tpi"), t!("op_window.thread.tpi_value", tpi = format!("{:.1}", 25.4 / r.pitch), p = format!("{:.4}", r.pitch), core = format!("{:.3}", r.d - r.pitch))),
+                    _ => info(ui, "op_window.thread.tpi", t!("op_window.thread.tpi_value", tpi = format!("{:.1}", 25.4 / r.pitch), p = format!("{:.4}", r.pitch), core = format!("{:.3}", r.d - r.pitch))),
                 }
-                info(
-                    ui,
-                    if r.internal { t!("op_window.thread.depth_internal") } else { t!("op_window.thread.depth_external") },
+                info(ui, if r.internal { "op_window.thread.depth_internal" } else { "op_window.thread.depth_external" },
                     crate::i18n::units::shown(format!("{:.3} mm", r.depth)),
                 );
                 match tool.as_ref() {
@@ -896,7 +912,7 @@ fn thread_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::operati
                         match thread::ride(&r, &site, &thread::tool_of(tl), 5.0) {
                             Ok(_) => {
                                 let radii = thread::pass_radii(&r, &site, 0.5 * tl.diameter);
-                                info(ui, t!("op_window.thread.center_path"), { let r = format!("{:.3}", radii.last().copied().unwrap_or(0.0)); t!("op_window.thread.center_path_value", r = r) });
+                                info(ui, "op_window.thread.center_path", { let r = format!("{:.3}", radii.last().copied().unwrap_or(0.0)); t!("op_window.thread.center_path_value", r = r) });
                             }
                             Err(e) => {
                                 ui.colored_label(ui.visuals().warn_fg_color, egui::RichText::new(e).small());
@@ -928,10 +944,10 @@ fn pocket_finish_card(
     let wall_only = op.rough_finish == RoughFinish::Finish;
     card(ui, IconKind::StratPocket, t!("op_window.pocket.title"), |ui| {
         let f = &mut op.finish;
-        row(ui, t!("op_window.pocket.wall_passes"), |ui| {
+        row(ui, "op_window.pocket.wall_passes", |ui| {
             ui.add(egui::DragValue::new(&mut f.wall_passes).range(0..=20).suffix(t!("op_window.passes_suffix")));
         });
-        row(ui, t!("op_window.pocket.wall_ae"), |ui| {
+        row(ui, "op_window.pocket.wall_ae", |ui| {
             ui.add(egui::DragValue::new(&mut f.wall_step).speed(0.01).range(0.01..=5.0).max_decimals(2).unit(" mm"))
                 .on_hover_text(t!("op_window.pocket.wall_ae_hint"));
             if d > 1e-6 && crate::ui::chrome::icon_button(ui, "calc", "5 % Dc").clicked() {
@@ -939,10 +955,10 @@ fn pocket_finish_card(
             }
         });
         if !wall_only {
-            row(ui, t!("op_window.pocket.floor_passes"), |ui| {
+            row(ui, "op_window.pocket.floor_passes", |ui| {
                 ui.add(egui::DragValue::new(&mut f.floor_passes).range(0..=10).suffix(t!("op_window.passes_suffix")));
             });
-            row(ui, t!("op_window.pocket.floor_ap"), |ui| {
+            row(ui, "op_window.pocket.floor_ap", |ui| {
                 ui.add(egui::DragValue::new(&mut f.floor_step).speed(0.01).range(0.05..=5.0).max_decimals(2).unit(" mm"))
                     .on_hover_text(t!("op_window.floor_ap_hint"));
             });
@@ -962,7 +978,7 @@ fn pocket_finish_card(
         if d > 1e-6 && f.wall_passes > 0 && op.spindle_rpm > 1e-6 {
             let z = tool.map(|t| t.flutes.max(1) as f64).unwrap_or(1.0);
             let fz = op.feed_rate / (op.spindle_rpm * z);
-            info(ui, t!("op_window.pocket.hex_wall"), crate::i18n::units::shown(format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step))));
+            info(ui, "op_window.pocket.hex_wall", crate::i18n::units::shown(format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step))));
         }
         let warn = crate::ui::theme::tokens().warning;
         for w in crate::cam::cutting_data::pocket_finish_warnings(f, d) {
@@ -989,10 +1005,10 @@ fn slot_finish_card(
     card(ui, IconKind::StratSlot, t!("op_window.slot.title"), |ui| {
         let f = &mut op.finish;
         f.floor_passes = 0;
-        row(ui, t!("op_window.pocket.wall_passes"), |ui| {
+        row(ui, "op_window.pocket.wall_passes", |ui| {
             ui.add(egui::DragValue::new(&mut f.wall_passes).range(0..=20).suffix(t!("op_window.passes_suffix")));
         });
-        row(ui, t!("op_window.pocket.wall_ae"), |ui| {
+        row(ui, "op_window.pocket.wall_ae", |ui| {
             ui.add(egui::DragValue::new(&mut f.wall_step).speed(0.01).range(0.01..=5.0).max_decimals(2).unit(" mm"))
                 .on_hover_text(t!("op_window.pocket.wall_ae_hint"));
             if d > 1e-6 && crate::ui::chrome::icon_button(ui, "calc", "5 % Dc").clicked() {
@@ -1011,7 +1027,7 @@ fn slot_finish_card(
         if !full && d > 1e-6 && f.wall_passes > 0 && op.spindle_rpm > 1e-6 {
             let z = tool.map(|t| t.flutes.max(1) as f64).unwrap_or(1.0);
             let fz = op.feed_rate / (op.spindle_rpm * z);
-            info(ui, t!("op_window.pocket.hex_wall"), crate::i18n::units::shown(format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step))));
+            info(ui, "op_window.pocket.hex_wall", crate::i18n::units::shown(format!("{:.4} mm", crate::cam::cutting_data::hex_of(fz, d, f.wall_step))));
         }
     });
 }
@@ -1046,7 +1062,7 @@ fn clearing_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamO
             return;
         }
         let pair = |ui: &mut egui::Ui, label: &str, n: &mut u32, mm: &mut f64, tip: &str| {
-            row(ui, label, |ui| {
+            row_text(ui, label, tip, |ui| {
                 ui.add(egui::DragValue::new(n).range(0..=10).suffix(t!("op_window.passes_suffix"))).on_hover_text(tip);
                 ui.label(t!("op_window.passes.each"));
                 ui.add(egui::DragValue::new(mm).speed(0.01).range(0.05..=5.0).max_decimals(2).unit(" mm"))
@@ -1062,9 +1078,7 @@ fn clearing_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamO
                 ui.label(egui::RichText::new(t!("op_window.passes.clearing_wall_note", min = min)).small().weak());
             }
         }
-        info(
-            ui,
-            t!("op_window.passes.allowance_clear"),
+        info(ui, "op_window.passes.allowance_clear",
             t!("op_window.passes.allowance_value", floor = format!("{:.2}", f.floor_total()), wall = format!("{:.2}", f.wall_total())),
         );
     });
@@ -1091,10 +1105,10 @@ fn face_finish_card(ui: &mut egui::Ui, op: &mut crate::cam::operations::CamOpera
             }
         }
         if f.floor_passes > 0 {
-            row(ui, t!("op_window.count"), |ui| {
+            row(ui, "op_window.count", |ui| {
                 ui.add(egui::DragValue::new(&mut f.floor_passes).range(1..=10).suffix(t!("op_window.passes_suffix")));
             });
-            row(ui, t!("op_window.face.stepdown_per_pass"), |ui| {
+            row(ui, "op_window.face.stepdown_per_pass", |ui| {
                 ui.add(egui::DragValue::new(&mut f.floor_step).speed(0.01).range(0.05..=5.0).max_decimals(2).unit(" mm"))
                     .on_hover_text(t!("op_window.floor_ap_hint"));
             });
@@ -1157,7 +1171,7 @@ fn page_content(
                         for k in choices {
                             ui.selectable_value(&mut kind, k, k.label());
                         }
-                    });
+                    }).response.tip(t!("op_window.overview.kind_tip"));
                 crate::app::op_dialog::set_draft_kind(op, kind);
                 if op.kind != stored {
                     let keeps = crate::cam::planning::automatic_planner::switch_keeps(stored, op.kind);
@@ -1168,16 +1182,10 @@ fn page_content(
                     };
                     ui.label(egui::RichText::new(note).small().color(ui.visuals().warn_fg_color));
                 }
-                row(ui, t!("op_window.overview.name"), |ui| {
+                row(ui, "op_window.overview.name", |ui| {
                     ui.add(egui::TextEdit::singleline(&mut op.name).desired_width(280.0));
                 });
-                ui.checkbox(&mut op.enabled, t!("op_window.overview.enabled"));
-                if op.kind == crate::cam::OperationKind::Chamfering {
-                    chamfer_card(ui, state, op);
-                }
-                if op.kind == crate::cam::OperationKind::ThreadMilling {
-                    thread_card(ui, state, op);
-                }
+                ui.checkbox(&mut op.enabled, t!("op_window.overview.enabled")).tip(t!("op_window.overview.enabled_tip"));
                 if op.kind == crate::cam::OperationKind::ThreeDRoughing {
                     rough_region_rows(ui, state, op);
                 }
@@ -1186,7 +1194,7 @@ fn page_content(
                 }
                 if op.kind == crate::cam::OperationKind::FaceMilling {
                     use crate::cam::operations::{FacePattern, FaceRegion};
-                    row(ui, t!("op_window.region"), |ui| {
+                    row(ui, "op_window.region", |ui| {
                         for r in FaceRegion::ALL {
                             ui.selectable_value(&mut op.face_region, r, r.label());
                         }
@@ -1204,7 +1212,7 @@ fn page_content(
                         .weak(),
                     );
                     let before = op.face_pattern;
-                    row(ui, t!("op_window.overview.pattern"), |ui| {
+                    row(ui, "op_window.overview.pattern", |ui| {
                         for p in FacePattern::ALL {
                             ui.selectable_value(&mut op.face_pattern, p, p.label());
                         }
@@ -1241,30 +1249,29 @@ fn page_content(
                     }
                 }
             });
+            match op.kind {
+                crate::cam::OperationKind::Chamfering => chamfer_card(ui, state, op),
+                crate::cam::OperationKind::ThreadMilling => thread_card(ui, state, op),
+                _ => {}
+            }
             card(ui, IconKind::Feature, t!("op_window.overview.feature"), |ui| {
                 let feat = state.cam_engine.feature(op.feature_id);
-                info(
-                    ui,
-                    t!("op_window.overview.feature"),
+                info(ui, "op_window.overview.feature",
                     feat.map(|f| f.name.clone()).unwrap_or_else(|| "—".into()),
                 );
                 if let Some(f) = feat {
-                    info(ui, t!("op_window.kind"), f.kind.label());
-                    info(
-                        ui,
-                        t!("op_window.overview.dimensions"),
+                    info(ui, "op_window.kind", f.kind.label());
+                    info(ui, "op_window.overview.dimensions",
                         crate::i18n::units::shown(format!(
                             "{:.1} × {:.1} × {:.1} mm",
                             f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth
                         )),
                     );
                     if let Some(tilt) = f.tilt_to_axis_deg {
-                        info(ui, t!("op_window.overview.tilt"), format!("{tilt:.1}°"));
+                        info(ui, "op_window.overview.tilt", format!("{tilt:.1}°"));
                     }
                 }
-                info(
-                    ui,
-                    t!("op_window.region"),
+                info(ui, "op_window.region",
                     if op.kind == crate::cam::OperationKind::ThreeDRoughing {
                         match feat {
                             Some(f) if op.rough_region.is_feature_only(f.kind) => crate::cam::operations::RoughRegion::Feature,
@@ -1280,11 +1287,9 @@ fn page_content(
             });
             card(ui, IconKind::Stock, t!("op_window.stock"), |ui| {
                 let m = state.cam.library_material;
-                info(ui, t!("op_window.overview.material"), m.label().to_string());
-                info(ui, t!("op_window.overview.group"), m.group().label().to_string());
-                info(
-                    ui,
-                    "kc1 / mc",
+                info(ui, "op_window.overview.material", m.label().to_string());
+                info(ui, "op_window.overview.group", m.group().label().to_string());
+                info_text(ui, "kc1 / mc", t!("op_window.overview.kc_tip"),
                     m.data().kc.map_or_else(
                         || t!("op_window.overview.no_kc").to_string(),
                         |(k, mc, code)| format!("{k:.0} N/mm² / {mc:.2} ({code})"),
@@ -1297,7 +1302,7 @@ fn page_content(
             card(ui, IconKind::Scan, t!("op_window.overview.state"), |ui| {
                 if let Some(cur) = state.cam_engine.operation(op_id) {
                     let st = crate::app::op_status::op_status(&state.cam, cur);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let (d, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
                         ui.painter().circle_filled(
                             d.center(),
@@ -1309,7 +1314,7 @@ fn page_content(
                     if let Some(r) = st.reason() {
                         ui.label(egui::RichText::new(r).small().weak());
                     }
-                    info(ui, t!("op_window.overview.feasibility"), cur.feasibility.label());
+                    info(ui, "op_window.overview.feasibility", cur.feasibility.label());
                 }
             });
         }
@@ -1345,16 +1350,20 @@ fn page_content(
                     egui::vec2(ui.available_width(), crate::ui::chrome::ICON_BUTTON_H),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
+                        let font = egui::FontId::proportional(crate::ui::theme::metrics::FONT_CAPTION);
+                        let button = ui.painter().layout_no_wrap(t!("op_window.tool.open_table").to_string(), font, Color32::WHITE).size().x + 14.0;
+                        let combo_w = (ui.available_width() - button.max(56.0) - 2.0 * ui.spacing().item_spacing.x).clamp(120.0, 360.0);
                         egui::ComboBox::from_id_salt("ow_tool")
                             .selected_text(label(op.tool_id))
-                            .width(360.0)
+                            .width(combo_w)
+                            .truncate()
                             .height(320.0)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(&mut op.tool_id, None, t!("op_window.tool.none"));
                                 for x in &tools {
                                     ui.selectable_value(&mut op.tool_id, Some(x.0), label(Some(x.0)));
                                 }
-                            });
+                            }).response.tip(t!("op_window.tool.pick_tip"));
                         if crate::ui::chrome::icon_button(ui, "tool", t!("op_window.tool.open_table")).clicked() {
                             crate::ui::tool_table::open_for_op(state, op.tool_id);
                         }
@@ -1382,24 +1391,18 @@ fn page_content(
             });
             if let Some(tool) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) {
                 card(ui, IconKind::Tool, t!("op_window.tool.data"), |ui| {
-                    info(ui, t!("op_window.tool.type"), format!("{:?}", tool.kind));
-                    info(ui, t!("op_window.tool.diameter"), crate::i18n::units::shown(format!("{:.2} mm", tool.diameter)));
-                    info(ui, t!("op_window.tool.corner_radius"), crate::i18n::units::shown(format!("{:.2} mm", tool.corner_radius)));
-                    info(
-                        ui,
-                        t!("op_window.tool.flute_length"),
+                    info(ui, "op_window.tool.type", format!("{:?}", tool.kind));
+                    info(ui, "op_window.tool.diameter", crate::i18n::units::shown(format!("{:.2} mm", tool.diameter)));
+                    info(ui, "op_window.tool.corner_radius", crate::i18n::units::shown(format!("{:.2} mm", tool.corner_radius)));
+                    info(ui, "op_window.tool.flute_length",
                         crate::i18n::units::shown(format!("{:.1} mm", tool.flute_length)),
                     );
-                    info(
-                        ui,
-                        t!("op_window.tool.usable_depth"),
+                    info(ui, "op_window.tool.usable_depth",
                         crate::i18n::units::shown(format!("{:.1} mm", tool.usable_depth())),
                     );
-                    info(ui, t!("op_window.tool.overall_length"), crate::i18n::units::shown(format!("{:.1} mm", tool.overall_length)));
-                    info(ui, t!("op_window.tool.flutes"), tool.flutes.to_string());
-                    info(
-                        ui,
-                        t!("op_window.tool.plunge"),
+                    info(ui, "op_window.tool.overall_length", crate::i18n::units::shown(format!("{:.1} mm", tool.overall_length)));
+                    info(ui, "op_window.tool.flutes", tool.flutes.to_string());
+                    info(ui, "op_window.tool.plunge",
                         if tool.may_enter_axially() {
                             t!("op_window.tool.plunge_yes")
                         } else {
@@ -1419,7 +1422,7 @@ fn page_content(
         }
         OpPage::Hoehen => {
             card(ui, IconKind::View, t!("op_window.heights.title"), |ui| {
-                row(ui, t!("op_window.heights.clearance"), |ui| {
+                row(ui, "op_window.heights.clearance", |ui| {
                     ui.add(
                         egui::DragValue::new(&mut op.clearance)
                             .speed(0.1)
@@ -1432,7 +1435,7 @@ fn page_content(
                 if matches!(op.kind, crate::cam::OperationKind::ThreeDRoughing | crate::cam::OperationKind::StepMilling) {
                     rough_depth_row(ui, op);
                 } else {
-                    row(ui, t!("op_window.heights.depth"), |ui| {
+                    row(ui, "op_window.heights.depth", |ui| {
                         let engraves = matches!(
                             op.kind,
                             crate::cam::OperationKind::Engraving
@@ -1452,10 +1455,10 @@ fn page_content(
                         }
                     });
                     if op.kind == crate::cam::OperationKind::CenterDrilling {
-                        info(ui, t!("op_window.heights.depth"), t!("op_window.heights.center_auto"));
+                        info(ui, "op_window.heights.depth", t!("op_window.heights.center_auto"));
                     }
                 }
-                info(ui, t!("op_window.top"), t!("op_window.heights.top_auto"));
+                info(ui, "op_window.top", t!("op_window.heights.top_auto"));
             });
         }
         OpPage::Durchgaenge => {
@@ -1465,7 +1468,7 @@ fn page_content(
             if op.corners {
                 let d = op.tool_id.and_then(|t| state.cam.tools.get(&t)).map_or(0.0, |t| t.diameter);
                 card(ui, IconKind::StratPocket, t!("op_window.corners.title"), |ui| {
-                    row(ui, t!("op_window.corners.ae"), |ui| {
+                    row(ui, "op_window.corners.ae", |ui| {
                         ui.add(egui::DragValue::new(&mut op.finish.wall_step).speed(0.01).range(0.01..=5.0).max_decimals(2).unit(" mm"));
                         if d > 1e-6 && crate::ui::chrome::icon_button(ui, "calc", "5 % Dc").clicked() {
                             op.finish.wall_step = crate::cam::cutting_data::pocket_finish_defaults(d).wall_step;
@@ -1496,7 +1499,7 @@ fn page_content(
             // 3D-Schlichten in rows: their direction.
             if op.kind == crate::cam::operations::OperationKind::ThreeDFinishing && !op.pencil {
                 card(ui, IconKind::Strat3D, t!("op_window.rows.title"), |ui| {
-                    row(ui, t!("op_window.rows.angle"), |ui| {
+                    row(ui, "op_window.rows.angle", |ui| {
                         ui.add(egui::DragValue::new(&mut op.rows.angle_deg).speed(1.0).range(0.0..=179.0).max_decimals(0).suffix("°"))
                             .on_hover_text(t!("op_window.rows.angle_hint"));
                     });
@@ -1514,7 +1517,7 @@ fn page_content(
             if op.kind == crate::cam::operations::OperationKind::ThreeDRoughing {
                 card(ui, IconKind::Strat3D, t!("rough3d.allowance_title"), |ui| {
                     let min = crate::cam::operations::FinishPasses::ISLAND_MIN_MM;
-                    row(ui, t!("rough3d.allowance"), |ui| {
+                    row(ui, "rough3d.allowance", |ui| {
                         ui.add(
                             egui::DragValue::new(&mut op.floor_allowance)
                                 .speed(0.01)
@@ -1548,7 +1551,7 @@ fn page_content(
                     let f = &mut op.finish;
                     let min_n = if islands { 1 } else { 0 };
                     let pair = |ui: &mut egui::Ui, label: &str, n: &mut u32, mm: &mut f64, tip: &str| {
-                        row(ui, label, |ui| {
+                        row_text(ui, label, tip, |ui| {
                             ui.add(egui::DragValue::new(n).range(min_n..=10).suffix(t!("op_window.passes_suffix")))
                                 .on_hover_text(tip);
                             ui.label(t!("op_window.passes.each"));
@@ -1598,7 +1601,7 @@ fn page_content(
                     }
                     let (af, aw) = (f.floor_total(), f.wall_total());
                     if af > 0.0 || aw > 0.0 {
-                        let what = if contour { t!("op_window.passes.allowance_rough") } else { t!("op_window.passes.allowance_clear") };
+                        let what = if contour { "op_window.passes.allowance_rough" } else { "op_window.passes.allowance_clear" };
                         info(ui, what, t!("op_window.passes.allowance_value", floor = format!("{af:.2}"), wall = format!("{aw:.2}")));
                     }
                 });
@@ -1619,7 +1622,7 @@ fn page_content(
                         .on_hover_text(
                             t!("op_window.passes.helix_bore_hint"),
                         );
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         use crate::cam::operations::BoreFinish;
                         ui.label(t!("op_window.passes.finish_later")).on_hover_text(
                             t!("op_window.passes.finish_later_hint"),
@@ -1631,7 +1634,7 @@ fn page_content(
                                 for f in [BoreFinish::Reaming, BoreFinish::Thread] {
                                     ui.selectable_value(&mut op.bore_finish, Some(f), f.label_de());
                                 }
-                            });
+                            }).response.tip(t!("op_window.passes.bore_finish_tip"));
                     });
                     ui.checkbox(&mut op.steps_elsewhere, t!("op_window.passes.steps_elsewhere"))
                         .on_hover_text(
@@ -1659,23 +1662,23 @@ fn page_content(
                         op.tabs = on.then(|| if window { crate::cam::operations::HoldingTabs::of_tube_window() } else { Default::default() });
                     }
                     if let Some(t) = op.tabs.as_mut() {
-                        ui.horizontal(|ui| {
-                            ui.label(t!("op_window.count"));
-                            ui.add(egui::DragValue::new(&mut t.count).range(2..=50));
-                            ui.label(t!("op_window.passes.width"));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(t!("op_window.count")).tip(t!("op_window.passes.tabs_count_tip"));
+                            ui.add(egui::DragValue::new(&mut t.count).range(2..=50)).tip(t!("op_window.passes.tabs_count_tip"));
+                            ui.label(t!("op_window.passes.width")).tip(t!("op_window.passes.tabs_width_tip"));
                             ui.add(
                                 egui::DragValue::new(&mut t.width)
                                     .range(0.5..=100.0)
                                     .speed(0.1)
                                     .unit(" mm"),
-                            );
-                            ui.label(t!("op_window.passes.height"));
+                            ).tip(t!("op_window.passes.tabs_width_tip"));
+                            ui.label(t!("op_window.passes.height")).tip(t!("op_window.passes.tabs_height_tip"));
                             ui.add(
                                 egui::DragValue::new(&mut t.height)
                                     .range(0.2..=50.0)
                                     .speed(0.1)
                                     .unit(" mm"),
-                            );
+                            ).tip(t!("op_window.passes.tabs_height_tip"));
                         });
                     }
                 });
@@ -1688,7 +1691,7 @@ fn page_content(
                     }
                     if let Some(v) = op.cutter_comp.as_mut() {
                         let max = crate::cam::cutter_comp::MAX_MM;
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(t!("op_window.passes.comp_value"));
                             ui.add(egui::DragValue::new(v).range(-max..=max).speed(0.001).max_decimals(3).unit(" mm"));
                         });
@@ -1703,7 +1706,7 @@ fn page_content(
                     .position(|id| *id == op_id)
                     .map(|i| i + 1)
                     .unwrap_or(0);
-                info(ui, t!("op_window.passes.position"), t!("op_window.passes.position_value", pos = pos, total = order.len()));
+                info(ui, "op_window.passes.position", t!("op_window.passes.position_value", pos = pos, total = order.len()));
                 ui.label(
                     egui::RichText::new(
                         t!("op_window.passes.order_note"),
@@ -1730,16 +1733,16 @@ fn page_content(
                 let cur = crate::cam::operations::current_entry(op.kind, op.lead_in, tool);
                 match opts.len() {
                     0 => {
-                        row(ui, t!("op_window.entry.plunge"), |ui| {
+                        row(ui, "op_window.entry.plunge", |ui| {
                             ui.colored_label(
                                 crate::ui::theme::tokens().error,
                                 t!("op_window.entry.no_entry"),
                             );
                         });
                     }
-                    1 => info(ui, t!("op_window.entry.plunge"), opts[0].label),
+                    1 => info(ui, "op_window.entry.plunge", opts[0].label),
                     _ => {
-                        row(ui, t!("op_window.entry.plunge"), |ui| {
+                        row(ui, "op_window.entry.plunge", |ui| {
                             egui::ComboBox::from_id_salt("ow_lead_in")
                                 .selected_text(cur.as_ref().map(|c| c.label).unwrap_or("—"))
                                 .width(260.0)
@@ -1765,7 +1768,7 @@ fn page_content(
                 if op.kind == crate::cam::operations::OperationKind::AdaptiveClearing
                     && op.lead_in != crate::cam::operations::LeadStrategy::Helix
                 {
-                    row(ui, t!("op_window.entry.side"), |ui| {
+                    row(ui, "op_window.entry.side", |ui| {
                         egui::ComboBox::from_id_salt("ow_entry_side")
                             .selected_text(op.entry.side.label())
                             .width(260.0)
@@ -1780,11 +1783,11 @@ fn page_content(
                             );
                     });
                 }
-                info(ui, t!("op_window.entry.exit"), t!("op_window.entry.exit_value"));
+                info(ui, "op_window.entry.exit", t!("op_window.entry.exit_value"));
             });
             // M73: entry slope and entry feed (strategy default when unset).
             card(ui, IconKind::Play, t!("op_window.entry.values"), |ui| {
-                row(ui, t!("op_window.entry.slope"), |ui| {
+                row(ui, "op_window.entry.slope", |ui| {
                     let mut own = op.entry.slope.is_some();
                     if ui.checkbox(&mut own, t!("op_window.entry.own_slope")).changed() {
                         op.entry.slope = own.then_some(0.1);
@@ -1809,7 +1812,7 @@ fn page_content(
                         }
                     }
                 });
-                row(ui, t!("op_window.entry.feed"), |ui| {
+                row(ui, "op_window.entry.feed", |ui| {
                     let mut own = op.entry.feed_factor.is_some();
                     if ui.checkbox(&mut own, t!("op_window.entry.own_feed")).changed() {
                         op.entry.feed_factor = own.then_some(0.5);
@@ -1865,21 +1868,17 @@ fn page_content(
                         for (sid, name) in &setups {
                             ui.selectable_value(&mut op.setup_id, Some(*sid), name);
                         }
-                    });
+                    }).response.tip(t!("op_window.setup.pick_tip"));
                 if let Some(s) = op.setup_id.and_then(|sid| state.cam_engine.setup(sid)) {
                     let o = s.origin();
                     let a = s.tool_axis();
-                    info(
-                        ui,
-                        t!("op_window.setup.origin"),
+                    info(ui, "op_window.setup.origin",
                         format!("X {:.2} · Y {:.2} · Z {:.2}", o.x, o.y, o.z),
                     );
-                    info(
-                        ui,
-                        t!("op_window.setup.tool_axis"),
+                    info(ui, "op_window.setup.tool_axis",
                         format!("({:.3}, {:.3}, {:.3})", a.x, a.y, a.z),
                     );
-                    info(ui, t!("op_window.setup.features"), s.feature_ids.len().to_string());
+                    info(ui, "op_window.setup.features", s.feature_ids.len().to_string());
                 }
             });
         }
@@ -1888,12 +1887,10 @@ fn page_content(
                 match state.cam.stock.as_ref() {
                     Some(st) => {
                         let s = st.size();
-                        info(
-                            ui,
-                            t!("op_window.size"),
+                        info(ui, "op_window.size",
                             crate::i18n::units::shown(format!("{:.1} × {:.1} × {:.1} mm", s.x, s.y, s.z)),
                         );
-                        info(ui, t!("op_window.top"), format!("Z {:.2}", st.aabb.max.z));
+                        info(ui, "op_window.top", format!("Z {:.2}", st.aabb.max.z));
                     }
                     None => {
                         ui.label(
@@ -1905,11 +1902,13 @@ fn page_content(
         }
         OpPage::Maschine => {
             card(ui, IconKind::Machine, t!("op_window.machine.title"), |ui| {
-                info(
-                    ui,
-                    t!("op_window.machine.axes"),
-                    t!("op_window.machine.axes_value"),
-                );
+                use crate::cam::machine_kinematics::RotaryConfig as R;
+                let axes = match state.cam.tool_library.machine.kinematics.rotary {
+                    R::NotPresent => t!("op_window.machine.axes_linear").to_string(),
+                    R::Unconfigured => t!("op_window.machine.axes_not_set_up").to_string(),
+                    R::Configured(a) => t!("op_window.machine.axes_rotary", axis = a.name.label()),
+                };
+                info(ui, "op_window.machine.axes", axes);
                 let findings = state
                     .cam_engine
                     .machine_findings
@@ -2006,7 +2005,7 @@ fn surface_level_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::
         crate::i18n::units::shown(t!("surface_level.values", so = format!("{so:.2}"), ridge = format!("{:.3}", l.ridge_mm(material))))
     };
     card(ui, IconKind::Scan, t!("surface_level.title"), |ui| {
-        row(ui, t!("surface_level.level"), |ui| {
+        row(ui, "surface_level.level", |ui| {
             for l in SurfaceLevel::ALL {
                 let so = stepover_for(l, tool, material);
                 let r = ui.add_enabled(so.is_some(), egui::SelectableLabel::new(op.surface_level == Some(l), l.label()));
@@ -2022,7 +2021,7 @@ fn surface_level_card(ui: &mut egui::Ui, state: &AppState, op: &mut crate::cam::
         let text = match (op.surface_level, stepover_for(SurfaceLevel::Good, tool, material)) {
             (_, None) => t!("surface_level.other_tool").to_string(),
             (Some(l), _) => {
-                info(ui, material.label(), shown(l, op.stepover));
+                info_text(ui, material.label(), t!("surface_level.values_tip"), shown(l, op.stepover));
                 t!("surface_level.note").to_string()
             }
             (None, _) => t!("surface_level.none").to_string(),
@@ -2045,7 +2044,7 @@ fn kienzle_rows(
     use crate::cam::cutting_data::WEAR_FACTOR;
     let iso = material.iso();
     let [r, g, b] = iso.rgb();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(format!(" {} ", iso.letter())).strong().color(egui::Color32::WHITE).background_color(egui::Color32::from_rgb(r, g, b)));
         let kc = material
             .data()
@@ -2055,24 +2054,20 @@ fn kienzle_rows(
     });
     let _ = op;
     let Some(l) = load else {
-        info(ui, t!("op_window.kienzle.power"), t!("op_window.kienzle.no_kc").to_string());
+        info(ui, "op_window.kienzle.power", t!("op_window.kienzle.no_kc").to_string());
         return;
     };
     let limit = machine
         .spindle_power()
         .map_or_else(|| t!("op_window.kienzle.no_spindle_power").to_string(), |p| t!("op_window.kienzle.spindle_kw", p = format!("{p:.2}")));
-    info(ui, "kc (Kienzle)", format!("{:.0} N/mm²", l.kc));
-    info(
-        ui,
-        t!("op_window.kienzle.power"),
+    info_text(ui, "kc (Kienzle)", t!("op_window.kienzle.kc_tip"), format!("{:.0} N/mm²", l.kc));
+    info(ui, "op_window.kienzle.power",
         { let (pc, ps, eta) = (format!("{:.2}", l.pc), format!("{:.2}", l.p_spindle), format!("{:.2}", machine.eta())); t!("op_window.kienzle.power_value", pc = pc, ps = ps, eta = eta, limit = limit) },
     );
     let mlimit = machine.spindle_torque().map_or_else(String::new, |m| t!("op_window.kienzle.torque_limit", m = format!("{m:.1}")));
-    info(ui, t!("op_window.kienzle.torque"), format!("{:.2} Nm{mlimit}", l.torque));
-    info(ui, t!("op_window.kienzle.force"), t!("op_window.kienzle.force_value", f = format!("{:.0}", l.fc_tooth)));
-    info(
-        ui,
-        t!("op_window.kienzle.wear"),
+    info(ui, "op_window.kienzle.torque", format!("{:.2} Nm{mlimit}", l.torque));
+    info(ui, "op_window.kienzle.force", t!("op_window.kienzle.force_value", f = format!("{:.0}", l.fc_tooth)));
+    info(ui, "op_window.kienzle.wear",
         t!("op_window.kienzle.wear_value", factor = format!("{WEAR_FACTOR:.1}"), p = format!("{:.2}", l.p_spindle * WEAR_FACTOR)),
     );
 }
@@ -2144,5 +2139,42 @@ mod tests {
         set_unit(Unit::Mm);
         let left: Vec<&String> = found.iter().filter(|t| mm_number(t)).collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// 2027-01-01: no page is wider than the window: a long text wraps. It
+    /// pushed the window out, its header ended in the middle.
+    #[test]
+    fn every_op_page_keeps_the_window_width() {
+        use crate::cam::OperationKind as K;
+        use crate::scene::object_id::{FeatureId, OperationId};
+        let mut s = AppState::default();
+        let tool = s.cam.add_default_end_mill(&mut s.scene, 6.0).unwrap();
+        let kinds = [K::PocketMilling, K::ContourMilling, K::Drilling, K::FaceMilling, K::SlotMilling, K::AdaptiveClearing, K::StockClearing, K::ThreeDRoughing, K::Chamfering, K::ThreadMilling, K::Tapping, K::Engraving, K::CenterDrilling, K::ThreeDFinishing, K::VCarving, K::StepMilling, K::Reaming];
+        for (i, k) in kinds.iter().enumerate() {
+            let mut op = crate::cam::operations::defaults_for_kind(OperationId(100 + i as u64), FeatureId(1), *k);
+            op.tool_id = Some(tool);
+            s.cam_engine.operations.push(op);
+        }
+        // The same once more as Ecken nacharbeiten.
+        let mut corners = s.cam_engine.operations[0].clone();
+        (corners.id, corners.corners) = (OperationId(100 + kinds.len() as u64), true);
+        s.cam_engine.operations.push(corners);
+        let mut wide = Vec::new();
+        for i in 0..s.cam_engine.operations.len() {
+            for page in OpPage::GROUPS.iter().flat_map(|(_, pages)| pages.iter()) {
+                let ctx = egui::Context::default();
+                assert!(s.open_op_dialog(OperationId(100 + i as u64)));
+                s.op_dialog.as_mut().unwrap().page = *page;
+                let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1200.0))), ..Default::default() };
+                for _ in 0..3 {
+                    let _ = ctx.run(input(), |ctx| show(ctx, &mut s));
+                }
+                let w = ctx.memory(|m| m.area_rect(egui::Id::new("op_window"))).unwrap().width();
+                if w > WIN_W + 20.0 {
+                    wide.push(format!("{} / {}: {w:.0}", s.cam_engine.operations[i].kind.label(), page.label()));
+                }
+            }
+        }
+        assert!(wide.is_empty(), "{wide:#?}");
     }
 }
