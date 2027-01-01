@@ -198,6 +198,29 @@ impl CamSession {
         })
     }
 
+    /// A hole through the wall of the tube on the rotary axis: the drill goes
+    /// on until its full Ø is through, as far as it reaches, the tip well
+    /// short of the wall on the other side.
+    pub(super) fn drill_through_tube_wall(&self, scene: &Scene, job: &mut crate::cam::toolpath_job::ToolpathJobSpec) {
+        use crate::cam::sacrificial_plate as sp;
+        let Some(m) = self.rotary_mount else { return };
+        if job.operation_kind != crate::cam::operations::OperationKind::Drilling || job.helix_bore || job.feature.kind != crate::cam::feature::FeatureKind::Hole || job.feature.hole_steps.len() > 1 {
+            return;
+        }
+        let frame = crate::cam::toolpath_gen::cut_frame_for_job(job);
+        let depth = job.depth.max(job.feature.depth);
+        let end = (frame.origin - m.jaw_end()).dot(frame.z) - depth;
+        let inner = self.inner_radius(scene, &scene.stock_source_ids(), m.jaw_end(), m.axis);
+        // Only where the hole ends inside the tube, on the drill's side.
+        if frame.z.dot(m.axis).abs() > 1e-6 || inner < 0.05 || end <= 0.0 || end >= inner {
+            return;
+        }
+        let extra = sp::allowed_depth(&job.tool).min(job.tool.usable_depth() - depth).min(end);
+        if extra > 0.0 {
+            job.depth = depth + extra;
+        }
+    }
+
     /// With a plate: extend a through drilling / outer contour that ends at the
     /// stock underside. `Err` when the tool is too short for it.
     pub(super) fn extend_into_plate(

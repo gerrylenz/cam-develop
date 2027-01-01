@@ -969,6 +969,7 @@ impl AppState {
                         Some(m) => {
                             self.cam_engine.clear_picks();
                             out.push_str(&format!(" · {}", self.apply_mount(m)));
+                            crate::app::part_pose::set_tube_holes(self);
                         }
                         None => {
                             self.cam.rotary_mount = None;

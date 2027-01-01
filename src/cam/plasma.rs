@@ -729,6 +729,13 @@ pub(crate) fn free_end_edges(brep: &std::path::Path, ax: &crate::cam::wrap::Wrap
         .collect()
 }
 
+/// The openings of a round tube at the distance `radius` from the axis, each
+/// closed, unrolled as (u, φ).
+pub(crate) fn opening_loops(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis, radius: f64) -> Result<Vec<Vec<(f64, f64)>>, String> {
+    let (openings, _) = round_section(brep, ax, radius)?;
+    Ok(openings.iter().map(|o| o.points.iter().map(|p| (p.x, -p.y / radius)).collect()).collect())
+}
+
 /// [`round_openings`] at the distance `r` from the axis.
 fn round_section(brep: &std::path::Path, ax: &crate::cam::wrap::WrapAxis, r: f64) -> Result<(Vec<PlateContour>, Vec<Vec<DVec2>>), String> {
     use std::f64::consts::{PI, TAU};

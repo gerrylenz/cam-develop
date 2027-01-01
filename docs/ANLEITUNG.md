@@ -1736,6 +1736,22 @@ Rohr tiefer als die Wand, steht das als Hinweis an der Operation. Für die
 Eilgänge gilt das Rohr weiter als voll: Durch die Bohrung fährt das Werkzeug
 nicht im Eilgang.
 
+**Fenster und Löcher in der Wand eines runden Rohrs:**
+
+Spanne das Rohr wie oben und klicke auf **Auto-Plan**. Jedes Fenster wird eine
+Taschenbahn: Die 4. Achse dreht das Rohr, bis das Fenster oben liegt, und hält
+still. Dann räumt der Fräser das Fenster gerade durch die Wand aus. Es fällt
+kein Reststück ab.
+
+- Die Ecken behalten den Radius des Fräsers. Der Radius steht als Hinweis an
+  der Operation. Auto-Plan nimmt, wenn vorhanden, einen Fräser, der höchstens
+  ein Drittel so breit ist wie das Fenster.
+- Löcher werden immer von außen gemacht und gehen ganz durch die gewölbte Wand.
+- Reicht ein Fenster zu weit um das Rohr herum oder passen seine Kanten nicht
+  zu einem geraden Schnitt, plant das Programm es nicht und nennt den Grund.
+- Fenster plant das Programm nur in der ersten Einspannung.
+- Eine dünne Wand schwingt. Ein Stopfen im Rohr hilft auch hier.
+
 **Eine Zeichnung um ein Rohr oder eine Welle wickeln:**
 
 1. Klicke unter FORMEN auf **Vorlage** und wähle eine DXF- oder SVG-Datei. Das

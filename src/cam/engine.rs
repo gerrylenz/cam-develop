@@ -2581,7 +2581,16 @@ impl CamEngine {
     }
 
     fn drop_features_of(&mut self, kind: FeatureKind) {
-        let old: Vec<FeatureId> = self.features.iter().filter(|f| f.kind == kind).map(|f| f.id).collect();
+        self.drop_features_where(|f| f.kind == kind);
+    }
+
+    /// Take out the windows of a tube: their features and operations.
+    pub fn drop_tube_windows(&mut self) {
+        self.drop_features_where(|f| f.stable_key.starts_with(crate::cam::tube_window::KEY));
+    }
+
+    fn drop_features_where(&mut self, gone: impl Fn(&CamFeature) -> bool) {
+        let old: Vec<FeatureId> = self.features.iter().filter(|f| gone(f)).map(|f| f.id).collect();
         let gone: Vec<OperationId> = self.operations.iter().filter(|o| old.contains(&o.feature_id)).map(|o| o.id).collect();
         self.operations.retain(|o| !gone.contains(&o.id));
         for s in &mut self.setups {
@@ -2594,6 +2603,51 @@ impl CamEngine {
     /// Take out Rohrende fräsen: its feature and operations.
     pub fn drop_tube_end(&mut self) {
         self.drop_features_of(FeatureKind::TubeEnd);
+    }
+
+    /// The windows of a round tube (their ids set here), each cleared as a
+    /// pocket with the tube turned to it: with an end mill no wider than a
+    /// third of the window where there is one (small corners, little force on
+    /// a thin wall), else as any pocket. Returns what to say.
+    pub fn plan_tube_windows(
+        &mut self,
+        tools: &[CuttingToolSpec],
+        origin_hint: DVec3,
+        stock: &StockBox,
+        windows: Vec<CamFeature>,
+        body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
+    ) -> String {
+        let ids: Vec<FeatureId> = windows
+            .into_iter()
+            .map(|mut f| {
+                f.id = FeatureId(self.ids.next());
+                let id = f.id;
+                self.features.push(f);
+                id
+            })
+            .collect();
+        let mut said = Vec::new();
+        for id in ids {
+            let Some(f) = self.feature(id).cloned() else { continue };
+            let most = f.dimensions.secondary / 3.0;
+            let slim: Vec<CuttingToolSpec> = tools.iter().filter(|t| t.diameter <= most + 1e-6).cloned().collect();
+            let planned = |e: &Self| e.operations.iter().any(|o| o.feature_id == id);
+            let mut plan = |tools: &[CuttingToolSpec]| self.run_scoped_plan_ex(tools, origin_hint, Some(stock), &[id], OperationKind::PocketMilling, body_brep);
+            let mut msg = if slim.is_empty() { String::new() } else { plan(&slim) };
+            if !planned(self) {
+                msg = self.run_scoped_plan_ex(tools, origin_hint, Some(stock), &[id], OperationKind::PocketMilling, body_brep);
+            }
+            said.push(msg);
+            // The corners keep the radius of the last cutter.
+            if crate::cam::planning::automatic_planner::inner_corner_count(&f.boundary_polyline, f.orientation) > 0 {
+                let d = |o: &CamOperation| o.tool_id.and_then(|t| tools.iter().find(|s| s.id == t)).map(|t| t.diameter);
+                let of = |o: &&mut CamOperation| o.feature_id == id;
+                if let Some((o, d)) = self.operations.iter_mut().filter(of).filter_map(|o| d(o).map(|d| (o, d))).min_by(|a, b| a.1.total_cmp(&b.1)) {
+                    o.strategy_notes.push(t!("planning.inner_contour_corners", r = format!("{:.1}", 0.5 * d), d = format!("{d:.1}")));
+                }
+            }
+        }
+        said.join(" · ")
     }
 
     /// Rohrende fräsen: the free end of a round tube, its `edges` from the
@@ -2875,9 +2929,12 @@ impl CamEngine {
             // the path, so the tool runs over it — sharp corners there, no
             // strip left. Probed against the body (OCCT); `On`/`Unknown`
             // count as material.
+            // (A window in a tube is all walls; the thin round one passed
+            // between the heights probed and was cut into.)
             if op.kind == OperationKind::PocketMilling
                 && feature.kind == FeatureKind::Pocket
                 && feature.boundary_polyline.len() >= 3
+                && !feature.stable_key.starts_with(crate::cam::tube_window::KEY)
             {
                 if let Some(path) = brep {
                     let mut is_air = |pts: &[DVec3]| -> Vec<bool> {

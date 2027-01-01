@@ -441,6 +441,7 @@ impl CamSession {
         // Through features end in the plate, when there is one.
         let mut plate_refusals = HashMap::new();
         for job in &mut jobs {
+            self.drill_through_tube_wall(scene, job);
             if let Err(why) = self.extend_into_plate(job) {
                 plate_refusals.insert(job.operation_id, why);
             }
@@ -707,7 +708,8 @@ impl CamSession {
             // their outline (accepted 2026-12-05): the cumulative material of
             // the guard, its highest point (M36 — no layer more than ap).
             let job_lowered;
-            let job = match guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame)) {
+            let sloped = engine.feature(job.feature.feature_id).is_some_and(|f| f.stable_key.starts_with(crate::cam::tube_window::KEY));
+            let job = match guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame, sloped)) {
                 Some(s) => {
                     let mut j = job.clone();
                     j.feature.material_top_axis = Some(s);
@@ -898,28 +900,22 @@ impl CamSession {
                         let epoch = self.session_derivation_seq;
                         // 3+1: a setup in a rotary position runs its pocket in
                         // the cut frame (accepted 2026-12-06).
-                        let turned = job
-                            .setup_id
-                            .and_then(|sid| engine.setup(sid))
-                            .and_then(|st| st.rotary_position)
-                            .is_some_and(|p| p.angle_deg.abs() >= 1e-9);
+                        let position = job.setup_id.and_then(|sid| engine.setup(sid)).and_then(|st| st.rotary_position);
+                        let turned = position.is_some_and(|p| p.angle_deg.abs() >= 1e-9);
+                        let placement = crate::cam::machine_kinematics::MachinePlacement::of(
+                            position,
+                            &engine.machine_kinematics,
+                            engine.wcs.frame(crate::cam::wcs::WcsSlot::G54),
+                        );
                         let attempt = |stock_box: &crate::cam::stock::StockBox| {
                             let pocket_gen_for = |j: &crate::cam::toolpath_job::ToolpathJobSpec| {
-                                let pocket_gen_fn = if turned {
-                                    crate::cam::pocket_strategy::gui_bridge::generate_pocket_in_rotary_position
+                                use crate::cam::pocket_strategy as ps;
+                                let (op, table) = (j.operation_id, table_bb.as_ref());
+                                if turned {
+                                    ps::gui_bridge::generate_pocket_in_rotary_position(j, id, op, stock_box, rest_arg, epoch, table, &fixture_bbs, &placement)
                                 } else {
-                                    crate::cam::pocket_strategy::generate_pocket_for_gui
-                                };
-                                pocket_gen_fn(
-                                    j,
-                                    id,
-                                    j.operation_id,
-                                    stock_box,
-                                    rest_arg,
-                                    epoch,
-                                    table_bb.as_ref(),
-                                    &fixture_bbs,
-                                )
+                                    ps::generate_pocket_for_gui(j, id, op, stock_box, rest_arg, epoch, table, &fixture_bbs)
+                                }
                             };
                             // Entry from outside through open sides (accepted
                             // 2026-12-05): entry points from the material state

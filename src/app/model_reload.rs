@@ -270,7 +270,7 @@ fn from_chain(f: &CamFeature) -> bool {
 const CHAMFER_KEY: &str = "chamfer.";
 
 fn special(f: &CamFeature) -> bool {
-    from_chain(f) || f.stable_key.starts_with(CHAMFER_KEY) || crate::cam::engrave_template::is_template(f) || matches!(f.kind, FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh | FeatureKind::TubeEnd)
+    from_chain(f) || f.stable_key.starts_with(CHAMFER_KEY) || f.stable_key.starts_with(crate::cam::tube_window::KEY) || crate::cam::engrave_template::is_template(f) || matches!(f.kind, FeatureKind::Mantle | FeatureKind::Turned | FeatureKind::RoundMesh | FeatureKind::TubeEnd)
 }
 
 fn file_name(p: &std::path::Path) -> String {

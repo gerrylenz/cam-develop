@@ -344,10 +344,15 @@ fn diagnosis_rejected(
 
 /// AABB of `bb`'s corners in the coordinates of `frame`.
 fn local_aabb(bb: &Aabb, frame: &crate::cam::cut_frame::CutFrame) -> Aabb {
+    box_of(bb, |p| frame.local(p))
+}
+
+/// Box round `bb`'s corners as `to` moves them.
+fn box_of(bb: &Aabb, to: impl Fn(DVec3) -> DVec3) -> Aabb {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
     for i in 0..8 {
-        let p = frame.local(DVec3::new(
+        let p = to(DVec3::new(
             if i & 1 == 0 { bb.min.x } else { bb.max.x },
             if i & 2 == 0 { bb.min.y } else { bb.max.y },
             if i & 4 == 0 { bb.min.z } else { bb.max.z },
@@ -356,6 +361,22 @@ fn local_aabb(bb: &Aabb, frame: &crate::cam::cut_frame::CutFrame) -> Aabb {
         hi = hi.max(p);
     }
     Aabb { min: lo, max: hi }
+}
+
+/// The box round the stock in the coordinates of `frame`. A round one's own
+/// box stands out far beyond it when turned (Ø60 by 130°: 12 mm of stock
+/// over the tube that is none): it is measured along the frame's axes.
+fn stock_in_frame(stock: &StockBox, frame: &crate::cam::cut_frame::CutFrame) -> StockBox {
+    let crate::cam::stock::StockShape::Cylinder { .. } = stock.shape else {
+        return stock.boxed(|b| local_aabb(b, frame));
+    };
+    let axes = [frame.x, frame.y, frame.z];
+    let (mut min, mut max) = (DVec3::ZERO, DVec3::ZERO);
+    for (k, a) in axes.into_iter().enumerate() {
+        max[k] = stock.extent_along(a) - frame.origin.dot(a);
+        min[k] = -stock.extent_along(-a) - frame.origin.dot(a);
+    }
+    stock.boxed(|_| Aabb { min, max })
 }
 
 /// The pocket job in the coordinates of `frame` (its axis = +Z there).
@@ -367,6 +388,10 @@ fn job_in_frame(job: &ToolpathJobSpec, frame: &crate::cam::cut_frame::CutFrame) 
     f.bounds = f.bounds.map(|b| local_aabb(&b, frame));
     f.position = p(f.position);
     f.orientation = d(f.orientation);
+    // (Measured along the axis from the world's origin: left as it was, the
+    // layers began at the floor and the cutter went down through the wall.)
+    f.material_top_axis = f.material_top_axis.map(|s| s - frame.origin.dot(frame.z));
+    f.cleared_top_axis = f.cleared_top_axis.map(|s| s - frame.origin.dot(frame.z));
     f.boundary_polyline = f.boundary_polyline.iter().map(|v| p(*v)).collect();
     f.inner_boundary_polylines = f.inner_boundary_polylines.iter().map(|r| r.iter().map(|v| p(*v)).collect()).collect();
     for e in &mut f.open_side_entries {
@@ -394,7 +419,8 @@ fn job_in_frame(job: &ToolpathJobSpec, frame: &crate::cam::cut_frame::CutFrame) 
 /// in its cut frame — job, stock box (its enclosing box there: exact for 90°
 /// positions, more material otherwise), table and fixtures turned so the
 /// axis is +Z; the remaining-material field of the job frame is used as it
-/// is; path and field are turned back. The region of the diagnosis stays in
+/// is; path and field are turned back. `placement`: how the part stands on
+/// the machine, whose table does not turn with it. The region of the diagnosis stays in
 /// the frame (the session balances it with the same frame).
 pub fn generate_pocket_in_rotary_position(
     job: &ToolpathJobSpec,
@@ -405,19 +431,29 @@ pub fn generate_pocket_in_rotary_position(
     seq: SessionDerivationSeq,
     table: Option<&Aabb>,
     fixtures: &[crate::cam::collision::FixtureShape],
+    placement: &crate::cam::machine_kinematics::MachinePlacement,
 ) -> PocketPathOutcome {
     let axis = axis_from_job(job);
-    if axis.z.abs() < 1.0 - 1e-6 {
+    // (From straight below is turned too: by 180°.)
+    if axis.z < 1.0 - 1e-6 {
         let frame = crate::cam::toolpath_gen::cut_frame_for_job(job);
         let local_job = job_in_frame(job, &frame);
-        let local_stock = stock_box.boxed(|b| local_aabb(b, &frame));
+        let local_stock = stock_in_frame(stock_box, &frame);
         let local_hf = rest_hf.filter(|h| h.frame_matches(&frame)).map(|h| {
             let mut h = h.clone();
             h.frame = None;
             h.stock_world_aabb = local_stock.aabb;
             h
         });
-        let local_table = table.map(|t| local_aabb(t, &frame));
+        // (Turned with the part as well it stood above a window cut from
+        // below. About an unknown centre nobody knows better.)
+        let local_table = table.map(|t| match *placement {
+            crate::cam::machine_kinematics::MachinePlacement::Turned { q, centre: Some(c), .. } => {
+                let inv = q.inverse();
+                box_of(t, |m| frame.local(c + inv * (m - c)))
+            }
+            _ => local_aabb(t, &frame),
+        });
         let local_fixtures: Vec<crate::cam::collision::FixtureShape> = fixtures
             .iter()
             .filter_map(|f| {

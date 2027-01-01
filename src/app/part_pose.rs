@@ -899,6 +899,258 @@ pub fn tube_end_part(state: &AppState) -> Result<TubeEndPart, String> {
     Ok(TubeEndPart { axis: tube.axis, edges, body: body.id, face })
 }
 
+/// Faces of a round tube on the rotary axis that come with the raw tube or
+/// with an opening, none of them a face to mill by itself.
+#[derive(Default)]
+pub struct TubeWallFaces {
+    /// The bore.
+    pub bore: Vec<crate::scene::object_id::FaceId>,
+    /// Edges of openings through the wall.
+    pub rims: Vec<crate::scene::object_id::FaceId>,
+}
+
+/// [`TubeWallFaces`] of the clamped tube; empty for any other part, and for
+/// a face nobody can measure. A flat milled on the outside is no rim (it
+/// looks away from the axis), nor is the wall of a pocket that does not go
+/// through, nor the tube's ends.
+pub fn tube_wall_faces(state: &AppState) -> TubeWallFaces {
+    /// On the wall's surfaces [mm].
+    const ON: f64 = 0.05;
+    /// Looks away from the axis from here on (sine); the wall of a window
+    /// beside the middle does so a little.
+    const OUTWARD: f64 = 0.5;
+    let mut out = TubeWallFaces::default();
+    let Some(doc) = state.document.as_ref() else { return out };
+    let Some((axis, round)) = state.cam.plasma_tube(&state.scene, doc).and_then(|t| Some((t.axis, t.round?))) else { return out };
+    let (r0, r1) = (round.outer - round.wall, round.outer);
+    let breps = crate::cam::session::body_breps(Some(doc), &state.scene);
+    for body in &doc.bodies {
+        let w = world_of_body(state, body.id);
+        let tris = breps.map.get(&body.id).and_then(|p| crate::cam::threed_finishing::top_map::brep_triangles(p)).filter(|t| t.len() == body.faces.len());
+        for f in &body.faces {
+            let from_axis = |p: DVec3| {
+                let d = p - axis.point;
+                d - axis.dir * d.dot(axis.dir)
+            };
+            let c = from_axis(w.transform_point3(f.center));
+            if let Some(a) = f.cylinder_axis.filter(|a| w.transform_vector3(*a).normalize_or_zero().dot(axis.dir).abs() > 1.0 - 1e-6) {
+                let on_axis = f.cylinder_radius.is_some_and(|r| (r - r0).abs() < 1e-3) && a.length() > 0.0;
+                if on_axis {
+                    out.bore.push(f.id);
+                }
+                continue;
+            }
+            let flat = f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane;
+            if c.length() < 0.5 * r0 {
+                continue;
+            }
+            let Some(tris) = tris.as_ref().and_then(|t| t.get(f.local_index as usize)) else { continue };
+            let (lo, hi) = tris.iter().flatten().map(|p| from_axis(*p).length()).fold((f64::INFINITY, 0.0f64), |a, r| (a.0.min(r), a.1.max(r)));
+            let through = (lo - r0).abs() < ON && (hi - r1).abs() < ON;
+            if through && (!flat || w.transform_vector3(f.normal).normalize_or_zero().dot(c.normalize_or_zero()) < OUTWARD) {
+                out.rims.push(f.id);
+            }
+        }
+    }
+    out
+}
+
+/// The openings of the one round tube on the rotary axis.
+struct TubeOpenings {
+    axis: crate::cam::wrap::WrapAxis,
+    wall: f64,
+    body: crate::scene::object_id::BodyId,
+    /// Each at some radii from the inner to the outer wall.
+    all: Vec<Vec<(f64, crate::cam::tube_window::Loop)>>,
+}
+
+impl TubeOpenings {
+    /// `Err`: no tube, or its openings cannot be read.
+    fn of(state: &AppState) -> Result<Self, String> {
+        /// The wall is read this near to its surfaces [mm].
+        const SKIN: f64 = 0.0005;
+        /// Radii through the wall.
+        const N: usize = 5;
+        let doc = state.document.as_ref().ok_or(t!("part_pose.no_model"))?;
+        let (axis, round) = state.cam.plasma_tube(&state.scene, doc).and_then(|t| Some((t.axis, t.round?))).ok_or(t!("tube_end.no_tube"))?;
+        let [body] = &doc.bodies[..] else { return Err(t!("tube_end.one_body").into()) };
+        let breps = crate::cam::session::body_breps(Some(doc), &state.scene);
+        let brep = breps.map.get(&body.id).ok_or(t!("tube_end.no_brep"))?;
+        let skin = SKIN.min(0.05 * round.wall);
+        let (r0, r1) = (round.outer - round.wall + skin, round.outer - skin);
+        let mut sections = Vec::new();
+        for k in 0..N {
+            let rho = r0 + (r1 - r0) * k as f64 / (N - 1) as f64;
+            sections.push((rho, crate::cam::plasma::opening_loops(brep, &axis, rho)?));
+        }
+        let all = crate::cam::tube_window::openings(&sections).ok_or(t!("tube_window.uneven"))?;
+        Ok(Self { axis, wall: round.wall, body: body.id, all })
+    }
+
+    /// The edge of an opening on the inner wall (farther out a flat may go
+    /// over it).
+    fn edge(&self, opening: &[(f64, crate::cam::tube_window::Loop)]) -> Vec<DVec3> {
+        opening.first().map(|(rho, l)| l.iter().map(|p| self.axis.point_at(p.0, p.1, *rho)).collect()).unwrap_or_default()
+    }
+
+    /// The hole `f` is this opening: all of its edge on the hole's wall, the
+    /// hole square to the axis.
+    fn is_hole(&self, edge: &[DVec3], f: &crate::cam::feature::CamFeature) -> bool {
+        let d = f.orientation.normalize_or_zero();
+        f.kind == crate::cam::FeatureKind::Hole
+            && f.body_id == self.body
+            && d.dot(self.axis.dir).abs() < 1e-6
+            && !edge.is_empty()
+            && edge.iter().all(|p| ((*p - f.position).reject_from(d).length() - 0.5 * f.dimensions.primary).abs() < 0.05)
+    }
+}
+
+/// The holes through the wall of the round tube on the rotary axis as they
+/// are made: from outside, down to where the curved wall ends at their sides
+/// (the recognition takes the wall's thickness for the depth, and for some
+/// the way from inside). Stepped holes stay as they are.
+pub fn set_tube_holes(state: &mut AppState) {
+    use crate::cam::tube_window as tw;
+    if state.cam.rotary_mount.is_none() || state.cam.is_plasma() || !state.cam_engine.features.iter().any(|f| f.kind == crate::cam::FeatureKind::Hole) {
+        return;
+    }
+    let Ok(tube) = TubeOpenings::of(state) else { return };
+    let axis = tube.axis;
+    for o in &tube.all {
+        let edge = tube.edge(o);
+        let Some((r_out, _)) = o.last() else { continue };
+        let mid = edge.iter().sum::<DVec3>() / edge.len().max(1) as f64;
+        for f in state.cam_engine.features.iter_mut().filter(|f| f.hole_steps.len() <= 1 && tube.is_hole(&edge, f)) {
+            let d = f.orientation.normalize();
+            let up = if d.dot(mid - axis.point) < 0.0 { -d } else { d };
+            let low = o[0].1.iter().map(|p| (axis.point_at(p.0, p.1, o[0].0) - axis.point).dot(up)).fold(f64::INFINITY, f64::min);
+            let (top, bottom) = (*r_out, low - tw::THROUGH_MM);
+            let depth = top - bottom;
+            if !(depth > 0.0 && bottom > 0.0) {
+                continue;
+            }
+            let on_axis = |h: f64| f.position + up * (h - (f.position - axis.point).dot(up));
+            let (a, b) = (on_axis(bottom), on_axis(top));
+            // The paths take the top from this box along `up`: across it has
+            // room only where that does not lift the top.
+            let wide = DVec3::from_array(std::array::from_fn(|k| if up[k].abs() < 1e-9 { 0.5 * f.dimensions.primary } else { 0.0 }));
+            (f.orientation, f.position) = (up, 0.5 * (a + b));
+            f.bounds = Some(crate::geometry::bounding_box::Aabb { min: a.min(b) - wide, max: a.max(b) + wide });
+            f.dimensions.depth = depth;
+            // Neither ends it in the material nor does it go through the
+            // whole part (that may be drilled from the other side).
+            f.hole_kind = crate::cam::feature::HoleKind::Unknown;
+            for s in &mut f.hole_steps {
+                s.depth = depth;
+            }
+        }
+    }
+}
+
+/// The windows in the wall of the round tube on the rotary axis as pockets
+/// (no ids yet), and why some of its openings are none. Holes are left to
+/// the drilling.
+pub fn tube_windows(state: &AppState, rims: &[crate::scene::object_id::FaceId]) -> Result<(Vec<crate::cam::feature::CamFeature>, Vec<String>), String> {
+    use crate::cam::tube_window as tw;
+    use crate::geometry::bounding_box::Aabb;
+    let tube = TubeOpenings::of(state)?;
+    let axis = tube.axis;
+    let body = state.document.as_ref().and_then(|d| d.bodies.first()).ok_or(t!("part_pose.no_model"))?;
+    let w = world_of_body(state, body.id);
+    let mut out = Vec::new();
+    let mut why = Vec::new();
+    for o in &tube.all {
+        let at = tube.edge(o);
+        if at.is_empty() || state.cam_engine.features.iter().any(|f| tube.is_hole(&at, f)) {
+            continue;
+        }
+        let mid = at.iter().sum::<DVec3>() / at.len() as f64;
+        // The edges' own faces, and the directions they go through in.
+        let near = |p: DVec3| at.iter().map(|q| q.distance(p)).fold(f64::INFINITY, f64::min);
+        let (lo, hi) = at.iter().fold((at[0], at[0]), |a, p| (a.0.min(*p), a.1.max(*p)));
+        let over = DVec3::splat(tube.wall + 0.5);
+        let faces: Vec<_> = body.faces.iter().filter(|f| rims.contains(&f.id)).filter(|f| {
+            let c = w.transform_point3(f.center);
+            c.cmpge(lo - over).all() && c.cmple(hi + over).all()
+        }).collect();
+        let about = |d: DVec3| (d.reject_from(axis.dir).length() > 1e-6).then(|| d.dot(axis.e2).atan2(d.dot(axis.e1)));
+        let walls: Vec<f64> = faces
+            .iter()
+            .filter_map(|f| match f.cylinder_axis {
+                Some(a) => about(w.transform_vector3(a)),
+                None if f.surface_kind == crate::cad::geometry::CadSurfaceKind::Plane => about(axis.dir.cross(w.transform_vector3(f.normal))),
+                None => None,
+            })
+            .collect();
+        let place = || t!("tube_window.place", u = format!("{:.1}", (mid - axis.point).dot(axis.dir)));
+        let Some(win) = tw::window(o, &walls) else {
+            why.push(t!("tube_window.too_wide", place = place()));
+            continue;
+        };
+        if win.left > tw::MOST_LEFT_MM {
+            why.push(t!("tube_window.leaves", place = place(), left = format!("{:.1}", win.left)));
+            continue;
+        }
+        let up = axis.radial(win.phi);
+        let across = axis.dir.cross(up);
+        let point = |p: &(f64, f64), h: f64| axis.point + axis.dir * p.0 + across * p.1 + up * h;
+        let outline: Vec<DVec3> = win.outline.iter().map(|p| point(p, win.bottom)).collect();
+        let Some((_, length, width)) = crate::cam::feature_recognition::wire_poly::outline_box(&outline, up) else {
+            why.push(t!("tube_window.too_wide", place = place()));
+            continue;
+        };
+        let corners = outline.iter().copied().chain(win.outline.iter().map(|p| point(p, win.top)));
+        let bounds = corners.fold(None, |b: Option<Aabb>, p| Some(b.map_or(Aabb { min: p, max: p }, |b| Aabb { min: b.min.min(p), max: b.max.max(p) })));
+        let (a, b) = win.outline.iter().fold(((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY)), |(a, b), p| ((a.0.min(p.0), a.1.min(p.1)), (b.0.max(p.0), b.1.max(p.1))));
+        let Some(face) = faces.iter().min_by(|a, b| near(w.transform_point3(a.center)).total_cmp(&near(w.transform_point3(b.center)))).or(body.faces.first().as_ref()) .map(|f| f.id) else { continue };
+        let mut f = crate::cam::feature::CamFeature::pocket(
+            crate::scene::object_id::FeatureId(0),
+            t!("tube_window.name", length = format!("{length:.1}"), width = format!("{width:.1}")),
+            body.id,
+            face,
+            point(&(0.5 * (a.0 + b.0), 0.5 * (a.1 + b.1)), win.bottom),
+            up,
+            length,
+            width,
+            win.top - win.bottom,
+            bounds,
+            1.0,
+        );
+        if !faces.is_empty() {
+            f.face_ids = faces.iter().map(|f| f.id).collect();
+        }
+        f.boundary_polyline = outline;
+        f.stable_key = format!("{}{}", tw::KEY, out.len());
+        if win.left > 0.02 {
+            why.push(t!("tube_window.stays", name = f.name, left = format!("{:.2}", win.left)));
+        }
+        out.push(f);
+    }
+    Ok((out, why))
+}
+
+/// The windows of the tube milled (those planned before are replaced);
+/// `None`: it has none.
+pub fn plan_tube_windows(state: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Option<String> {
+    state.cam_engine.drop_tube_windows();
+    let rims = tube_wall_faces(state).rims;
+    let found = tube_windows(state, &rims);
+    let (windows, mut said) = match found {
+        Ok(f) => f,
+        // A tube whose openings cannot be read, if it has any.
+        Err(e) if !rims.is_empty() => return Some(t!("tube_window.failed", why = e)),
+        Err(_) => return None,
+    };
+    if !windows.is_empty() {
+        let stock = state.cam.stock.clone()?;
+        let breps = crate::cam::session::body_breps(state.document.as_ref(), &state.scene);
+        state.cam_engine.chuck_outline = state.cam.chuck_outline(&state.scene);
+        let msg = state.cam_engine.plan_tube_windows(tools, state.cam.wcs_origin, &stock, windows, Some(&breps.map));
+        said.insert(0, msg);
+    }
+    (!said.is_empty()).then(|| said.join(" · "))
+}
+
 /// The free end is no plain straight cut (then the auto-plan mills it).
 pub fn shaped_tube_end(state: &AppState) -> bool {
     /// From here on along the axis [mm].

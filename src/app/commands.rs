@@ -1394,6 +1394,8 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
         s.status = t!("commands.no_own_tools").into();
         return None;
     }
+    // (Also in a project saved before they were set when clamping.)
+    crate::app::part_pose::set_tube_holes(s);
     let before = op_ids(s);
     let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
     s.cam_engine.center_drill_first = s.cam.tool_library.machine.center_drill_first;
@@ -1415,6 +1417,17 @@ pub(crate) fn auto_plan_prepare(s: &mut AppState) -> Option<AutoPlanPrep> {
     if round_mesh_for_auto_plan(s) {
         job.leave_out(crate::cam::feature_recognition::freeform::is_relief);
     }
+    // A round tube on the rotary axis: its bore is no groove and the edges
+    // of a window in its wall are no faces to mill (the whole side of the
+    // tube was faced down to them).
+    let wall = crate::app::part_pose::tube_wall_faces(s);
+    // The windows are planned after the others ([`auto_plan_take`]).
+    let all_of = |f: &crate::cam::feature::CamFeature, ids: &[crate::scene::object_id::FaceId]| !f.face_ids.is_empty() && f.face_ids.iter().all(|id| ids.contains(id));
+    job.leave_out(|f| all_of(f, &wall.bore));
+    // (A window beside the middle was a pocket with the bore as a wall.)
+    let around: Vec<_> = wall.rims.iter().chain(&wall.bore).copied().collect();
+    job.leave_out(|f| f.kind != crate::cam::FeatureKind::Hole && all_of(f, &around));
+    job.leave_out(|f| f.stable_key.starts_with(crate::cam::tube_window::KEY));
     // A later clamping (2026-12-23): what the clampings before finished is
     // not planned again, what they milled and left stock on is planned as
     // a rest with smaller tools, nothing the spindle cannot reach as the
@@ -1606,6 +1619,17 @@ fn auto_plan_take(
     }
     if let Some(m) = plan_wrapped_features(s, tools, turned.as_ref(), parts) {
         msg = format!("{msg} · {m}");
+    }
+    // The windows of a round tube. What an earlier clamping milled of them is
+    // not known here.
+    if parts.is_empty() && s.cam.rotary_mount.is_some() {
+        if s.later_clamping() {
+            if !crate::app::part_pose::tube_wall_faces(s).rims.is_empty() {
+                msg = format!("{msg} · {}", t!("tube_window.first_clamping"));
+            }
+        } else if let Some(m) = crate::app::part_pose::plan_tube_windows(s, tools) {
+            msg = format!("{msg} · {m}");
+        }
     }
     // A round tube's shaped end; a straight one only by its tile.
     if parts.is_empty() {

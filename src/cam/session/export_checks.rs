@@ -407,7 +407,7 @@ impl CamSession {
         }
         let blocked = |why: String| t!("session.export_blocked", why = why);
         let checker = self.part_checker(scene, doc).map_err(blocked)?.ok_or_else(|| blocked(t!("gouge.no_part").into()))?;
-        let job = op.and_then(|op| self.job_as_planned(engine, op));
+        let job = op.and_then(|op| self.job_as_planned(engine, scene, op));
         let own_zone = job.as_ref().and_then(|j| part_check_for_job(j, &checker));
         let axis = job.as_ref().map_or(axis, crate::cam::toolpath_gen::cut_approach_for_job);
         let hit = own_zone.as_ref().unwrap_or(&checker).check(
@@ -422,10 +422,11 @@ impl CamSession {
 
     /// The job of `op` as the path generation has it, as far as the part
     /// check's exemptions need it (depth and place).
-    pub(super) fn job_as_planned(&self, engine: &CamEngine, op: &crate::cam::operations::CamOperation) -> Option<crate::cam::toolpath_job::ToolpathJobSpec> {
+    pub(super) fn job_as_planned(&self, engine: &CamEngine, scene: &Scene, op: &crate::cam::operations::CamOperation) -> Option<crate::cam::toolpath_job::ToolpathJobSpec> {
         use crate::cam::operations::OperationKind as K;
         let tools: Vec<CuttingToolSpec> = op.tool_id.and_then(|t| self.tools.get(&t)).cloned().into_iter().collect();
         let mut job = engine.jobs_of(Some(op.id), &tools, self.stock.as_ref(), None).pop()?;
+        self.drill_through_tube_wall(scene, &mut job);
         let _ = self.extend_into_plate(&mut job);
         // Down to the floor where the drill point was milled out before.
         let floored = engine.operations.iter().any(|o| {
@@ -657,6 +658,47 @@ impl CamSession {
         Ok(safe)
     }
 
+    /// The path of a part turned askew against what stands on the machine:
+    /// path and tool turned with the part, table and work envelope as they
+    /// are. Nothing about an unknown centre (as in the export check).
+    #[allow(clippy::too_many_arguments)]
+    fn scan_on_machine(
+        &self,
+        path: &Toolpath,
+        placement: &crate::cam::machine_kinematics::MachinePlacement,
+        table: Option<&Aabb>,
+        axis: DVec3,
+        radius: f64,
+        flute: f64,
+        holder: &[crate::cam::collision::HolderStep],
+    ) -> Vec<crate::cam::path_check::PathCollisionEvent> {
+        let crate::cam::machine_kinematics::MachinePlacement::Turned { q, centre: Some(c), .. } = *placement else { return Vec::new() };
+        let mut moved = path.clone();
+        for p in &mut moved.points {
+            p.position = c + q * (p.position - c);
+        }
+        let mut hits = crate::cam::path_check::scan_toolpath_collisions_carved(
+            &moved,
+            None,
+            None,
+            table,
+            &[] as &[Aabb],
+            radius,
+            flute,
+            holder,
+            None,
+            self.work_envelope_active(),
+            128,
+            None,
+            Some(q * axis),
+        )
+        .hits;
+        for h in &mut hits {
+            h.position = c + q.inverse() * (h.position - c);
+        }
+        hits
+    }
+
     /// Sample the active toolpath and collect collision runs (Phase 25).
     /// Optionally jumps playback to the first hit. `engine` gives the plan order
     /// and tool axis; without it the path meets the full stock.
@@ -680,11 +722,10 @@ impl CamSession {
         let placement = engine
             .map(|e| self.machine_placement(e, path.id))
             .unwrap_or(crate::cam::machine_kinematics::MachinePlacement::Upright);
-        let table_bb = self
-            .checked_table_object()
-            .and_then(|id| world_aabb_of(scene, id))
-            .and_then(|bb| machine_box_in_part(&placement, bb));
-        let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
+        let askew = turned_askew(&placement);
+        let table = self.checked_table_object().and_then(|id| world_aabb_of(scene, id));
+        let table_bb = table.filter(|_| !askew).and_then(|bb| machine_box_in_part(&placement, bb));
+        let envelope = self.work_envelope_active().copied().filter(|_| !askew).and_then(|bb| machine_box_in_part(&placement, bb));
         let fixture_bbs = self.fixture_shapes(scene);
 
         self.note_parts(scene);
@@ -740,6 +781,11 @@ impl CamSession {
                 Some(self.axis_of_path(engine, path.id)),
             )
         };
+        if askew && !path.is_simultaneous() {
+            let hits = self.scan_on_machine(&path, &placement, table.as_ref(), self.axis_of_path(engine, path.id), radius, flute, &holder);
+            report.hits.extend(hits);
+            report.hits.sort_by(|a, b| a.progress.total_cmp(&b.progress));
+        }
 
         if let (Some(stock), Some(depth)) =
             (self.stock.as_ref(), tool_spec.as_ref().and_then(|t| self.allowed_through(t)))

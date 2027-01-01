@@ -3842,6 +3842,16 @@ ok = "Rohrende fräsen: Werkzeug radial, das Rohr dreht sich, der Fräser folgt 
 wrong_feature = "Rohrende fräsen nur am freien Ende eines runden Rohrs auf der Drehachse — Feature ist {kind}"
 no_edge = "Rohrende fräsen: die Kante des Rohrendes fehlt"
 
+[tube_window]
+name = "Fenster im Rohr {length} × {width}"
+place = "Fenster bei {u} mm vom Futter"
+too_wide = "{place}: reicht zu weit um das Rohr herum oder ist zu verwinkelt, um es gerade von oben zu fräsen"
+leaves = "{place}: Von oben gefräst bliebe an den Wänden bis {left} mm stehen, weil sie nicht gerade durchs Rohr gehen. Nicht geplant"
+stays = "{name}: An den Wänden bleiben bis {left} mm stehen, weil sie nicht ganz gerade durchs Rohr gehen"
+uneven = "Die Öffnungen sind nicht durch die ganze Wand gleich"
+failed = "Fenster im Rohr nicht geplant: {why}"
+first_clamping = "Fenster im Rohr plant der Auto-Plan nur in der ersten Einspannung"
+
 [tube_end]
 name = "Rohrende Ø{d} × {wall}"
 note = "Rohrende fräsen: {levels} Ebenen, zusammen {depth} mm tief, einmal rundum je Ebene"

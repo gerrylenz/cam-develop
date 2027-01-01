@@ -314,16 +314,26 @@ fn fine_guard_field(
         sub.min[k] = sub.min[k].max(fb.min[k] - m);
         sub.max[k] = sub.max[k].min(fb.max[k] + m);
     }
-    let extent = sub.size().max_element();
     // A pointed tool cuts with its tip: the finest cells.
     let cuts = tool.engraving_cone().map_or(tool.diameter, |(tip_r, _)| 2.0 * tip_r);
-    let cells = ((extent / fine_cell_mm(cuts)).ceil() as usize).clamp(64, FINE_GUARD_MAX_CELLS);
+    let cells_for = |extent: f64| (extent / fine_cell_mm(cuts)).ceil() as usize;
+    // A round stock lying across the tool stays round: the corners of its
+    // box would stand over it as material. (As fine as the box where the
+    // tool comes along an axis; slanted the box is far too large anyway.)
+    let slanted = frame.z.abs().max_element() < 1.0 - 1e-6;
+    let round = stock.round_window(sub).filter(|w| {
+        let crate::cam::stock::StockShape::Cylinder { axis, .. } = w.shape else { return false };
+        slanted || (axis.dot(frame.z).abs() < 1e-6 && cells_for(w.size().max_element()) <= FINE_GUARD_MAX_CELLS)
+    });
+    let extent = round.as_ref().map_or(sub.size(), |w| w.size()).max_element();
+    let window = round.unwrap_or_else(|| stock.window(sub));
+    let cells = cells_for(extent).clamp(64, FINE_GUARD_MAX_CELLS);
     let step = (extent / cells as f64).max(0.02);
     let layout = FineFieldLayout { sub: [sub.min, sub.max], stock: stock.clone(), cells, frame: *frame, mantles: mantles.to_vec() };
     let (done, mut fine) = match kept.0.take() {
         Some((l, n, f)) if l == layout && n <= priors.len() => (n, f.field),
         _ => {
-            let mut fine = HeightField::from_stock_in_frame_cells(&stock.window(sub), cells, frame);
+            let mut fine = HeightField::from_stock_in_frame_cells(&window, cells, frame);
             mantles.iter().for_each(|m| fine.limit_to_mantle(m));
             (0, fine)
         }
@@ -2337,6 +2347,14 @@ fn machine_box_in_part(placement: &crate::cam::machine_kinematics::MachinePlacem
     }
 }
 
+/// Turned by no quarter turn: there [`machine_box_in_part`] is far larger
+/// than the box (a table turned by 130° would enclose the part above it).
+/// Table and work envelope are then checked on the machine instead.
+fn turned_askew(placement: &crate::cam::machine_kinematics::MachinePlacement) -> bool {
+    let crate::cam::machine_kinematics::MachinePlacement::Turned { q, .. } = *placement else { return false };
+    glam::DMat3::from_quat(q).to_cols_array().iter().any(|v| v.abs() > 1e-6 && (v.abs() - 1.0).abs() > 1e-6)
+}
+
 /// A rapid of a turning path (part frame, the tool tilted by the angle)
 /// into the part's box: the tool or its holder in the material. Retracts
 /// leave a cut along the tool axis and are not checked.
@@ -2817,11 +2835,15 @@ pub(crate) fn body_breps(doc: Option<&CadDocument>, scene: &Scene) -> BodyBreps 
 /// (Taschen, Nut, Taschen-Kontur), as height along the cut axis (world
 /// point · axis). The outline is shrunk by one cell diagonal — the guard's
 /// own allowance (a wall cell on the outline is not material the tool
-/// cuts). `None`: other jobs, no outline, nothing sampled.
+/// cuts). `None`: other jobs, no outline, nothing sampled. `sloped`: a
+/// window in a round tube, whose surface falls off across it — its highest
+/// edge lies in that allowance (the first layer was too deep there), so the
+/// outline is taken a cell larger instead: rather a layer in air.
 fn outline_material_top(
     job: &crate::cam::toolpath_job::ToolpathJobSpec,
     hf: &HeightField,
     frame: &CutFrame,
+    sloped: bool,
 ) -> Option<f64> {
     if !crate::cam::toolpath_gen::floor_origin_job(job) || job.feature.boundary_polyline.len() < 3 {
         return None;
@@ -2845,6 +2867,8 @@ fn outline_material_top(
     if !(x1 > x0 && y1 > y0) {
         return None;
     }
+    let grow = if sloped { shrink } else { 0.0 };
+    let (x0, x1, y0, y1) = (x0 - grow, x1 + grow, y0 - grow, y1 + grow);
     let (nx, ny) = (((x1 - x0) / step).ceil() as usize, ((y1 - y0) / step).ceil() as usize);
     if nx.saturating_mul(ny) > 4_000_000 {
         return None;
@@ -2855,8 +2879,9 @@ fn outline_material_top(
         let y = y0 + (y1 - y0) * iy as f64 / ny.max(1) as f64;
         for ix in 0..=nx {
             let x = x0 + (x1 - x0) * ix as f64 / nx.max(1) as f64;
-            if !crate::cam::toolpath_gen::region::point_in_poly(x, y, &ring)
-                || crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary(x, y, &ring) < shrink
+            if !sloped
+                && (!crate::cam::toolpath_gen::region::point_in_poly(x, y, &ring)
+                    || crate::cam::toolpath_gen::poly_offset::dist_point_to_poly_boundary(x, y, &ring) < shrink)
             {
                 continue;
             }

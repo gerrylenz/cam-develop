@@ -224,6 +224,22 @@ impl StockBox {
         Self { aabb: sub, shape: StockShape::Aabb, ..self.clone() }
     }
 
+    /// A round stock lying along X, Y or Z, as long as `sub` along it and
+    /// round all the same; `None`: another stock, or none of it in `sub`.
+    pub fn round_window(&self, sub: Aabb) -> Option<Self> {
+        let StockShape::Cylinder { center, radius, half_len, axis, bore } = self.shape else { return None };
+        let k = (0..3).find(|k| axis[*k].abs() > 1.0 - 1e-9)?;
+        let (lo, hi) = ((center[k] - half_len).max(sub.min[k]), (center[k] + half_len).min(sub.max[k]));
+        if !(hi > lo) {
+            return None;
+        }
+        let (mut c, mut aabb) = (center, self.aabb);
+        c[k] = 0.5 * (lo + hi);
+        (aabb.min[k], aabb.max[k]) = (lo, hi);
+        let shape = StockShape::Cylinder { center: c, radius, half_len: 0.5 * (hi - lo), axis, bore };
+        Some(Self { aabb, shape, ..self.clone() })
+    }
+
     /// A box stock (or raw blocks that are boxes) reaching `dz` further down.
     pub fn lowered(&mut self, dz: f64) {
         match &mut self.shape {

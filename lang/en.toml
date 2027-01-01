@@ -3842,6 +3842,16 @@ ok = "Tube end milling: tool radial, the tube turns, the cutter follows the edge
 wrong_feature = "Tube end milling only at the free end of a round tube on the rotary axis — the feature is {kind}"
 no_edge = "Tube end milling: the edge of the tube's end is missing"
 
+[tube_window]
+name = "Window in the tube {length} × {width}"
+place = "Window {u} mm from the chuck"
+too_wide = "{place}: reaches too far round the tube or is too winding to be milled straight from above"
+leaves = "{place}: milled from above up to {left} mm would stay on its walls, as they do not go straight through the tube. Not planned"
+stays = "{name}: up to {left} mm stay on its walls, as they do not go quite straight through the tube"
+uneven = "The openings are not the same all through the wall"
+failed = "Windows in the tube not planned: {why}"
+first_clamping = "The auto plan mills windows in a tube only in the first clamping"
+
 [tube_end]
 name = "Tube end Ø{d} × {wall}"
 note = "Tube end milling: {levels} levels, {depth} mm deep in all, once round on each level"

@@ -263,7 +263,7 @@ fn inner_contour_width(feat: &CamFeature) -> f64 {
 
 /// Corners of an opening's outline the cutter cannot reach (turning by more
 /// than 30° with the material on their outside): it leaves its radius there.
-fn inner_corner_count(poly: &[DVec3], axis: DVec3) -> usize {
+pub(crate) fn inner_corner_count(poly: &[DVec3], axis: DVec3) -> usize {
     let up = axis.normalize_or_zero();
     let x_hat = if up.z.abs() < 0.9 { up.cross(DVec3::Z) } else { up.cross(DVec3::X) }.normalize_or_zero();
     let y_hat = up.cross(x_hat).normalize_or_zero();

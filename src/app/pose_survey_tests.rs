@@ -6810,3 +6810,171 @@ fn a_shaft_and_a_tube_made_from_their_sizes_turn_on_the_axis() {
         assert!(export_program(&mut s).is_some(), "{kind:?}: export refused: {}", s.status);
     }
 }
+
+/// 2027-01-01: the edges of a window in a tube's wall were faced, the whole
+/// side of the tube down to them, and the bore was a groove. Now each window
+/// is a pocket with the tube turned to it: every path passes the checks, the
+/// cutter nowhere stands in the part (measured on the CAD model), it reaches
+/// every wall as drawn and goes through. Holes and a flat milled on the
+/// outside are planned as ever.
+#[test]
+fn windows_in_a_round_tube_are_milled() {
+    windows_are_milled(&["plain", "flat", "both"]);
+}
+
+#[test]
+fn turned_and_eccentric_windows_in_a_tube_are_milled() {
+    windows_are_milled(&["turned", "beside", "far beside"]);
+}
+
+#[test]
+fn a_slot_in_a_tube_is_milled_as_a_window() {
+    windows_are_milled(&["slot"]);
+}
+
+/// 2027-01-01: a hole beside the top was milled from inside the tube, and
+/// every hole ended a wall's thickness under the highest point: the curved
+/// wall at its sides was not cut through. Now from outside and through, the
+/// drill with its full Ø.
+#[test]
+fn holes_in_a_round_tube_go_through_from_outside() {
+    windows_are_milled(&["holes"]);
+}
+
+fn windows_are_milled(cases: &[&str]) {
+    use crate::cad::occt_cyl::{BrepPointClass, classify_brep_points};
+    use crate::cam::OperationKind as K;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let bare = || -> Shape { Shape::cylinder(DVec3::ZERO, 30.0, DVec3::X, 200.0).subtract(&Shape::cylinder(DVec3::new(-1.0, 0.0, 0.0), 27.0, DVec3::X, 202.0)).into() };
+    let block = |a: [f64; 3], b: [f64; 3]| Shape::box_from_corners(a.into(), b.into());
+    for &case in cases {
+        // The windows' sizes, sorted; other pockets; limits of the axis.
+        let (tube, sizes, pockets, limits): (Shape, Vec<(f64, f64)>, usize, Option<(f64, f64)>) = match case {
+            "plain" => (round_tube_with_openings(), vec![(30.0, 15.0)], 0, None),
+            // 1.5 mm deep into the wall of 3.
+            "flat" => (round_tube_with_openings().subtract(&block([60.0, 28.5, -40.0], [95.0, 40.0, 40.0])).into(), vec![(30.0, 15.0)], 1, None),
+            "both" => (bare().subtract(&block([90.0, -10.0, -40.0], [120.0, 10.0, 40.0])).into(), vec![(30.0, 20.0), (30.0, 20.0)], 0, Some((-190.0, 190.0))),
+            "turned" => (bare().subtract(&block([90.0, -6.0, 0.0], [110.0, 6.0, 40.0]).rotated(DVec3::X, 130f64.to_radians())).into(), vec![(20.0, 12.0)], 0, Some((-190.0, 190.0))),
+            "beside" => (bare().subtract(&block([90.0, 2.0, 0.0], [110.0, 16.0, 40.0])).into(), vec![(20.0, 14.0)], 0, None),
+            "far beside" => (bare().subtract(&block([90.0, 8.0, 0.0], [110.0, 20.0, 40.0])).into(), vec![(20.0, 12.0)], 0, None),
+            "slot" => {
+                let end = |x: f64| Shape::cylinder(DVec3::new(x, 0.0, 0.0), 6.0, DVec3::Z, 40.0);
+                let t: Shape = bare().subtract(&block([90.0, -6.0, 0.0], [120.0, 6.0, 40.0])).into();
+                let t: Shape = t.subtract(&end(90.0)).into();
+                (t.subtract(&end(120.0)).into(), vec![(42.0, 12.0)], 0, None)
+            }
+            "holes" => {
+                // To the side, from below and slanted.
+                let hole = |x: f64, r: f64, deg: f64| Shape::cylinder(DVec3::new(x, 0.0, 0.0), r, DVec3::Z, 40.0).rotated(DVec3::X, deg.to_radians());
+                let t: Shape = bare().subtract(&hole(30.0, 4.0, 0.0)).into();
+                let t: Shape = t.subtract(&hole(60.0, 4.0, 90.0)).into();
+                let t: Shape = t.subtract(&hole(90.0, 4.0, 180.0)).into();
+                let t: Shape = t.subtract(&hole(120.0, 7.5, 130.0)).into();
+                (t.subtract(&hole(150.0, 5.0, -50.0)).into(), vec![], 0, Some((-190.0, 190.0)))
+            }
+            _ => unreachable!(),
+        };
+        let step = dir.path().join(format!("{case}.step"));
+        Shape::write_all_step(&[tube], &step).unwrap();
+        let mut s = tube_clamped_for_milling(&step, limits, Some(0.0));
+        raw_tube_beyond(&mut s, 0.0, Some(0.0));
+        s.cam.stock = s.cam.stock.take().map(|b| b.with_bore(27.0));
+        // Planned twice: once each all the same.
+        run_commands(&mut s, &["plan.auto", "plan.auto"]);
+        let said = s.status.clone();
+        run_commands(&mut s, &["plan.toolpaths"]);
+        let ops = s.cam_engine.operations.clone();
+        let names: Vec<_> = ops.iter().map(|o| (o.name.clone(), o.kind)).collect();
+        let of_window = |o: &&crate::cam::operations::CamOperation| s.cam_engine.feature(o.feature_id).unwrap().stable_key.starts_with(crate::cam::tube_window::KEY);
+        let windows: Vec<_> = ops.iter().filter(of_window).cloned().collect();
+        let holes = s.cam_engine.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Hole).count();
+        let count = |k: K| ops.iter().filter(|o| o.kind == k).count();
+        assert_eq!((count(K::FaceMilling), count(K::SlotMilling), count(K::PocketMilling)), (0, 0, sizes.len() + pockets), "{case}: {names:?} {said}");
+        assert!(count(K::Drilling) >= holes && holes == (if case == "holes" { 5 } else if pockets > 0 || case == "plain" { 2 } else { 0 }), "{case}: {names:?}");
+        let breps = crate::cam::session::body_breps(s.document.as_ref(), &s.scene);
+        let brep = breps.map.values().next().unwrap().clone();
+        for (o, (length, width)) in windows.iter().zip(&sizes) {
+            let f = s.cam_engine.feature(o.feature_id).unwrap().clone();
+            assert!((f.dimensions.primary - length).abs() < 0.05 && (f.dimensions.secondary - width).abs() < 0.05, "{case}: {}", f.name);
+            let id = o.toolpath_id.unwrap_or_else(|| panic!("{case} {}: {:?}", o.name, o.strategy_notes));
+            let r = 0.5 * s.cam.tools[&o.tool_id.unwrap()].diameter;
+            assert!(r <= width / 6.0 + 1e-6, "{case}: Ø{}", 2.0 * r);
+            let up = f.orientation;
+            let along = s.cam.rotary_mount.unwrap().axis.abs();
+            let across = up.cross(along);
+            let cuts: Vec<DVec3> = s.cam.toolpaths[&id].points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed).map(|p| p.position).collect();
+            // Each place once, where the cutter stands lowest there.
+            let mut places = std::collections::BTreeMap::new();
+            for c in &cuts {
+                let at = |d: DVec3| (c.dot(d) * 10.0).round() as i64;
+                let lowest = places.entry((at(along), at(across))).or_insert(*c);
+                if c.dot(up) < lowest.dot(up) {
+                    *lowest = *c;
+                }
+            }
+            let outline: Vec<(f64, f64)> = f.boundary_polyline.iter().map(|p| (p.dot(along), p.dot(across))).collect();
+            let mut probes = Vec::new();
+            for c in places.values() {
+                for k in 0..12 {
+                    let a = k as f64 * std::f64::consts::TAU / 12.0;
+                    let rim = *c + (along * a.cos() + across * a.sin()) * (r - 0.02);
+                    // (Well inside the window there is no wall to meet.)
+                    let q = (rim.dot(along), rim.dot(across));
+                    if !crate::geometry::polygon::contains(&outline, q) || crate::geometry::polygon::edge_distance(&outline, q) < 0.1 {
+                        probes.extend((0..6).map(|h| rim + up * h as f64));
+                    }
+                }
+            }
+            assert!(!probes.is_empty(), "{case}");
+            let inside = classify_brep_points(&brep, &probes, 1e-7).into_iter().filter(|c| *c == BrepPointClass::Inside).count();
+            assert_eq!(inside, 0, "{case} {}: the cutter stands in the part", o.name);
+            let low = cuts.iter().map(|c| c.dot(up)).fold(f64::INFINITY, f64::min);
+            let last: Vec<&DVec3> = cuts.iter().filter(|c| c.dot(up) < low + 0.01).collect();
+            for (d, size) in [(along, length), (across, width)] {
+                let (a, b) = last.iter().map(|c| c.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |a, x| (a.0.min(x), a.1.max(x)));
+                assert!((b - a + 2.0 * r - size).abs() < 0.05, "{case} {}: {} of {size}", o.name, b - a + 2.0 * r);
+            }
+            let bottom = f.position.dot(up);
+            assert!((low - bottom).abs() < 0.02, "{case}: {low} {bottom}");
+        }
+        assert_eq!(windows.len(), sizes.len(), "{case}");
+        // The holes: cut from outside, the full Ø below where the wall ends.
+        let center = s.cam.rotary_mount.unwrap().jaw_end();
+        for f in s.cam_engine.features.iter().filter(|f| f.kind == crate::cam::FeatureKind::Hole) {
+            let made: Vec<_> = ops.iter().filter(|o| o.feature_id == f.id && o.kind == K::Drilling).collect();
+            assert!(!made.is_empty(), "{case} {}", f.name);
+            let up = f.orientation;
+            assert!((f.position - center).dot(up) > 20.0, "{case} {}: from inside", f.name);
+            let r = 0.5 * f.dimensions.primary;
+            let wall_ends = (27.0f64 * 27.0 - r * r).sqrt();
+            for o in made {
+                let id = o.toolpath_id.unwrap_or_else(|| panic!("{case} {}: {:?}", o.name, o.strategy_notes));
+                let tool = &s.cam.tools[&o.tool_id.unwrap()];
+                let point = if o.helix_bore { 0.0 } else { crate::cam::sacrificial_plate::drill_point_length(tool) };
+                let tips: Vec<f64> = s.cam.toolpaths[&id].points.iter().filter(|p| p.motion == crate::cam::toolpath::MotionType::Feed).map(|p| (p.position - center).dot(up)).collect();
+                let low = tips.iter().copied().fold(f64::INFINITY, f64::min);
+                assert!(low + point < wall_ends - 0.1 && low > 0.0, "{case} {}: {low} {point} {wall_ends}", o.name);
+            }
+        }
+        for o in &ops {
+            s.cam.active_toolpath = Some(o.toolpath_id.unwrap_or_else(|| panic!("{case} {}: {:?}", o.name, o.strategy_notes)));
+            let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap().clone();
+            // (Going back into a hole just drilled: the coarse field of this
+            // view shows the drill's cone in steps.)
+            let drilled = o.kind == K::Drilling && !o.helix_bore;
+            let found = report.hits.iter().filter(|h| !(drilled && h.kind == crate::cam::CollisionKind::RapidGougeSurface)).count();
+            assert_eq!(found, 0, "{case} {}: {} {:?}", o.name, report.summary(), report.hits);
+        }
+        assert!(export_program(&mut s).is_some(), "{case}: export refused: {}", s.status);
+        // A table standing in the way is found at any angle of the part.
+        if case == "turned" {
+            let table = s.cam.machine_table_object_id().unwrap();
+            let lift = center.z + 40.0 - s.cam.table_top().z;
+            let o = s.scene.get_mut(table).unwrap();
+            o.transform.pose.translation.z += lift;
+            let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+            assert!(report.hits.iter().any(|h| matches!(h.kind, crate::cam::CollisionKind::TipInMachineTable | crate::cam::CollisionKind::HolderInMachineTable)), "{:?}", report.hits);
+        }
+    }
+}

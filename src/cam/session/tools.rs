@@ -336,11 +336,10 @@ impl CamSession {
         let holder = tool_spec.as_ref().map(holder_steps).unwrap_or_default();
 
         // World-space AABBs so moved table/fixtures still collide.
-        let table_bb = self
-            .checked_table_object()
-            .and_then(|id| world_aabb_of(scene, id))
-            .and_then(|bb| machine_box_in_part(&placement, bb));
-        let envelope = self.work_envelope_active().copied().and_then(|bb| machine_box_in_part(&placement, bb));
+        let askew = turned_askew(&placement);
+        let table = self.checked_table_object().and_then(|id| world_aabb_of(scene, id));
+        let table_bb = table.filter(|_| !askew).and_then(|bb| machine_box_in_part(&placement, bb));
+        let envelope = self.work_envelope_active().copied().filter(|_| !askew).and_then(|bb| machine_box_in_part(&placement, bb));
         let fixture_bbs = self.fixture_shapes(scene);
 
         let travel = pose.as_ref().and_then(|p| {
@@ -365,6 +364,20 @@ impl CamSession {
                 travel.unwrap_or(glam::DVec3::ZERO),
                 envelope.as_ref(),
             )
+            .or_else(|| {
+                // Turned askew: against the table and the envelope as they stand.
+                let crate::cam::machine_kinematics::MachinePlacement::Turned { q, .. } = placement else { return None };
+                let mut on_machine = *p;
+                on_machine.position = placement.to_machine(p.position).filter(|_| askew)?;
+                on_machine.axis = q * p.axis;
+                let fix: &[Aabb] = &[];
+                let mut hit = check_tip_full_with_tool_ex(
+                    &on_machine, None, None, table.as_ref(), fix, radius, flute, &holder, None, DVec3::ZERO, self.work_envelope_active(),
+                )?;
+                // Drawn with the part.
+                hit.zone = machine_box_in_part(&placement, hit.zone)?;
+                Some(hit)
+            })
         });
         // Allowed break-through into the plate is no finding.
         let hit = hit.filter(|h| {
