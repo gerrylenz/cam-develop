@@ -73,6 +73,10 @@ blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
 are checked automatically.
 
+**Manual:** [`docs/MANUAL.md`](docs/MANUAL.md) explains every setting in the
+setup in plain words and leads through examples from the first start to the
+finished NC program.
+
 ### New in version 0.7 (since 0.6)
 
 - **Start without a CAD file:** the **SHAPES** tab makes rectangle, frame,

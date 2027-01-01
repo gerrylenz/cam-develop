@@ -11,8 +11,14 @@ use crate::app::state::AppState;
 use crate::cam::machine_kinematics::{RotaryChuck, RotaryConfig};
 use crate::ui::chrome::{self, IconKind};
 
-/// Width of the ▾ part of the tile (from its right edge) [px].
-const ARROW_W: f32 = 22.0;
+/// Size of the ▾ part in the lower right corner of the tile [px].
+const ARROW: Vec2 = Vec2::new(22.0, 24.0);
+
+/// The ▾ part of the tile. 2027-01-01: it was the right third over the whole
+/// height, a click beside the icon opened the menu instead of switching.
+fn arrow_part(tile: Rect) -> Rect {
+    Rect::from_min_max(tile.max - ARROW, tile.max)
+}
 
 fn chuck(state: &AppState) -> Option<RotaryChuck> {
     match state.cam.tool_library.machine.kinematics.rotary {
@@ -103,10 +109,20 @@ pub fn section(ui: &mut egui::Ui, group: Rect, x: &mut f32, title: &str, state: 
             egui::StrokeKind::Inside,
         );
     }
+    // The pointer on the arrow: its part is framed, so that it shows what the
+    // click will do.
+    if ui.rect_contains_pointer(arrow_part(tile)) {
+        ui.painter().rect_stroke(
+            arrow_part(tile).shrink(3.0),
+            egui::CornerRadius::same(3),
+            egui::Stroke::new(1.0_f32, crate::ui::theme::tokens().text_dim),
+            egui::StrokeKind::Inside,
+        );
+    }
     let mut open = ui.ctx().memory(|m| m.data.get_temp::<bool>(open_key)).unwrap_or(false);
     if clicked {
         let at = ui.ctx().input(|i| i.pointer.interact_pos()).unwrap_or(tile.center());
-        let arrow = at.x >= tile.right() - ARROW_W || c.is_none();
+        let arrow = arrow_part(tile).contains(at) || c.is_none();
         if arrow {
             open = !open;
         } else if let Some(mut k) = c {
@@ -247,5 +263,58 @@ pub(crate) fn menu(ui: &mut egui::Ui, state: &mut AppState) {
                 state.show_error_modal = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cam::machine_kinematics::{RotaryAxis, RotaryAxisName};
+    use eframe::egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2};
+
+    /// What a click on the ribbon at `at` does: 'x' the chuck goes off the
+    /// table, 'm' its menu opens, '.' nothing.
+    fn click(s: &mut AppState, at: Pos2) -> char {
+        let mut c = chuck(s).unwrap();
+        c.on_table = true;
+        set_chuck(s, Some(c));
+        let ctx = egui::Context::default();
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for (i, events) in [vec![], vec![], vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]].into_iter().enumerate() {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(2400.0, 1200.0));
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(i as f64 * 0.05), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                let (title, top) = (Rect::from_min_size(Pos2::ZERO, vec2(2400.0, 36.0)), Rect::from_min_size(pos2(0.0, 40.0), vec2(2400.0, crate::ui::theme::metrics::RIBBON)));
+                drop(crate::ui::toolbar::show(ctx, s, false, title, top, screen));
+            });
+        }
+        let open = ctx.memory(|m| m.data.get_temp::<bool>(egui::Id::new("chuck_menu_open"))).unwrap_or(false);
+        match (open, chuck(s).unwrap().on_table) {
+            (true, _) => 'm',
+            (false, false) => 'x',
+            (false, true) => '.',
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_chuck_tile_switches_it_and_only_its_arrow_opens_the_menu() {
+        let mut s = AppState::new();
+        s.cam.tool_library = crate::cam::tool_library::ToolLibrary::default();
+        s.ribbon_tab = crate::app::state::RibbonTab::Vorbereiten;
+        s.cam_engine.machine_kinematics.rotary = RotaryConfig::Configured(RotaryAxis {
+            name: RotaryAxisName::A,
+            axis_machine: glam::DVec3::X,
+            limits_deg: None,
+            center_wcs: None,
+            reversed: false,
+            chuck: Some(RotaryChuck { axis_height: 80.0, axis_cross: 0.0, face_pos: -100.0, chuck_d: 100.0, body_len: 55.0, jaw_len: 30.0, on_table: true }),
+        });
+        s.cam.tool_library.machine.kinematics = s.cam_engine.machine_kinematics;
+        // The tile on the ribbon: the first place that switches the chuck.
+        let y = 100.0;
+        let left = (0..600).map(|i| 4.0 * i as f32).find(|x| click(&mut s, pos2(*x, y)) != '.').expect("the tile");
+        let top = (0..60).map(|i| 40.0 + 2.0 * i as f32).find(|y| click(&mut s, pos2(left + 30.0, *y)) != '.').expect("the tile");
+        let rows: Vec<String> = [4.0, 16.0, 28.0, 42.0, 54.0].iter().map(|dy| [4.0, 20.0, 36.0, 50.0, 58.0].iter().map(|dx| click(&mut s, pos2(left + dx, top + dy))).collect()).collect();
+        assert_eq!(rows, ["xxxxx", "xxxxx", "xxxxx", "xxxmm", "xxxmm"], "{left} {top}");
     }
 }

@@ -1,5 +1,7 @@
 # CAMbene – Anleitung
 
+**Deutsch** · [English](MANUAL.md)
+
 Diese Anleitung erklärt zuerst alle Einstellungen im Setup. Danach führt sie
 vom Start des Programms bis zum fertigen NC-Programm.
 Sie zeigt zwei Beispiele:
@@ -1693,7 +1695,8 @@ beim Fräsen mit. Das Werkzeug steht immer senkrecht auf dem Mantel.
    Rohteil im Futter.
 
 Dasselbe findest du im Reiter VORBEREITEN unter der Kachel **Futter**. Ein
-Klick auf den Pfeil ▾ öffnet das Futter-Menü. Dort kannst du auch ein
+Klick auf den Pfeil ▾ unten rechts öffnet das Futter-Menü, sonst schaltet die
+Kachel das Futter ein und aus. Dort kannst du auch ein
 anderes Futtermodell wählen, zum Beispiel K11-160 oder eines mit vier
 Backen.
 
