@@ -102,7 +102,7 @@ impl Default for ToolTableState {
             edit_own: true,
             edit_available: true,
             edit_work: ToolWork::Any,
-            reveal: true,
+            reveal: false,
             selected: Default::default(),
             search: String::new(),
             drop_edits: false,
@@ -1631,14 +1631,15 @@ impl Tree<'_> {
         ui: &mut egui::Ui,
         title: egui::RichText,
         id: impl std::hash::Hash,
-        open: bool,
         tools: &[&LibraryTool],
         paint: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let holds = self.shown.is_some_and(|s| tools.iter().any(|t| t.number == s.number));
         let r = egui::CollapsingHeader::new(title)
-            .id_salt((id, self.searching))
-            .default_open(open || self.searching)
+            // (Closed until opened by hand; "folded": apart from the states kept
+            // while folders started open.)
+            .id_salt((id, "folded", self.searching))
+            .default_open(self.searching)
             .open((self.reveal && holds).then_some(true))
             .show(ui, |ui| paint(self, ui));
         if !tools.is_empty() {
@@ -1680,7 +1681,7 @@ impl Tree<'_> {
             let of_tree: Vec<&LibraryTool> = tools.iter().copied().filter(|t| t.own == own).collect();
             let title = if own { t!("tool_table.own") } else { t!("tool_table.standard") };
             let title = egui::RichText::new(format!("{title} ({})", of_tree.len())).strong();
-            self.folder(ui, title, ("tt_tree", own), true, &of_tree, |tree, ui| {
+            self.folder(ui, title, ("tt_tree", own), &of_tree, |tree, ui| {
                 if own && of_tree.is_empty() && !tree.searching {
                     ui.label(egui::RichText::new(t!("tool_table.own_empty")).small().weak());
                 }
@@ -1690,14 +1691,14 @@ impl Tree<'_> {
                         continue;
                     }
                     let title = format!("{} ({})", work.label(), of_work.len());
-                    tree.folder(ui, title.into(), ("tt_work", own, work), false, &of_work, |tree, ui| {
+                    tree.folder(ui, title.into(), ("tt_work", own, work), &of_work, |tree, ui| {
                         for (ki, section) in Section::all().enumerate() {
                             let of_kind: Vec<&LibraryTool> = of_work.iter().copied().filter(|t| Section::of(t) == section).collect();
                             if of_kind.is_empty() {
                                 continue;
                             }
                             let title = format!("{} ({})", section.label(), of_kind.len());
-                            tree.folder(ui, title.into(), ("tt_kind", own, work, ki), true, &of_kind, |tree, ui| {
+                            tree.folder(ui, title.into(), ("tt_kind", own, work, ki), &of_kind, |tree, ui| {
                                 for tool in &of_kind {
                                     tree.leaf(ui, tool);
                                 }
@@ -2247,6 +2248,36 @@ mod tests {
         let r1 = rect(&ctx);
         assert!(r.height() - r1.height() > 50.0, "height {r:?} → {r1:?}");
         assert!((r1.width() - r.width()).abs() < 0.5, "width {r:?} → {r1:?}");
+    }
+
+    /// 2027-01-01: the trees start folded, only „Eigene“ and „Standard“ are
+    /// seen; a search opens what it finds, without it they are folded again.
+    #[test]
+    fn the_trees_start_folded() {
+        let mut s = AppState::new();
+        s.tool_table.open = true;
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let seen = |s: &mut AppState| {
+            let mut seen = Vec::new();
+            for _ in 0..6 {
+                seen = texts(&ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| show(ctx, s)).shapes);
+            }
+            let folders = seen.iter().filter(|t| t.0.ends_with(')') && ToolWork::ALL.iter().any(|w| t.0.starts_with(&format!("{} (", w.label())))).count();
+            let roots = seen.iter().filter(|t| [t!("tool_table.own"), t!("tool_table.standard")].iter().any(|r| t.0.starts_with(&format!("{r} (")))).count();
+            (roots, folders, seen.iter().filter(|t| t.0.starts_with('T') && t.0.contains(" · Ø")).count())
+        };
+        assert_eq!(seen(&mut s), (2, 0, 0));
+        s.tool_table.search = "ø6".into();
+        let (_, folders, tools) = seen(&mut s);
+        assert!(folders > 0 && tools > 0);
+        s.tool_table.search.clear();
+        assert_eq!(seen(&mut s), (2, 0, 0));
+        // Opened for an operation: down to its tool only.
+        s.tool_table.reveal = true;
+        let (_, folders, tools) = seen(&mut s);
+        assert!(folders > 0 && tools > 0);
     }
 
     /// 2026-12-31: no folding to the title bar; one folded before opens again.
