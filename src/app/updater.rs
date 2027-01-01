@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 /// GitHub repository the releases come from.
 pub const REPO: &str = "gerrylenz/cambene";
 
-/// The AppImage of version `v` in a release. A release also has it under the
-/// earlier name, for the programs up to 0.7.96 that look for that one only.
+/// The AppImage of version `v` in a release. Releases up to
+/// 0.7.96 have it under the earlier name only.
 fn appimage_names(v: &str) -> [String; 2] {
     [format!("CAMbene-{v}-x86_64.AppImage"), format!("cam-develop-{v}-x86_64.AppImage")]
 }

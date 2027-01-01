@@ -681,14 +681,14 @@ Bahn in Ordnung ist, sperrt es sie. Es nennt dann den Grund.
 ## 3. Installieren und starten
 
 Das Programm läuft unter Linux (x86_64). Lade die Datei
-`cam-develop-x86_64.AppImage` von der
+`CAMbene-x86_64.AppImage` von der
 [Release-Seite](https://github.com/gerrylenz/cambene/releases/latest).
 
 Mach die Datei ausführbar und starte sie:
 
 ```bash
-chmod +x cam-develop-x86_64.AppImage
-./cam-develop-x86_64.AppImage
+chmod +x CAMbene-x86_64.AppImage
+./CAMbene-x86_64.AppImage
 ```
 
 Eine Installation ist nicht nötig. Die Version steht oben links in der
