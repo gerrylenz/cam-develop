@@ -2,6 +2,8 @@
 
 **Deutsch** · [English](README.md)
 
+Webseite mit Videos: **[cambene.de](https://cambene.de)**
+
 > [!WARNING]
 > **Benutzung auf eigene Gefahr.** CAMbene ist in Entwicklung. Jedes
 > erzeugte NC-Programm muss vor dem Einsatz an einer echten Maschine geprüft

@@ -2,6 +2,8 @@
 
 [Deutsch](README.de.md) · **English**
 
+Website with videos (in German): **[cambene.de](https://cambene.de)**
+
 > [!WARNING]
 > **Use at your own risk.** CAMbene is under development. Every NC
 > program it produces must be checked before it runs on a real machine: in
