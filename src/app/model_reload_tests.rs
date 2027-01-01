@@ -183,7 +183,7 @@ fn hand_picked_contours_and_their_chamfers_stay() {
             near(hi.x - lo.x, 40.0) && c.carrier_faces.len() == 1 && hi.z >= lines.iter().flat_map(|l| &l.points).map(|p| p.z).fold(f64::MIN, f64::max) - 0.01
         })
         .expect("rim");
-    s.apply_chain_pick(&crate::viewport::viewport::HoverChain { body_id, mesh_id, world, up_local, chain, edge_run: false }, false);
+    s.apply_chain_pick(&crate::viewport::viewport::HoverChain { body_id, mesh_id, world, up_local, chain, edge_run: false, round_wall: false }, false);
     let rim = s.cam_engine.features.iter().find(|f| f.stable_key.starts_with("chain.")).expect("contour").clone();
     let (made, refused) = s.cam_engine.chamfer_features_for(&[rim.id]);
     assert!(refused.is_empty() && made.len() == 1);

@@ -548,6 +548,18 @@ impl AppState {
             self.apply_edge_run_pick(hc, additive);
             return;
         }
+        if hc.round_wall {
+            match crate::app::part_pose::pick_tube_opening(self, hc) {
+                Ok(id) => {
+                    self.mark_picked(id, additive, true);
+                    if let Some(f) = self.cam_engine.feature(id).filter(|f| f.kind == crate::cam::FeatureKind::Hole) {
+                        self.status = t!("app.selected", name = &f.name);
+                    }
+                }
+                Err(e) => self.status = t!("state.chain_error", e = e),
+            }
+            return;
+        }
         let key = chain_key(hc.body_id, lines, &hc.chain);
         let w = hc.world;
         let made = self.cam_engine.add_chain_feature(&key, |id| {
@@ -572,6 +584,12 @@ impl AppState {
                 return;
             }
         };
+        self.mark_picked(id, additive, false);
+    }
+
+    /// The feature just picked in the view is the marked one, or joins them
+    /// (`window`: an opening of a tube).
+    fn mark_picked(&mut self, id: crate::scene::object_id::FeatureId, additive: bool, window: bool) {
         self.cam_engine.selected_operation = None;
         self.scene.set_selection(None);
         if additive {
@@ -584,7 +602,7 @@ impl AppState {
         let faces = self.cam_engine.feature(id).map(|f| f.face_ids.clone()).unwrap_or_default();
         self.cam_engine.selected_face_ids = faces;
         let name = self.cam_engine.feature(id).map(|f| f.name.clone()).unwrap_or_default();
-        self.status = t!("state.chain_picked", name = name);
+        self.status = if window { t!("state.window_picked", name = name) } else { t!("state.chain_picked", name = name) };
     }
 
     /// Alt pick of an edge run: it becomes a chamfer feature (Fasen, Fall A)

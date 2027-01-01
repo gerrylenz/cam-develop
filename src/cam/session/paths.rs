@@ -1059,6 +1059,18 @@ impl CamSession {
                     }
                     Ok(tp)
                 }
+                // A window in a tube: its flat layers only where the round
+                // wall is.
+                Ok(mut tp) if sloped => {
+                    if let (Some(stock), Some(ghf)) = (self.stock.as_ref().filter(|s| s.bore() > 0.0), guard_hf.as_ref()) {
+                        let full = tp.clone();
+                        let cuts = crate::cam::stock::trim_path_to_wall(&mut tp, &job.tool, stock, &job_frame, crate::cam::toolpath_gen::stepdown(job));
+                        if !cuts || crate::cam::engagement_guard::check_toolpath_engagement(&tp, ghf, &self.guard_params(job, false)).is_some() {
+                            tp = full;
+                        }
+                    }
+                    Ok(tp)
+                }
                 other => other,
             };
             match pocket_gen {

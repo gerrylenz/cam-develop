@@ -1332,19 +1332,57 @@ pub fn trim_path_to_rest(
     margin: f64,
     may_descend: impl Fn(DVec3) -> bool,
 ) -> bool {
+    trim_path_hopping(path, tool, cell, material, margin, may_descend, 1.0)
+}
+
+/// [`trim_path_to_rest`], going up once the way through the air is longer
+/// than `hop` times the way up and down.
+fn trim_path_hopping(
+    path: &mut crate::cam::toolpath::Toolpath,
+    tool: &crate::cam::tool::CuttingToolSpec,
+    cell: f64,
+    material: impl Fn(f64, f64, f64, f64) -> bool,
+    margin: f64,
+    may_descend: impl Fn(DVec3) -> bool,
+    hop: f64,
+) -> bool {
     let probe = ColumnProbe::new(tool, cell).all_over();
     let mut wide = ColumnProbe::new(tool, cell);
     wide.ring = wide.r + margin;
     let wide = wide.all_over();
     let entry = |p: DVec3| may_descend(p) && !wide.touches(p, &material);
-    trim_path(path, probe, &material, Some(&entry))
+    trim_path(path, probe, &material, Some((&entry, hop)))
+}
+
+/// The layers of a window in a round tube (`stock`, its bore known; `path`
+/// along `frame`'s Z, each layer at most `stepdown` under the one before)
+/// only where they meet its wall: the wall falls off across the window, so a
+/// flat layer runs through the bore on one side and over the tube on the
+/// other. Entries as in [`trim_path_to_rest`].
+pub fn trim_path_to_wall(path: &mut crate::cam::toolpath::Toolpath, tool: &crate::cam::tool::CuttingToolSpec, stock: &StockBox, frame: &crate::cam::cut_frame::CutFrame, stepdown: f64) -> bool {
+    // The wall is known exactly: the whole cutter counts.
+    const EXACT: f64 = -0.03;
+    // Up and down go at rapid, several times the feed.
+    const HOP: f64 = 0.3;
+    for p in &mut path.points {
+        p.position = frame.local(p.position);
+    }
+    // (`lo` stands a little over the tip, `ColumnProbe::touches`.)
+    let wall = |x: f64, y: f64, lo: f64, _: f64| {
+        stock.ray_material(frame.world(dvec3(x, y, 0.0)), frame.z).iter().any(|(a, b)| b.min(lo + stepdown) - a.max(lo - 0.05) > 1e-6)
+    };
+    let cuts = trim_path_hopping(path, tool, EXACT, wall, 0.5, |_| true, HOP);
+    for p in &mut path.points {
+        p.position = frame.world(p.position);
+    }
+    cuts
 }
 
 fn trim_path(
     path: &mut crate::cam::toolpath::Toolpath,
     probe: ColumnProbe,
     material: impl Fn(f64, f64, f64, f64) -> bool,
-    entry: Option<&dyn Fn(DVec3) -> bool>,
+    entry: Option<(&dyn Fn(DVec3) -> bool, f64)>,
 ) -> bool {
     use crate::cam::toolpath::{MotionType, MoveRole, ToolpathPoint};
     if path.points.len() < 2 || path.rotary.is_some() || path.points.iter().any(|p| p.rotary_deg.is_some()) {
@@ -1399,7 +1437,7 @@ fn trim_path(
                 _ => keep.push([s - lead, s + lead]),
             }
         }
-        if let Some(entry) = entry {
+        if let Some((entry, hop)) = entry {
             let mut joined: Vec<[f64; 2]> = Vec::new();
             for mut k in keep {
                 let before = joined.last().map_or(0.0, |j| j[1]);
@@ -1412,7 +1450,7 @@ fn trim_path(
                     }
                     k[0] = if at == 0 { 0.0 } else { samples[at - 1].0 };
                 }
-                let up_and_down = 2.0 * (top - samples[samples.partition_point(|q| q.0 < k[0]).min(samples.len() - 1)].1.z);
+                let up_and_down = hop * 2.0 * (top - samples[samples.partition_point(|q| q.0 < k[0]).min(samples.len() - 1)].1.z);
                 match joined.last_mut() {
                     Some(j) if k[0] - j[1] <= up_and_down => j[1] = k[1],
                     None if k[0] <= up_and_down => joined.push([0.0, k[1]]),

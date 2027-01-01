@@ -1050,7 +1050,7 @@ pub fn set_tube_holes(state: &mut AppState) {
 /// The windows in the wall of the round tube on the rotary axis as pockets
 /// (no ids yet), and why some of its openings are none. Holes are left to
 /// the drilling.
-pub fn tube_windows(state: &AppState, rims: &[crate::scene::object_id::FaceId]) -> Result<(Vec<crate::cam::feature::CamFeature>, Vec<String>), String> {
+pub fn tube_windows(state: &AppState, rims: &[crate::scene::object_id::FaceId], only: Option<usize>) -> Result<(Vec<crate::cam::feature::CamFeature>, Vec<String>), String> {
     use crate::cam::tube_window as tw;
     use crate::geometry::bounding_box::Aabb;
     let tube = TubeOpenings::of(state)?;
@@ -1059,7 +1059,7 @@ pub fn tube_windows(state: &AppState, rims: &[crate::scene::object_id::FaceId]) 
     let w = world_of_body(state, body.id);
     let mut out = Vec::new();
     let mut why = Vec::new();
-    for o in &tube.all {
+    for (n, o) in tube.all.iter().enumerate().filter(|(n, _)| only.is_none_or(|k| k == *n)) {
         let at = tube.edge(o);
         if at.is_empty() || state.cam_engine.features.iter().any(|f| tube.is_hole(&at, f)) {
             continue;
@@ -1120,7 +1120,7 @@ pub fn tube_windows(state: &AppState, rims: &[crate::scene::object_id::FaceId]) 
             f.face_ids = faces.iter().map(|f| f.id).collect();
         }
         f.boundary_polyline = outline;
-        f.stable_key = format!("{}{}", tw::KEY, out.len());
+        f.stable_key = format!("{}{n}", tw::KEY);
         if win.left > 0.02 {
             why.push(t!("tube_window.stays", name = f.name, left = format!("{:.2}", win.left)));
         }
@@ -1129,12 +1129,77 @@ pub fn tube_windows(state: &AppState, rims: &[crate::scene::object_id::FaceId]) 
     Ok((out, why))
 }
 
+/// The round tube on the rotary axis for picking the edges of its openings
+/// (each frame: from the faces alone, no mesh).
+pub fn round_walls(state: &AppState) -> Option<crate::viewport::viewport::RoundWalls> {
+    let m = state.cam.rotary_mount.filter(|_| !state.cam.is_plasma())?;
+    let doc = state.document.as_ref()?;
+    let axis = crate::cam::wrap::WrapAxis::new(m.jaw_end(), m.axis, DVec3::Z)?;
+    let all: Vec<_> = doc
+        .bodies
+        .iter()
+        .flat_map(|b| {
+            let w = world_of_body(state, b.id);
+            b.faces.iter().filter_map(move |f| Some(((b.id, f.local_index), (w.transform_point3(f.center), w.transform_vector3(f.cylinder_axis?), f.cylinder_radius?, f.area))))
+        })
+        .collect();
+    let cylinders: Vec<_> = all.iter().map(|c| c.1).collect();
+    let round = crate::cam::plasma::round_part(&axis, &cylinders, 0.0)??;
+    let wall = |c: &(DVec3, DVec3, f64, f64)| {
+        (c.0 - axis.point).reject_from(axis.dir).length() < 0.02
+            && c.1.normalize_or_zero().dot(axis.dir).abs() > 1.0 - 1e-6
+            && [round.outer, round.outer - round.wall].iter().any(|r| (c.2 - r).abs() < 1e-3)
+    };
+    Some(crate::viewport::viewport::RoundWalls { axis, faces: all.iter().filter(|(_, c)| wall(c)).map(|(f, _)| *f).collect() })
+}
+
+/// The opening of the tube whose edge was picked: its hole, or the window
+/// (made now where it is not planned yet).
+pub fn pick_tube_opening(state: &mut AppState, hc: &crate::viewport::viewport::HoverChain) -> Result<crate::scene::object_id::FeatureId, String> {
+    use crate::cam::tube_window as tw;
+    let tube = TubeOpenings::of(state)?;
+    // The opening over whose middle the picked edge runs, the nearest one.
+    let axis = tube.axis;
+    let uv = |p: DVec3| {
+        let d = p - axis.point;
+        (d.dot(axis.dir), d.dot(axis.e2).atan2(d.dot(axis.e1)))
+    };
+    let middle = |pts: &[(f64, f64)]| {
+        let first = pts.first().map_or(0.0, |p| p.1);
+        let (a, b) = pts.iter().map(|p| (p.0, first + tw::turn(p.1 - first))).fold(((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY)), |(a, b), p| ((a.0.min(p.0), a.1.min(p.1)), (b.0.max(p.0), b.1.max(p.1))));
+        (0.5 * (a.0 + b.0), 0.5 * (a.1 + b.1))
+    };
+    let picked: Vec<_> = hc.chain.points.iter().map(|p| uv(hc.world.transform_point3(*p))).collect();
+    let at = middle(&picked);
+    let radius = tube.all.first().and_then(|o| o.first()).map_or(1.0, |o| o.0);
+    let off = |o: &[(f64, tw::Loop)]| {
+        let m = middle(&o[0].1);
+        (m.0 - at.0).hypot(radius * tw::turn(m.1 - at.1))
+    };
+    let (n, opening) = tube.all.iter().enumerate().filter(|(_, o)| !o.is_empty()).min_by(|a, b| off(a.1).total_cmp(&off(b.1))).ok_or(t!("tube_window.uneven"))?;
+    if off(opening) > 1.0 {
+        return Err(t!("tube_window.uneven").into());
+    }
+    let edge = tube.edge(opening);
+    if let Some(f) = state.cam_engine.features.iter().find(|f| tube.is_hole(&edge, f)) {
+        return Ok(f.id);
+    }
+    let key = format!("{}{n}", tw::KEY);
+    if let Some(f) = state.cam_engine.features.iter().find(|f| f.stable_key == key) {
+        return Ok(f.id);
+    }
+    let rims = tube_wall_faces(state).rims;
+    let (windows, why) = tube_windows(state, &rims, Some(n))?;
+    let window = windows.into_iter().next().ok_or_else(|| why.join(" · "))?;
+    state.cam_engine.add_chain_feature(&key, |id| Ok(crate::cam::feature::CamFeature { id, ..window }))
+}
+
 /// The windows of the tube milled (those planned before are replaced);
 /// `None`: it has none.
 pub fn plan_tube_windows(state: &mut AppState, tools: &[crate::cam::tool::CuttingToolSpec]) -> Option<String> {
     state.cam_engine.drop_tube_windows();
     let rims = tube_wall_faces(state).rims;
-    let found = tube_windows(state, &rims);
+    let found = tube_windows(state, &rims, None);
     let (windows, mut said) = match found {
         Ok(f) => f,
         // A tube whose openings cannot be read, if it has any.

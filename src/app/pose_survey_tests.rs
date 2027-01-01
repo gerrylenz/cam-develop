@@ -6930,13 +6930,49 @@ fn windows_are_milled(cases: &[&str]) {
             let inside = classify_brep_points(&brep, &probes, 1e-7).into_iter().filter(|c| *c == BrepPointClass::Inside).count();
             assert_eq!(inside, 0, "{case} {}: the cutter stands in the part", o.name);
             let low = cuts.iter().map(|c| c.dot(up)).fold(f64::INFINITY, f64::min);
-            let last: Vec<&DVec3> = cuts.iter().filter(|c| c.dot(up) < low + 0.01).collect();
             for (d, size) in [(along, length), (across, width)] {
-                let (a, b) = last.iter().map(|c| c.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |a, x| (a.0.min(x), a.1.max(x)));
+                let (a, b) = cuts.iter().map(|c| c.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |a, x| (a.0.min(x), a.1.max(x)));
                 assert!((b - a + 2.0 * r - size).abs() < 0.05, "{case} {}: {} of {size}", o.name, b - a + 2.0 * r);
             }
             let bottom = f.position.dot(up);
-            assert!((low - bottom).abs() < 0.02, "{case}: {low} {bottom}");
+            // (A last layer that would only pass under the wall is left out.)
+            assert!(low > bottom - 0.02 && low < bottom + o.stepdown, "{case}: {low} {bottom}");
+            // Nothing of the wall is left in the window but its four corners'
+            // round: each place is passed over at the wall's lowest height.
+            let (stock, mid) = (s.cam.stock.as_ref().unwrap(), 0.5 * (outline_box(&f.boundary_polyline, along).0 + outline_box(&f.boundary_polyline, along).1));
+            let mid_across = { let (a, b) = outline_box(&f.boundary_polyline, across); 0.5 * (a + b) };
+            let axis_at = s.cam.rotary_mount.unwrap().jaw_end().dot(up);
+            let feeds: Vec<(DVec3, DVec3)> = s.cam.toolpaths[&id].points.windows(2).filter(|w| w[1].motion == crate::cam::toolpath::MotionType::Feed).map(|w| (w[0].position, w[1].position)).collect();
+            let (nl, nw) = ((length / 0.4) as i32, (width / 0.4) as i32);
+            let (mut wanted, mut left) = (0, Vec::new());
+            for (i, j) in (0..=nl).flat_map(|i| (0..=nw).map(move |j| (i, j))) {
+                let (x, y) = ((i as f64 / nl as f64 - 0.5) * (length - 0.06), (j as f64 / nw as f64 - 0.5) * (width - 0.06));
+                if (x.abs() - 0.5 * length + r).max(0.0).hypot((y.abs() - 0.5 * width + r).max(0.0)) > r - 0.02 {
+                    continue;
+                }
+                let q = along * (mid + x) + across * (mid_across + y) + up * axis_at;
+                if !crate::geometry::polygon::contains(&outline, (mid + x, mid_across + y)) {
+                    continue;
+                }
+                let Some((a, _)) = stock.ray_material(q, up).into_iter().filter(|(a, _)| *a > 0.0).next_back() else { continue };
+                let p = q + up * a;
+                wanted += 1;
+                let passed = feeds.iter().any(|(a, b)| {
+                    let flat = |v: DVec3| glam::DVec2::new(v.dot(along), v.dot(across));
+                    let (d, w) = (flat(*b - *a), flat(p - *a));
+                    let t = if d.length_squared() > 1e-12 { (w.dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 1.0 };
+                    (w - d * t).length() <= r + 0.01 && a.lerp(*b, t).dot(up) <= p.dot(up) + 0.01
+                });
+                if !passed {
+                    left.push((x, y, a));
+                }
+            }
+            assert!(wanted > 200 && left.is_empty(), "{case} {}: {} of {wanted} places left: {:?}", o.name, left.len(), &left[..left.len().min(12)]);
+        }
+        // Little of the way goes through the air (the bore, over the tube).
+        for o in &windows {
+            let (all, air) = way_through_air(&s, o);
+            assert!(air < 0.2 * all, "{case} {}: {air:.0} of {all:.0} mm in the air", o.name);
         }
         assert_eq!(windows.len(), sizes.len(), "{case}");
         // The holes: cut from outside, the full Ø below where the wall ends.
@@ -6977,4 +7013,99 @@ fn windows_are_milled(cases: &[&str]) {
             assert!(report.hits.iter().any(|h| matches!(h.kind, crate::cam::CollisionKind::TipInMachineTable | crate::cam::CollisionKind::HolderInMachineTable)), "{:?}", report.hits);
         }
     }
+}
+
+/// The feed way of a window's path and how much of it meets no wall.
+fn way_through_air(s: &AppState, o: &crate::cam::operations::CamOperation) -> (f64, f64) {
+    let (tp, up) = (&s.cam.toolpaths[&o.toolpath_id.unwrap()], s.cam_engine.feature(o.feature_id).unwrap().orientation);
+    let (stock, r) = (s.cam.stock.as_ref().unwrap(), 0.5 * s.cam.tools[&o.tool_id.unwrap()].diameter);
+    let across = up.cross(s.cam.rotary_mount.unwrap().axis).normalize();
+    let along = up.cross(across);
+    let (mut all, mut air) = (0.0, 0.0);
+    for w in tp.points.windows(2).filter(|w| w[1].motion == crate::cam::toolpath::MotionType::Feed) {
+        let (a, b) = (w[0].position, w[1].position);
+        let n = ((b - a).length() / 0.5).ceil().max(1.0) as usize;
+        for k in 0..n {
+            let c = a.lerp(b, (k as f64 + 0.5) / n as f64);
+            let meets = (0..24).any(|j| {
+                let t = j as f64 * std::f64::consts::TAU / 24.0;
+                let q = c + (across * t.cos() + along * t.sin()) * r;
+                stock.ray_material(q, up).iter().any(|(a, b)| b.min(o.stepdown + 0.01) - a.max(0.0) > 1e-6)
+            });
+            all += (b - a).length() / n as f64;
+            air += if meets { 0.0 } else { (b - a).length() / n as f64 };
+        }
+    }
+    (all, air)
+}
+
+fn outline_box(points: &[DVec3], d: DVec3) -> (f64, f64) {
+    points.iter().map(|p| p.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |a, x| (a.0.min(x), a.1.max(x)))
+}
+
+/// A click on any edge of an opening in a tube's wall, outside or inside,
+/// takes its whole edge: the window or the hole, planned or not. The ends of
+/// the tube are none. The window is then cleared by hand; a contour is refused
+/// and leaves the plan.
+#[test]
+fn the_edges_of_openings_in_a_tube_are_picked() {
+    use crate::cam::OperationKind as K;
+    use crate::viewport::viewport::HoverChain;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let tube: Shape = round_tube_with_openings();
+    let slanted = Shape::box_from_corners(DVec3::new(120.0, -6.0, 0.0), DVec3::new(140.0, 6.0, 40.0)).rotated(DVec3::X, 130f64.to_radians());
+    let step = dir.path().join("pick.step");
+    let tube: Shape = tube.subtract(&slanted).into();
+    Shape::write_all_step(&[tube], &step).unwrap();
+    let mut s = tube_clamped_for_milling(&step, Some((-190.0, 190.0)), Some(0.0));
+    raw_tube_beyond(&mut s, 0.0, Some(0.0));
+    s.cam.stock = s.cam.stock.take().map(|b| b.with_bore(27.0));
+    let walls = crate::app::part_pose::round_walls(&s).unwrap();
+    assert_eq!(walls.faces.len(), 2);
+    let obj = s.scene.objects.iter().find(|o| o.cad_body_id.is_some() && o.mesh_id.is_some()).unwrap().clone();
+    let (body, mesh, world) = (obj.cad_body_id.unwrap(), obj.mesh_id.unwrap(), s.scene.world_matrix(obj.id).unwrap());
+    let lines = s.scene.edge_lines.get(&mesh).unwrap().clone();
+    let pick_all = |s: &mut AppState| {
+        let mut found = std::collections::HashMap::new();
+        for i in 0..lines.len() {
+            let Some(chain) = walls.opening(body, &lines, i, world) else { continue };
+            s.apply_chain_pick(&HoverChain { body_id: body, mesh_id: mesh, world, up_local: DVec3::Z, chain, edge_run: false, round_wall: true }, false);
+            let [id] = s.cam_engine.marked_features()[..] else { panic!("{}", s.status) };
+            *found.entry(id).or_insert(0) += 1;
+        }
+        found
+    };
+    let found = pick_all(&mut s);
+    let kinds: Vec<_> = found.keys().map(|id| { let f = s.cam_engine.feature(*id).unwrap(); (f.name.clone(), f.kind, found[id]) }).collect();
+    let of = |k: crate::cam::FeatureKind| kinds.iter().filter(|f| f.1 == k).count();
+    assert_eq!((of(crate::cam::FeatureKind::Pocket), of(crate::cam::FeatureKind::Hole), kinds.len()), (2, 2, 4), "{kinds:?}");
+    // Four edges outside, four inside; the tube's seam runs through the
+    // other window and splits its two ends.
+    let mut edges: Vec<_> = kinds.iter().filter(|f| f.1 == crate::cam::FeatureKind::Pocket).map(|f| f.2).collect();
+    edges.sort();
+    assert_eq!(edges, [8, 12], "{kinds:?}");
+    let windows: Vec<_> = found.keys().copied().filter(|id| s.cam_engine.feature(*id).unwrap().kind == crate::cam::FeatureKind::Pocket).collect();
+    for id in &windows {
+        s.cam_engine.select_feature_only(*id);
+        run_commands(&mut s, &["strat.pocket"]);
+    }
+    let n = s.cam_engine.operations.len();
+    run_commands(&mut s, &["strat.contour", "plan.toolpaths"]);
+    assert_eq!(s.cam_engine.operations.len(), n);
+    for id in &windows {
+        let ops: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == *id).cloned().collect();
+        assert!(!ops.is_empty() && ops.iter().all(|o| o.kind == K::PocketMilling), "{}", s.status);
+        for o in ops {
+            s.cam.active_toolpath = Some(o.toolpath_id.unwrap_or_else(|| panic!("{}: {:?}", o.name, o.strategy_notes)));
+            let report = s.cam.scan_active_path_collisions(Some(&s.cam_engine), &s.scene, false).unwrap();
+            assert!(report.hits.is_empty(), "{}: {:?}", o.name, report.hits);
+        }
+    }
+    assert!(export_program(&mut s).is_some(), "{}", s.status);
+    // Planned by the auto plan: the same windows, no second ones.
+    run_commands(&mut s, &["plan.auto"]);
+    let n = s.cam_engine.features.len();
+    assert_eq!(pick_all(&mut s).len(), 4);
+    assert_eq!(s.cam_engine.features.len(), n);
 }

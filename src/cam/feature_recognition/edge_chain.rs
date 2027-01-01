@@ -109,6 +109,34 @@ pub fn chain_from_edge(lines: &[EdgeLine], start: usize, up: DVec3) -> Option<Ed
     Some(EdgeChain { lines: order, points, closed: true, height: h, carrier_faces, wall_faces })
 }
 
+/// The closed loop of edges through edge line `start` that all bound the
+/// face `on` (the edge of an opening in a round wall: in no plane).
+pub fn loop_on_face(lines: &[EdgeLine], start: usize, on: u32) -> Option<EdgeChain> {
+    let bounds = |l: &EdgeLine| usable(l) && l.faces.contains(&on);
+    let near = |a: DVec3, b: DVec3| a.distance(b) <= JOIN_TOL_MM;
+    let first = lines.get(start).filter(|l| bounds(l))?;
+    let mut order = vec![start];
+    let mut points = first.points.clone();
+    while points.len() < 3 || !near(points[0], *points.last()?) {
+        let end = *points.last()?;
+        let (i, reversed) = lines.iter().enumerate().filter(|(i, l)| !order.contains(i) && bounds(l)).find_map(|(i, l)| {
+            let (a, b) = (l.points[0], *l.points.last()?);
+            if near(a, end) { Some((i, false)) } else { near(b, end).then_some((i, true)) }
+        })?;
+        order.push(i);
+        let mut pts = lines[i].points.clone();
+        if reversed {
+            pts.reverse();
+        }
+        points.extend(pts.into_iter().skip(1));
+    }
+    points.pop();
+    let mut wall_faces: Vec<u32> = order.iter().flat_map(|&i| lines[i].faces.iter().copied()).filter(|f| *f != on).collect();
+    wall_faces.sort_unstable();
+    wall_faces.dedup();
+    (points.len() >= 3).then_some(EdgeChain { lines: order, points, closed: true, height: 0.0, carrier_faces: vec![on], wall_faces })
+}
+
 /// Largest turn between two edges for a tangent run [deg].
 const TANGENT_DEG: f64 = 10.0;
 

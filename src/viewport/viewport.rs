@@ -43,6 +43,8 @@ pub struct Viewport {
     pub pending_wcs_node: Option<(DVec3, bool)>,
     /// Chain under the pointer (an outline edge): drawn as a preview.
     pub hover_chain: Option<HoverChain>,
+    /// Set by the application each frame.
+    pub round_walls: Option<RoundWalls>,
     /// B-Rep face under the pointer (no chain there, not dragging):
     /// (face, body) — the app lights up its feature.
     pub hover_face: Option<(crate::scene::object_id::FaceId, crate::scene::object_id::BodyId)>,
@@ -111,6 +113,32 @@ pub struct HoverChain {
     pub chain: crate::cam::feature_recognition::edge_chain::EdgeChain,
     /// Picked with Alt: an edge run for Fasen (not a contour).
     pub edge_run: bool,
+    /// The edge of an opening in the wall of a round tube.
+    pub round_wall: bool,
+}
+
+/// The round tube on the rotary axis whose openings can be picked: its axis
+/// (world) and its inner and outer wall.
+#[derive(Debug, Clone)]
+pub struct RoundWalls {
+    pub axis: crate::cam::wrap::WrapAxis,
+    pub faces: Vec<(crate::scene::object_id::BodyId, u32)>,
+}
+
+impl RoundWalls {
+    /// The opening's edge through edge line `line`, none that goes round the
+    /// axis (an end of the tube).
+    pub(crate) fn opening(&self, body: crate::scene::object_id::BodyId, lines: &[crate::cad::geometry::EdgeLine], line: usize, world: DMat4) -> Option<crate::cam::feature_recognition::edge_chain::EdgeChain> {
+        let on = lines.get(line)?.faces.iter().copied().find(|f| self.faces.contains(&(body, *f)))?;
+        let chain = crate::cam::feature_recognition::edge_chain::loop_on_face(lines, line, on)?;
+        let phi = |p: &DVec3| {
+            let d = world.transform_point3(*p) - self.axis.point;
+            d.dot(self.axis.e2).atan2(d.dot(self.axis.e1))
+        };
+        let n = chain.points.len();
+        let round: f64 = (0..n).map(|i| crate::cam::tube_window::turn(phi(&chain.points[(i + 1) % n]) - phi(&chain.points[i]))).sum();
+        (round.abs() < std::f64::consts::PI).then_some(chain)
+    }
 }
 
 /// The chuck is the nearest thing under the ray (no face or object before it).
@@ -144,7 +172,7 @@ const EDGE_PICK_PX: f32 = 6.0;
 /// [`EDGE_PICK_PX`]), the axis being world +Z — with `edge_run` (Alt) the
 /// edge with its tangent neighbours in that plane instead (Fasen of single
 /// edges, open or closed). Edges behind a face are not hit.
-fn chain_at(scene: &Scene, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, ray: Ray, edge_run: bool) -> Option<HoverChain> {
+fn chain_at(scene: &Scene, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, ray: Ray, edge_run: bool, tube: Option<&RoundWalls>) -> Option<HoverChain> {
     use crate::cad::geometry::EdgeLineKind;
     let world_of = |id| scene.world_matrix(id).unwrap_or(DMat4::IDENTITY);
     let face_t = pick_face(scene, ray, &world_of).map(|h| h.distance);
@@ -187,12 +215,16 @@ fn chain_at(scene: &Scene, vp: DMat4, rect: egui::Rect, pos: egui::Pos2, ray: Ra
     let lines = scene.edge_lines.get(&mesh_id)?;
     let world = world_of(oid);
     let up_local = world.inverse().transform_vector3(DVec3::Z).normalize_or_zero();
-    let chain = if edge_run {
+    let round = tube.filter(|_| !edge_run).and_then(|t| t.opening(body_id, lines, line, world));
+    let round_wall = round.is_some();
+    let chain = if let Some(c) = round {
+        c
+    } else if edge_run {
         crate::cam::feature_recognition::edge_chain::edge_run(lines, line, up_local, true, None)?
     } else {
         crate::cam::feature_recognition::edge_chain::chain_from_edge(lines, line, up_local)?
     };
-    Some(HoverChain { body_id, mesh_id, world, up_local, chain, edge_run })
+    Some(HoverChain { body_id, mesh_id, world, up_local, chain, edge_run, round_wall })
 }
 
 impl Default for Viewport {
@@ -216,6 +248,7 @@ impl Default for Viewport {
             piece_drag: None,
             pending_wcs_node: None,
             hover_chain: None,
+            round_walls: None,
             hover_face: None,
             pending_chain_pick: None,
             gizmo_origin: None,
@@ -624,7 +657,7 @@ pub fn show(
         viewport.hover_chain = match response.hover_pos() {
             Some(pos) if viewport.orbit.drag == DragMode::None && viewport.template_drag.is_none() => {
                 let alt = ui.input(|i| i.modifiers.alt);
-                chain_at(scene, viewport.camera.view_proj(aspect), rect, pos, make_ray(pos), alt)
+                chain_at(scene, viewport.camera.view_proj(aspect), rect, pos, make_ray(pos), alt, viewport.round_walls.as_ref())
             }
             _ => None,
         };

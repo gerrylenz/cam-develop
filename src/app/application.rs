@@ -2683,6 +2683,7 @@ impl CamApplication {
                 self.state.viewport.gizmo_origin = crate::app::chuck_align::gizmo_origin(&self.state);
                 self.state.viewport.clamp_axis = crate::app::part_pose::clamp_axis_in_view(&self.state);
                 self.state.viewport.gizmo_ring = crate::app::chuck_align::can_turn(&self.state);
+                self.state.viewport.round_walls = crate::app::part_pose::round_walls(&self.state);
                 // Rotary view: the chuck takes clicks and drags (not while aligning it).
                 self.state.viewport.chuck_object = (!self.state.chuck_align
                     && crate::app::sim_machine_pose::view_axis(&self.state).is_some())

@@ -337,6 +337,10 @@ pub struct HeightField {
     pub frame: Option<CutFrame>,
     /// Set when a BallNose carve was skipped because tool axis ≠ field +Z.
     pub ball_axis_rejected: bool,
+    /// A tube: per cell the lowest place of the wall on top and the top of
+    /// the wall across the bore (field Z; no bore there: −∞). Cut through
+    /// the one, the next material is the other ([`Self::sample_z`]).
+    hollow: Option<Vec<(f64, f64)>>,
 }
 
 impl HeightField {
@@ -355,6 +359,9 @@ impl HeightField {
         if delta.z != 0.0 {
             for h in self.heights.iter_mut().chain(self.initial_heights.iter_mut()) {
                 *h += delta.z;
+            }
+            for h in self.hollow.iter_mut().flatten() {
+                *h = (h.0 + delta.z, h.1 + delta.z);
             }
             self.z_bottom += delta.z;
             self.z_top += delta.z;
@@ -396,6 +403,7 @@ impl HeightField {
             z_top,
             frame: None,
             ball_axis_rejected: false,
+            hollow: None,
         }
     }
 
@@ -474,6 +482,22 @@ impl HeightField {
             min: dvec3(u_min, v_min, z_lo),
             max: dvec3(u_max, v_max, z_hi),
         };
+        // (The lowest of the cell: what is left in a part of it counts.)
+        let hollow = (stock.bore() > 0.0).then(|| {
+            let (du, dv) = ((u_max - u_min) / nx as f64, (v_max - v_min) / ny as f64);
+            let across = |i: f64, j: f64| match stock.ray_material(frame.world(DVec3::new(u_min + i * du, v_min + j * dv, 0.0)), frame.z)[..] {
+                [(_, under), (low, _)] => (low, under),
+                _ => (f64::NEG_INFINITY, f64::NEG_INFINITY),
+            };
+            let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)];
+            (0..nx * ny)
+                .map(|i| {
+                    let at = corners.map(|(a, b)| across((i % nx) as f64 + a, (i / nx) as f64 + b));
+                    let low = at.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
+                    (low, at.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max))
+                })
+                .collect()
+        });
         Self {
             aabb,
             stock_world_aabb: bb,
@@ -485,6 +509,7 @@ impl HeightField {
             z_top: z_hi,
             frame: Some(*frame),
             ball_axis_rejected: false,
+            hollow,
         }
     }
 
@@ -558,6 +583,7 @@ impl HeightField {
             z_top,
             frame: None,
             ball_axis_rejected: false,
+            hollow: None,
         }
     }
 
@@ -1194,7 +1220,12 @@ impl HeightField {
         let fy = ((y - self.aabb.min.y) / sy * self.ny as f64).floor() as isize;
         let ix = fx.clamp(0, self.nx as isize - 1) as usize;
         let iy = fy.clamp(0, self.ny as isize - 1) as usize;
-        Some(self.heights[iy * self.nx + ix])
+        let i = iy * self.nx + ix;
+        let h = self.heights[i];
+        Some(match self.hollow.as_ref().map(|l| l[i]) {
+            Some((low, under)) if h <= low + 1e-9 => h.min(under),
+            _ => h,
+        })
     }
 
     /// Approximate signed distance to remaining stock (≤0 inside, >0 outside).

@@ -1746,6 +1746,11 @@ kein Reststück ab.
 - Die Ecken behalten den Radius des Fräsers. Der Radius steht als Hinweis an
   der Operation. Auto-Plan nimmt, wenn vorhanden, einen Fräser, der höchstens
   ein Drittel so breit ist wie das Fenster.
+- Von Hand geht es auch: Klicke auf eine Kante des Fensters, außen oder innen.
+  Das Programm markiert den ganzen Rand. **Tasche** räumt das Fenster aus.
+  **Kontur** gibt es für Fenster nicht.
+- Die Wand ist gewölbt. Der Fräser fährt deshalb in jeder Tiefe nur dort, wo
+  die Wand noch steht.
 - Löcher werden immer von außen gemacht und gehen ganz durch die gewölbte Wand.
 - Reicht ein Fenster zu weit um das Rohr herum oder passen seine Kanten nicht
   zu einem geraden Schnitt, plant das Programm es nicht und nennt den Grund.

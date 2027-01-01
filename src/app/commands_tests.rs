@@ -1913,7 +1913,7 @@ fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
             world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
             up_local: glam::DVec3::Z,
             chain,
-            edge_run: false,
+            edge_run: false, round_wall: false,
         };
         s.apply_chain_pick(&hc, additive);
     };
@@ -1988,7 +1988,7 @@ fn both_rims_of_a_wall_are_one_contour() {
         chains.sort_by(|a, b| if from_below { a.height.total_cmp(&b.height) } else { b.height.total_cmp(&a.height) });
         let world = s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY);
         for chain in chains {
-            let hc = HoverChain { body_id: obj.cad_body_id.unwrap(), mesh_id: mesh, world, up_local: DVec3::Z, chain, edge_run: false };
+            let hc = HoverChain { body_id: obj.cad_body_id.unwrap(), mesh_id: mesh, world, up_local: DVec3::Z, chain, edge_run: false, round_wall: false };
             s.apply_chain_pick(&hc, false);
             assert_eq!(s.cam_engine.marked_features().len(), 1, "{}", s.status);
         }
@@ -2045,7 +2045,7 @@ fn a_chain_round_a_window_is_cut_inside() {
         world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
         up_local: DVec3::Z,
         chain,
-        edge_run: false,
+        edge_run: false, round_wall: false,
     };
     s.apply_chain_pick(&hc, false);
     let f = s.cam_engine.feature(s.cam_engine.marked_features()[0]).unwrap().clone();
@@ -2744,7 +2744,7 @@ fn alt_picked_edges_are_chamfered_as_an_open_chain() {
             world: s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY),
             up_local: glam::DVec3::Z,
             chain,
-            edge_run: true,
+            edge_run: true, round_wall: false,
         };
         s.apply_chain_pick(&hc, additive);
     };
