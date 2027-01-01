@@ -61,11 +61,11 @@ Linux x86_64 (glibc ≥ 2.39, z. B. Debian 13, Ubuntu 24.04, Fedora 40). Start:
 Ältere Versionen und Prüfsummen stehen unter
 [Releases](https://github.com/gerrylenz/cambene/releases). Für Windows
 liegt bei einigen Versionen ein portables ZIP dabei, zuletzt bei
-[v0.7.287](https://github.com/gerrylenz/cambene/releases/tag/v0.7.287): entpacken und
+[v0.7.292](https://github.com/gerrylenz/cambene/releases/tag/v0.7.292): entpacken und
 `CAMbene.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.287](https://github.com/gerrylenz/cambene/releases/tag/v0.7.287) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.292](https://github.com/gerrylenz/cambene/releases/tag/v0.7.292) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `CAMbene.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
