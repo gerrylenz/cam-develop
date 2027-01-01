@@ -595,7 +595,9 @@ fn local_pocket_depth(floor: &CadFace, body: &CadBody, up: DVec3) -> f64 {
         }
         let wlo = project_min(wbb, up);
         let whi = project_max(wbb, up);
-        if wlo > floor_h + 1.0 || whi < floor_h + 1.5 {
+        // Exactly 1.5 mm counts as a wall on every system: the last digit of
+        // the sizes is not the same everywhere.
+        if wlo > floor_h + 1.0 || whi < floor_h + 1.5 - 1e-6 {
             continue;
         }
         let vertical = if f.surface_kind.is_cylinder() {
