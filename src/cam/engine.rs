@@ -506,6 +506,16 @@ impl CamEngine {
         Ok(())
     }
 
+    /// Chains clicked in the view and not among the features yet.
+    pub fn loose_picks(&self) -> impl Iterator<Item = &CamFeature> {
+        self.features.iter().filter(|f| f.picked)
+    }
+
+    /// Clicked chains become features like the others.
+    pub fn take_over_picks(&mut self, ids: &[FeatureId]) {
+        self.features.iter_mut().filter(|f| ids.contains(&f.id)).for_each(|f| f.picked = false);
+    }
+
     /// Takes features off the list; their operations must be gone already.
     pub fn remove_features(&mut self, ids: &[FeatureId]) {
         self.features.retain(|f| !ids.contains(&f.id));
@@ -559,6 +569,7 @@ impl CamEngine {
         let new_id = FeatureId(self.ids.next());
         let mut neu = CamFeature {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -616,7 +627,7 @@ impl CamEngine {
             let old = &self.features[i];
             if let Ok(mut neu) = make(old.id) {
                 if neu.inner_contour != old.inner_contour {
-                    neu.enabled = old.enabled;
+                    (neu.enabled, neu.picked) = (old.enabled, old.picked);
                     self.features[i] = neu;
                 }
             }
@@ -707,6 +718,7 @@ impl CamEngine {
         let id = FeatureId(self.ids.next());
         let mut f = CamFeature {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -829,7 +841,7 @@ impl CamEngine {
         body_brep: Option<&std::collections::HashMap<crate::scene::object_id::BodyId, std::path::PathBuf>>,
     ) -> AutoPlanJob {
         AutoPlanJob {
-            features: self.features.iter().filter(|f| !self.unmachined.contains(&f.body_id)).cloned().collect(),
+            features: self.features.iter().filter(|f| !f.picked && !self.unmachined.contains(&f.body_id)).cloned().collect(),
             tools: tools.to_vec(),
             setups: self.setups.clone(),
             kinematics: self.machine_kinematics.clone(),
@@ -889,11 +901,15 @@ impl CamEngine {
         if first.is_some() {
             self.selected_operation = first;
         }
-        if stepped.is_empty() {
-            result.summary
-        } else {
-            format!("{} · {}", result.summary, t!("engine.steps_in_plan", names = stepped.join(", ")))
+        let mut summary = result.summary;
+        if !stepped.is_empty() {
+            summary = format!("{summary} · {}", t!("engine.steps_in_plan", names = stepped.join(", ")));
         }
+        let left = self.loose_picks().count();
+        if left > 0 {
+            summary = format!("{summary} · {}", t!("engine.picks_not_planned", n = left));
+        }
+        summary
     }
 
     /// Nothing picked: no feature marked, no face, no operation.
@@ -1832,6 +1848,10 @@ impl CamEngine {
     }
 
     pub fn recompute_order(&mut self) {
+        // A chain only clicked so far belongs to the features with its
+        // first operation.
+        let used: Vec<FeatureId> = self.loose_picks().filter(|f| self.operations.iter().any(|o| o.feature_id == f.id)).map(|f| f.id).collect();
+        self.take_over_picks(&used);
         let parts = self.op_parts();
         let part = |o: &CamOperation| parts.get(&o.id).copied().unwrap_or(crate::cam::planning::WHOLE_STOCK);
         let outer = self.outer_contour_ops();

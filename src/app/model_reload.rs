@@ -489,7 +489,7 @@ impl AppState {
             };
             if let Some(mut n) = made {
                 n.id = f.id;
-                n.enabled = f.enabled;
+                (n.enabled, n.picked) = (f.enabled, f.picked);
                 fates.insert(f.id, (fate(f, &n), n.clone()));
                 self.cam_engine.features.push(n);
             }
@@ -502,7 +502,7 @@ impl AppState {
             let (made, _) = self.cam_engine.chamfer_features_for(&[src]);
             let Some(n) = made.first().filter(|_| self.cam_engine.features.len() > before).and_then(|id| self.cam_engine.feature_mut(*id)) else { continue };
             n.id = f.id;
-            n.enabled = f.enabled;
+            (n.enabled, n.picked) = (f.enabled, f.picked);
             let n = n.clone();
             fates.insert(f.id, (fate(f, &n), n));
         }

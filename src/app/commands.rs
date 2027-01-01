@@ -1036,7 +1036,7 @@ fn plan_plasma(s: &mut AppState, mut only_engrave: bool) -> String {
     let targets: Vec<(crate::scene::object_id::BodyId, crate::scene::object_id::FeatureId)> = bodies
         .iter()
         .filter_map(|b| {
-            let of_body = || s.cam_engine.features.iter().filter(|f| f.body_id == *b);
+            let of_body = || s.cam_engine.features.iter().filter(|f| f.body_id == *b && !f.picked);
             of_body().find(|f| f.is_outer_part_contour()).or_else(|| of_body().next()).map(|f| (*b, f.id))
         })
         .collect();

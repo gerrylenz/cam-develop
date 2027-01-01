@@ -948,7 +948,7 @@ Quellcode auf einem Netzlaufwerk liegt. Ein anderer Ort geht nur bewusst mit
 | mittlere Taste ziehen | verschieben |
 | Mausrad | zum Mauszeiger hin zoomen |
 | Klick | Fläche/Feature wählen; Strg oder Shift erweitert die Auswahl |
-| Klick auf eine Kante | Kantenzug wählen (mit Alt einzelne Kanten für Fasen) |
+| Klick auf eine Kante | Kantenzug wählen (mit Alt einzelne Kanten für Fasen); er wartet im Browser unter „Auswahl“, bis du ihn übernimmst oder eine Operation dafür planst |
 | Klick auf eine aufgelegte Gravur | markieren; sie bekommt einen Rahmen mit Griffen |
 | linke Taste auf der Gravur ziehen | Gravur verschieben, auch um ein Rohr herum |
 | linke Taste an einem Griff ziehen | Größe ändern: an den Ecken im gleichen Verhältnis, an den Seiten nur in eine Richtung |

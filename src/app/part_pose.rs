@@ -1191,7 +1191,7 @@ pub fn pick_tube_opening(state: &mut AppState, hc: &crate::viewport::viewport::H
     let rims = tube_wall_faces(state).rims;
     let (windows, why) = tube_windows(state, &rims, Some(n))?;
     let window = windows.into_iter().next().ok_or_else(|| why.join(" · "))?;
-    state.cam_engine.add_chain_feature(&key, |id| Ok(crate::cam::feature::CamFeature { id, ..window }))
+    state.cam_engine.add_chain_feature(&key, |id| Ok(crate::cam::feature::CamFeature { id, picked: true, ..window }))
 }
 
 /// The windows of the tube milled (those planned before are replaced);

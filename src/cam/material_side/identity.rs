@@ -119,6 +119,8 @@ fn hash_feature<H: Hasher>(h: &mut H, f: &CamFeature) {
         flat_floor,
         wrap,
         inner_contour,
+        // Where the browser lists it.
+        picked: _,
         // How the outlines hashed above were drawn.
         drawn: _,
     } = f;

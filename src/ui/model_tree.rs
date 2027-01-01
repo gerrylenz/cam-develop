@@ -61,6 +61,7 @@ pub fn show(
                 let mut feat_edit: Option<(FeatureId, crate::ui::feature_branch::FeatureEdit)> = None;
                 let mut feat_delete: Vec<FeatureId> = Vec::new();
                 let mut feat_open: Option<FeatureId> = None;
+                let mut picks_taken: Vec<FeatureId> = Vec::new();
 
                 // M63: tabs — Modell first, then Setup.
                 browser_tabs(ui, state);
@@ -113,7 +114,9 @@ pub fn show(
                                     crate::ui::properties::show_multi_selection(ui, state);
                                 });
                             }
-                            if state.cam_engine.features.is_empty() {
+                            show_picks(ui, state, &mut feat_select, &mut picks_taken, &mut feat_delete);
+                            let n_features = state.cam_engine.features.iter().filter(|f| !f.picked).count();
+                            if n_features == 0 {
                                 if state.document.is_some() {
                                     ui.label(
                                         egui::RichText::new(t!("tree.no_features"))
@@ -126,7 +129,7 @@ pub fn show(
                                 ui.label(
                                     egui::RichText::new(t!(
                                         "tree.features_hint",
-                                        n = state.cam_engine.features.len()
+                                        n = n_features
                                     ))
                                     .small()
                                     .weak(),
@@ -204,6 +207,9 @@ pub fn show(
                 }
                 if let Some((id, edit)) = feat_edit {
                     crate::ui::feature_branch::apply(state, id, edit);
+                }
+                if !picks_taken.is_empty() {
+                    take_over_picks(state, &picks_taken);
                 }
                 if let Some(e) = feat_open.and_then(|id| state.edit_drawing(id).err()) {
                     state.status = e;
@@ -1573,7 +1579,7 @@ fn feature_to_reveal(ui: &egui::Ui, state: &AppState) -> Option<FeatureId> {
     ui.ctx().memory_mut(|m| m.data.insert_temp(key, sel));
     let id = sel?;
     let f = state.cam_engine.feature(id)?;
-    set_open(ui.ctx(), feat_folder_id(f.body_id), true);
+    set_open(ui.ctx(), if f.picked { picks_folder_id() } else { feat_folder_id(f.body_id) }, true);
     Some(id)
 }
 
@@ -1695,6 +1701,82 @@ fn feature_row(
         });
 }
 
+fn picks_folder_id() -> egui::Id {
+    egui::Id::new("tree_picks_folder")
+}
+
+/// Clicked chains become features: they move to the folder of their body,
+/// which opens for them.
+pub(crate) fn take_over_picks(state: &mut AppState, ids: &[FeatureId]) {
+    let names: Vec<_> = ids.iter().filter_map(|id| state.cam_engine.feature(*id)).map(|f| f.name.clone()).collect();
+    let what = match names.as_slice() {
+        [] => return,
+        [one] => one.clone(),
+        _ => t!("op_dialog.features_n", n = names.len()),
+    };
+    state.undoable(&t!("undo.what.edit", name = what), |s| s.cam_engine.take_over_picks(ids));
+    state.status = t!("tree.picks.taken", name = what);
+}
+
+/// What was clicked in the view and is no feature yet: taken over or dropped
+/// here, or taken over by itself with its first operation.
+fn show_picks(ui: &mut egui::Ui, state: &AppState, feat_select: &mut Option<FeatureId>, taken: &mut Vec<FeatureId>, dropped: &mut Vec<FeatureId>) {
+    let picks: Vec<_> = state.cam_engine.loose_picks().collect();
+    if picks.is_empty() {
+        return;
+    }
+    let marked = state.cam_engine.marked_features();
+    // (Asked only for a pick: the features' folders ask for the others.)
+    let reveal = picks.iter().any(|f| state.cam_engine.selected_feature == Some(f.id)).then(|| feature_to_reveal(ui, state)).flatten();
+    let all = || picks.iter().map(|f| f.id).collect::<Vec<_>>();
+    CollapsingState::load_with_default_open(ui.ctx(), picks_folder_id(), true)
+        .show_header(ui, |ui| {
+            ui.label(egui::RichText::new(t!("tree.picks.folder", n = picks.len())).strong()).on_hover_text(t!("tree.picks.folder_tip"));
+            if picks.len() > 1 {
+                if ui.small_button(t!("tree.picks.take_all")).on_hover_text(t!("tree.picks.take_tip")).clicked() {
+                    *taken = all();
+                }
+                if ui.small_button(t!("tree.picks.drop_all")).on_hover_text(t!("tree.picks.drop_tip")).clicked() {
+                    *dropped = all();
+                }
+            }
+        })
+        .body(|ui| {
+            for f in &picks {
+                let row = ui.horizontal(|ui| {
+                    // The buttons first: a long name must not push them out.
+                    if ui.small_button(t!("tree.picks.take")).on_hover_text(t!("tree.picks.take_tip")).clicked() {
+                        *taken = vec![f.id];
+                    }
+                    if ui.small_button("✕").on_hover_text(t!("tree.picks.drop_tip")).clicked() {
+                        *dropped = vec![f.id];
+                    }
+                    crate::ui::svg_icons::row_icon(ui, crate::ui::svg_icons::for_feature(f.kind), 16.0, 1.0);
+                    let name = ui.selectable_label(marked.contains(&f.id), feature_label(f));
+                    if name.clicked() {
+                        *feat_select = Some(f.id);
+                    }
+                    name.context_menu(|ui| {
+                        // On a marked row: for all marked picks.
+                        let ids = if marked.contains(&f.id) { picks.iter().map(|p| p.id).filter(|id| marked.contains(id)).collect() } else { vec![f.id] };
+                        if ui.add(menu_entry(ui.ctx(), None, t!("tree.picks.take_menu"))).on_hover_text(t!("tree.picks.take_tip")).clicked() {
+                            *taken = ids;
+                            ui.close_menu();
+                        } else if ui.add(menu_entry(ui.ctx(), Some("delete"), t!("tree.picks.drop_menu"))).on_hover_text(t!("tree.picks.drop_tip")).clicked() {
+                            *dropped = ids;
+                            ui.close_menu();
+                        }
+                    });
+                });
+                if reveal == Some(f.id) {
+                    let r = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), row.response.rect.y_range());
+                    ui.scroll_to_rect(r, None);
+                }
+            }
+        });
+    ui.separator();
+}
+
 fn show_feature_children(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -1709,7 +1791,7 @@ fn show_feature_children(
         .cam_engine
         .features
         .iter()
-        .filter(|f| f.body_id == body_id)
+        .filter(|f| f.body_id == body_id && !f.picked)
         .cloned()
         .collect();
     if features.is_empty() {
@@ -1743,7 +1825,7 @@ fn show_orphan_features(
         .cam_engine
         .features
         .iter()
-        .filter(|f| !bodies.contains(&f.body_id))
+        .filter(|f| !bodies.contains(&f.body_id) && !f.picked)
         .cloned()
         .collect();
     if orphans.is_empty() {
@@ -1808,7 +1890,7 @@ fn show_node(
                 .cam_engine
                 .features
                 .iter()
-                .filter(|f| f.body_id == bid)
+                .filter(|f| f.body_id == bid && !f.picked)
                 .count()
         })
         .unwrap_or(0);

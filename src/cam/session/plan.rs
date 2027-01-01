@@ -88,7 +88,7 @@ impl CamSession {
             .count();
 
         Ok(GuiPlanReport {
-            features: engine.features.iter().filter(|f| f.enabled).count(),
+            features: engine.features.iter().filter(|f| f.enabled && !f.picked).count(),
             setups: engine.setups.len(),
             operations: ops_total,
             operations_feasible: ops_feasible,

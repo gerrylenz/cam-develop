@@ -564,6 +564,7 @@ impl AppState {
         let w = hc.world;
         let made = self.cam_engine.add_chain_feature(&key, |id| {
             let mut f = contour_from_chain(body, lines, &hc.chain, hc.up_local, id)?;
+            f.picked = true;
             // Body-local → world (the workpiece may stand moved on the table).
             f.position = w.transform_point3(f.position);
             f.orientation = w.transform_vector3(f.orientation).normalize_or_zero();
@@ -646,6 +647,7 @@ impl AppState {
         let w = hc.world;
         let made = self.cam_engine.add_chain_feature(&key, |id| {
             let mut f = chamfer_from_chain(body, lines, &chain, hc.up_local, id)?;
+            f.picked = true;
             f.position = w.transform_point3(f.position);
             f.orientation = w.transform_vector3(f.orientation).normalize_or_zero();
             for p in &mut f.boundary_polyline {
@@ -670,6 +672,10 @@ impl AppState {
         if let Some(old) = replaced {
             if self.cam_engine.marked_features().contains(&old) {
                 self.cam_engine.toggle_feature_mark(old);
+            }
+            // Part of the joined run now.
+            if old != id && self.cam_engine.feature(old).is_some_and(|f| f.picked) {
+                self.cam_engine.remove_features(&[old]);
             }
         }
         if additive {

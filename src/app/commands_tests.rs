@@ -1922,7 +1922,8 @@ fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
     let outer = at(plate_top, &|l| l.points.iter().all(|p| (p.x - bb.max.x).abs() < 1e-3));
     pick(&mut s, outer, false);
     let plate = s.cam_engine.feature(s.cam_engine.marked_features()[0]).unwrap().clone();
-    assert!(plate.name.starts_with("Kontur (Auswahl)"), "{}", plate.name);
+    assert!(plate.name.starts_with("Kontur 80×50"), "{}", plate.name);
+    assert!(plate.picked, "only clicked: no feature yet");
     assert!((plate.dimensions.primary - 80.0).abs() < 0.1 && (plate.dimensions.secondary - 50.0).abs() < 0.1);
     assert!((plate.dimensions.depth - (plate_top - bb.min.z)).abs() < 0.05, "plate depth {}", plate.dimensions.depth);
     // The same chain again is the same feature.
@@ -1951,10 +1952,88 @@ fn chain_selection_makes_a_contour_the_kontur_tile_plans() {
             .find(|o| o.feature_id == f.id && o.kind == K::ContourMilling)
             .unwrap_or_else(|| panic!("no contour op for {}", f.name));
         assert!(op.toolpath_id.is_some(), "{}: {:?}", f.name, op.strategy_notes);
+        assert!(!s.cam_engine.feature(f.id).unwrap().picked, "{}: a feature with its operation", f.name);
     }
+    // … and stays one without it.
+    let ids: Vec<_> = s.cam_engine.operations.iter().filter(|o| o.feature_id == boss.id).map(|o| o.id).collect();
+    ids.iter().for_each(|id| assert!(s.cam_engine.remove_operation(*id)));
+    assert!(s.cam_engine.feature(boss.id).is_some_and(|f| !f.picked));
     // Re-recognition keeps the chosen contours.
     assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
     assert!(s.cam_engine.features.iter().any(|f| f.stable_key == plate.stable_key));
+}
+
+/// 2027-01-01: a chain clicked in the view is no feature before the user says
+/// so: it stands under „Auswahl“ in the browser, the auto plan leaves it out,
+/// a button (or its first operation) takes it over, another drops it.
+#[test]
+fn a_clicked_chain_waits_to_be_taken_over() {
+    use crate::viewport::viewport::HoverChain;
+    let mut s = headless_state();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/Sample Plate.step");
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&p, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    let obj = s.scene.objects.iter().find(|o| o.cad_body_id.is_some() && o.mesh_id.is_some()).unwrap().clone();
+    let mesh = obj.mesh_id.unwrap();
+    let lines = s.scene.edge_lines.get(&mesh).unwrap().clone();
+    let bb = s.document.as_ref().unwrap().bounding_box.unwrap();
+    let circle = lines.iter().position(|l| l.points.len() > 8 && l.points.iter().all(|p| (p.z - bb.max.z).abs() < 1e-3)).unwrap();
+    let pick = |s: &mut AppState| {
+        let chain = crate::cam::feature_recognition::edge_chain::chain_from_edge(&lines, circle, glam::DVec3::Z).expect("chain");
+        let world = s.scene.world_matrix(obj.id).unwrap_or(glam::DMat4::IDENTITY);
+        s.apply_chain_pick(&HoverChain { body_id: obj.cad_body_id.unwrap(), mesh_id: mesh, world, up_local: glam::DVec3::Z, chain, edge_run: false, round_wall: false }, false);
+        s.cam_engine.marked_features()[0]
+    };
+    // A click on the button called `text` in the browser.
+    let click = |s: &mut AppState, text: &str| {
+        let ctx = egui::Context::default();
+        let frame = |s: &mut AppState, time: f64, events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0)));
+            ctx.run(egui::RawInput { events, screen_rect, time: Some(time), ..Default::default() }, |ctx| {
+                let card = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(600.0, 800.0));
+                crate::ui::model_tree::show(ctx, s, card, 800.0, card)
+            })
+        };
+        s.browser_tab = crate::app::state::BrowserTab::Modell;
+        let mut at = None;
+        for k in 0..4 {
+            let out = frame(s, 0.1 * k as f64, Vec::new());
+            at = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.pos + 0.5 * t.galley.size()),
+                _ => None,
+            });
+        }
+        let pos = at.unwrap_or_else(|| panic!("no „{text}“ in the browser"));
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(s, 1.0, vec![egui::Event::PointerMoved(pos)]);
+        frame(s, 1.1, vec![button(true)]);
+        frame(s, 1.2, vec![button(false)]);
+    };
+    let known = s.cam_engine.features.len();
+    let id = pick(&mut s);
+    assert_eq!((s.cam_engine.features.len(), s.cam_engine.loose_picks().count()), (known + 1, 1));
+    // Not planned, and said so; kept by undo steps, project and recognition.
+    assert_eq!(run(&mut s, "plan.auto").0, Dispatch::Ran);
+    assert!(s.cam_engine.operations.iter().all(|o| o.feature_id != id) && !s.cam_engine.operations.is_empty());
+    assert!(s.cam_engine.feature(id).unwrap().picked);
+    let json = serde_json::to_string(&s.cam_engine.snapshot()).unwrap();
+    let back: crate::cam::engine::CamEngineSnapshot = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.features.iter().filter(|f| f.picked).count(), 1);
+    // Dropped, and picked again; taken over, undone.
+    click(&mut s, "✕");
+    assert!(s.cam_engine.feature(id).is_none());
+    let id = pick(&mut s);
+    click(&mut s, "Übernehmen");
+    assert!(s.cam_engine.feature(id).is_some_and(|f| !f.picked), "{}", s.status);
+    assert_eq!(run(&mut s, "edit.undo").0, Dispatch::Ran);
+    assert!(s.cam_engine.feature(id).is_some_and(|f| f.picked));
+    // Its tile makes it a feature.
+    s.cam_engine.select_feature_only(id);
+    commands::add_strategy_op(&mut s, crate::cam::operations::OperationKind::ContourMilling);
+    assert!(s.cam_engine.operations.iter().any(|o| o.feature_id == id), "{}", s.status);
+    assert!(s.cam_engine.feature(id).is_some_and(|f| !f.picked));
 }
 
 /// The upper and the lower rim of the same walls are one contour, whichever
@@ -2050,7 +2129,7 @@ fn a_chain_round_a_window_is_cut_inside() {
     s.apply_chain_pick(&hc, false);
     let f = s.cam_engine.feature(s.cam_engine.marked_features()[0]).unwrap().clone();
     assert!(f.inner_contour && !f.is_outer_part_contour(), "{}", f.name);
-    assert!(f.name.starts_with("Innenkontur (Auswahl) 20×10"), "{}", f.name);
+    assert!(f.name.starts_with("Innenkontur 20×10"), "{}", f.name);
     assert!((f.dimensions.depth - 1.0).abs() < 0.05, "depth {}", f.dimensions.depth);
     // Saved as an outer contour before: picked again, it is the opening.
     s.cam_engine.features.iter_mut().find(|g| g.id == f.id).unwrap().inner_contour = false;

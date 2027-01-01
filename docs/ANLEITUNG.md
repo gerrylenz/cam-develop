@@ -1165,6 +1165,17 @@ Maustaste an und wähle **Feature löschen**. Seine Operationen und deren Bahnen
 gehen mit, das Modell bleibt gleich. Sind mehrere Features markiert (Strg oder
 Shift beim Klick), gilt es für alle markierten. Strg+Z holt alles zurück.
 
+**Kanten anklicken:** Mit einem Klick auf eine Kante in der Ansicht wählst du
+den ganzen Kantenzug. Gehört er noch zu keinem Feature, steht er zuerst im
+Browser oben unter **Auswahl**. Dort entscheidest du:
+
+- **Übernehmen** macht daraus ein Feature. Der Auto-Plan plant es dann mit.
+- **✕** verwirft ihn. Strg+Z holt ihn zurück.
+- Gibst du ihm gleich eine Bearbeitung, zum Beispiel mit der Kachel **Kontur**,
+  kommt er von selbst zu den Features.
+
+Was unter **Auswahl** steht, lässt der Auto-Plan aus.
+
 **Mehrere Körper in der Datei:** Das Programm weiß dann nicht, was das Teil
 und was zum Beispiel der Schraubstock ist. Jeder Körper steht im Bauteilbaum
 mit „⚠ Ohne Rolle“. Rechtsklick auf den Körper und die Rolle wählen (auf der

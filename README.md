@@ -907,7 +907,7 @@ drive. Another location only on purpose with `CARGO_TARGET_DIR`.
 | middle-drag | pan |
 | mouse wheel | zoom towards the mouse pointer |
 | click | select face/feature; Ctrl or Shift extends the selection |
-| click on an edge | select an edge chain (with Alt single edges, for chamfers) |
+| click on an edge | select an edge chain (with Alt single edges, for chamfers); it waits under "Selection" in the browser until you take it over or plan an operation for it |
 | click on an engraving laid on | mark it; it gets a frame with handles |
 | left-drag on the engraving | move it, round a tube as well |
 | left-drag on a handle | change its size: in proportion at the corners, one way only at the sides |

@@ -268,6 +268,12 @@ pub struct CamFeature {
     /// inside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inner_contour: bool,
+    /// Only clicked in the view (an edge chain): it stands in the browser's
+    /// „Auswahl“ until the user takes it over or an operation is made for it
+    /// ([`crate::cam::CamEngine::take_over_picks`]). The auto plan leaves it
+    /// out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
     /// A drawing or text laid on: how it was, to be changed in its window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn: Option<crate::cam::engrave_template::Drawn>,
@@ -411,6 +417,7 @@ impl CamFeature {
         let extent = area.sqrt();
         Self {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -469,6 +476,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -527,6 +535,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -587,6 +596,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -676,6 +686,7 @@ impl CamFeature {
     ) -> Self {
         Self {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
@@ -734,6 +745,7 @@ impl CamFeature {
         let _ = closed;
         Self {
             inner_contour: false,
+            picked: false,
             drawn: None,
             step_thread: None,
             round_bottom_radius: None,
