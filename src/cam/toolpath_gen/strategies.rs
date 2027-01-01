@@ -6672,10 +6672,13 @@ pub(crate) fn center_pass(
         )));
     }
     let clear = clearance(job);
-    let spot = cd::spot_depth(job.depth, job.tool.diameter, job.tool.tip_angle_deg, cd::bore_of(job.feature.primary, &job.feature.hole_steps));
+    let spot = cd::depth_with(job.depth, &job.tool, job.feature.primary, job.feature.depth, &job.feature.hole_steps);
+    // What it meets: a pilot drill's cone is no wider than the bore.
+    let bore = cd::bore_of(job.feature.primary, &job.feature.hole_steps);
+    let wide = if job.tool.centre.is_some() && bore > 1e-6 { bore.min(job.tool.diameter) } else { job.tool.diameter };
     let total = cut_depth(job).max(spot);
     let z0 = rest
-        .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], (job.tool.diameter * 0.5).max(0.05)))
+        .and_then(|hf| rest_top_under(b, hf, &[(0.0, 0.0)], (wide * 0.5).max(0.05)))
         .map(|t| t.min(clear - 0.5).max(-total))
         .unwrap_or(0.0);
     let r = z0 + 0.5;

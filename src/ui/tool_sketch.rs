@@ -73,6 +73,10 @@ impl ToolSketch {
     /// The picture drawn for this tool: that of its kind; an engraving point
     /// with its own angle and tip, on which its shape hangs.
     pub fn picture(&self) -> Self {
+        if self.kind == ToolKind::CenterDrill && self.pilot_len <= 0.0 {
+            // Spotting drill: pointed up to its Ø.
+            return ToolSketch { kind: self.kind, tip_deg: 90.0, flute_len: 16.0, ..Self::template(ToolKind::Drill) };
+        }
         if !self.engraving {
             return Self::template(self.kind.normalize(self.corner));
         }

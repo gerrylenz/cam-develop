@@ -425,6 +425,20 @@ impl TurnedBody {
         ])
     }
 
+    /// The body of `point_in_cone` in convex parts: a centre drill's pilot and
+    /// its cone each for itself (between them it is no convex body).
+    pub fn cones(radius: f64, pad: f64, cone: crate::cam::heightfield::ConeShape, flute_len: f64) -> Vec<Self> {
+        let Some(p) = cone.pilot.filter(|p| p.length < flute_len) else {
+            return vec![Self::cone(radius, pad, cone, flute_len)];
+        };
+        let at = |h: f64| (h, cone.radius_at(h, radius) + pad);
+        let top = cone.height_at(radius).min(flute_len);
+        vec![
+            Self::from_profile(&[at(0.0), at(p.point_height().min(p.length)), at(p.length)]),
+            Self::from_profile(&[at(p.length), at(top), at(flute_len)]),
+        ]
+    }
+
     /// The body of `point_in_torus`, its corner as chords inside the quarter
     /// circle (at most 0.5 % of the corner radius short of it).
     pub fn torus(radius: f64, pad: f64, torus: crate::cam::heightfield::TorusShape, flute_len: f64) -> Self {
@@ -774,8 +788,16 @@ mod tests {
             let axis = axis.normalize();
             // 90° (a slant of 45° runs along its flank), 30° and 150° points.
             for tan_half in [1.0, 0.268, 3.732] {
-                let cone = ConeShape { tan_half, tip_r: 0.05 };
+                let cone = ConeShape { pilot: None, tan_half, tip_r: 0.05 };
                 check(&TurnedBody::cone(r, 0.0, cone, flute), tip, axis, 1e-6, |p| point_in_cone(p, tip, axis, r, 0.0, cone, flute));
+            }
+            // A centre drill: pilot and cone, each convex.
+            let pilot = crate::cam::tool::CentreForm { diameter: 2.0, length: 2.6 };
+            let cone = ConeShape { pilot: Some(pilot), tan_half: 30f64.to_radians().tan(), tip_r: 0.0 };
+            let parts = TurnedBody::cones(r, 0.0, cone, flute);
+            assert_eq!(parts.len(), 2);
+            for (k, part) in parts.iter().enumerate() {
+                check(part, tip, axis, 1e-6, |p| point_in_cone(p, tip, axis, r, 0.0, cone, flute) && ((p - tip).dot(axis) <= 2.6) == (k == 0));
             }
             check(&TurnedBody::torus(r, 0.0, torus, flute), tip, axis, 0.03, |p| point_in_torus(p, tip, axis, r, 0.0, torus, flute));
         }

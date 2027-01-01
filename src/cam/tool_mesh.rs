@@ -234,6 +234,10 @@ pub fn cutter_profile(tool: &CuttingToolSpec) -> Vec<(f64, f64)> {
             }
         }
         ToolKind::Drill => cone(&mut p, angle.unwrap_or(118.0), 0.0),
+        ToolKind::CenterDrill if tool.centre.is_some() => {
+            let c = tool.centre.unwrap_or(crate::cam::tool::CentreForm { diameter: tool.diameter, length: h });
+            p.extend([(0.5 * c.diameter, c.point_height()), (0.5 * c.diameter, c.length), (r, c.height_at(tool.diameter))]);
+        }
         ToolKind::CenterDrill => cone(&mut p, angle.unwrap_or(90.0), 0.0),
         ToolKind::ChamferMill => cone(&mut p, angle.unwrap_or(90.0), tool.tip_diameter * 0.5),
         // Taper mill: its angle is per side; tip = tip Ø / 2 or the corner.

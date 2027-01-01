@@ -132,7 +132,14 @@ impl RevolvedBody for crate::cam::heightfield::ConeShape {
         self.height_at(d)
     }
     fn radius_at(&self, h: f64) -> f64 {
-        self.tip_r + h.max(0.0) * self.tan_half
+        crate::cam::heightfield::ConeShape::radius_at(self, h, f64::INFINITY)
+    }
+    /// A centre drill: the pilot and its long cone in finer slices.
+    fn slices(&self, t_full: f64) -> Vec<(f64, f64, f64)> {
+        let most = if self.pilot.is_some() { 120 } else { 40 };
+        let n = ((t_full / 0.1).ceil() as usize).clamp(1, most);
+        let step = t_full / n as f64;
+        (0..n).map(|k| (k as f64 * step, (k + 1) as f64 * step, self.radius_at((k + 1) as f64 * step, f64::INFINITY))).collect()
     }
 }
 

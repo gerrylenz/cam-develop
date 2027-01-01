@@ -71,7 +71,7 @@ fn tool_ok(tool: &CuttingToolSpec) -> Result<(f64, RemovalProfile), ThreeDFinish
         RemovalProfile::Unsupported => Err(ThreeDFinishingError::UnsupportedTool(
             t!("finish3d.generate.no_silent_fallback").into(),
         )),
-        RemovalProfile::Cone { .. } => Err(ThreeDFinishingError::UnsupportedTool(
+        RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } => Err(ThreeDFinishingError::UnsupportedTool(
             t!("finish3d.generate.chamfer_tool").into(),
         )),
         // Bull nose: tips from its corner (`cutter_tip_from_contact`).

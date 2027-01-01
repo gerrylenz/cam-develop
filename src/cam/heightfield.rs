@@ -58,6 +58,9 @@ pub enum RemovalProfile {
     /// half angle `half_angle_mdeg` (milli-degrees) up to the tool radius,
     /// cylinder above. Integers keep the profile `Eq` / `Copy`.
     Cone { half_angle_mdeg: u32, tip_radius_um: u32 },
+    /// Centre drill: a pilot with a drill point, then its 60° cone up to the
+    /// tool radius ([`crate::cam::tool::CentreForm`]).
+    Centre { pilot_d_um: u32, pilot_len_um: u32 },
 }
 
 /// Cone of a chamfer mill: tool radius at height `h` above the tip.
@@ -67,17 +70,28 @@ pub struct ConeShape {
     pub tan_half: f64,
     /// Radius of the flat tip [mm].
     pub tip_r: f64,
+    /// Centre drill: the pilot below the cone.
+    pub pilot: Option<crate::cam::tool::CentreForm>,
 }
 
 impl ConeShape {
     /// Radius of the cone at height `h` ≥ 0 above the tip, capped at `radius`.
     pub fn radius_at(&self, h: f64, radius: f64) -> f64 {
-        (self.tip_r + h.max(0.0) * self.tan_half).min(radius)
+        let h = h.max(0.0);
+        let r = match &self.pilot {
+            None => self.tip_r + h * self.tan_half,
+            Some(p) if h < p.point_height() => 0.5 * p.diameter * h / p.point_height(),
+            Some(p) => 0.5 * p.diameter + (h - p.length).max(0.0) * self.tan_half,
+        };
+        r.min(radius)
     }
 
     /// Height above the tip where the cone reaches `d` (d ≤ tip radius → 0).
     pub fn height_at(&self, d: f64) -> f64 {
-        (d - self.tip_r).max(0.0) / self.tan_half.max(1e-9)
+        match &self.pilot {
+            None => (d - self.tip_r).max(0.0) / self.tan_half.max(1e-9),
+            Some(p) => p.height_at(2.0 * d),
+        }
     }
 }
 
@@ -150,6 +164,10 @@ impl RemovalProfile {
         // 90° when the table has no angle) — a disk of the full Ø at the tip
         // cut a flat floor and opened every through hole drilled only to its
         // bottom face.
+        if let Some(c) = tool.centre {
+            let um = |v: f64| (v.max(0.0) * 1000.0).round() as u32;
+            return Self::Centre { pilot_d_um: um(c.diameter), pilot_len_um: um(c.length) };
+        }
         if tool.kind.is_drill() {
             let default = if tool.kind == ToolKind::CenterDrill { 90.0 } else { 118.0 };
             let theta = tool.tip_angle_deg.filter(|t| *t > 1.0 && *t < 179.0).unwrap_or(default);
@@ -185,7 +203,12 @@ impl RemovalProfile {
             Self::Cone { half_angle_mdeg, tip_radius_um } => Some(ConeShape {
                 tan_half: (half_angle_mdeg as f64 / 1000.0).to_radians().tan(),
                 tip_r: tip_radius_um as f64 / 1000.0,
+                pilot: None,
             }),
+            Self::Centre { pilot_d_um, pilot_len_um } => {
+                let c = crate::cam::tool::CentreForm { diameter: pilot_d_um as f64 / 1000.0, length: pilot_len_um as f64 / 1000.0 };
+                Some(ConeShape { tan_half: (0.5 * crate::cam::tool::CentreForm::CONE_DEG).to_radians().tan(), tip_r: 0.0, pilot: Some(c) })
+            }
             _ => None,
         }
     }
@@ -194,7 +217,7 @@ impl RemovalProfile {
     /// radius `radius`).
     pub fn radius_at(self, h: f64, radius: f64) -> f64 {
         match self {
-            Self::Cone { .. } => self.cone_shape().map_or(radius, |c| c.radius_at(h, radius)),
+            Self::Cone { .. } | Self::Centre { .. } => self.cone_shape().map_or(radius, |c| c.radius_at(h, radius)),
             Self::BallNose => TorusShape { corner_r: radius }.radius_at(h, radius),
             Self::Torus { corner_radius_um } => TorusShape { corner_r: corner_radius_um as f64 / 1000.0 }.radius_at(h, radius),
             Self::FlatEnd | Self::Unsupported => radius,
@@ -279,7 +302,7 @@ impl Cells {
                 let r2 = r * r;
                 self.lower(heights, first, at, r, r2 + 1e-12, |d2| clamped(tip_z + r - (r2 - d2).max(0.0).sqrt()));
             }
-            RemovalProfile::Cone { .. } => {
+            RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } => {
                 if let Some(c) = profile.cone_shape() {
                     self.lower(heights, first, at, r, r * r + 1e-12, |d2| clamped(tip_z + c.height_at(d2.sqrt())));
                 }
@@ -2503,6 +2526,45 @@ mod cone_tests {
     use super::*;
     use crate::cam::toolpath::ToolpathPoint;
     use crate::scene::object_id::ToolpathId;
+
+    /// 2027-01-01: a centre drill of the table cuts with its pilot, its 60°
+    /// cone and its body, in the height field and in the volume alike; a
+    /// spotting drill stays pointed.
+    #[test]
+    fn a_centre_drill_cuts_with_pilot_and_cone() {
+        use crate::cam::tool_library::{CutValues, ToolLibrary};
+        let mut lib = ToolLibrary::default().tools.into_iter().find(|t| t.kind == ToolKind::CenterDrill).unwrap();
+        lib.diameter = 3.15;
+        let tool = lib.to_cutting_spec(&CutValues::default());
+        let c = tool.centre.unwrap();
+        assert_eq!((tool.diameter, tool.nominal_diameter(), c.length), (8.0, 3.15, 3.9));
+        assert!(tool.flute_length >= c.height_at(8.0));
+        let profile = RemovalProfile::from_tool(&tool);
+        let stock = StockBox::from_aabb(Aabb { min: dvec3(0.0, 0.0, 0.0), max: dvec3(20.0, 20.0, 10.0) }, 0.0);
+        let path = Toolpath::new(
+            ToolpathId(1),
+            "c",
+            vec![ToolpathPoint::xyz(dvec3(10.0, 10.0, 11.0), MotionType::Feed), ToolpathPoint::xyz(dvec3(10.0, 10.0, 4.0), MotionType::Feed)],
+        );
+        // 6 mm deep: pilot to 2.1 under the top, the cone from there.
+        let top_r = 1.575 + 2.1 * 30f64.to_radians().tan();
+        let mut hf = HeightField::from_stock(&stock, 400);
+        hf.apply_toolpath_append_with_profile(&path, 1.0, 4.0, 0.05, profile);
+        let z = |d: f64| hf.sample_z(10.0 + d, 10.0).unwrap();
+        assert!((z(1.2) - 4.72).abs() < 0.1, "the point: {}", z(1.2));
+        assert!((z(2.0) - (7.9 + 0.425 * 3f64.sqrt())).abs() < 0.15, "the cone: {}", z(2.0));
+        assert!((z(top_r + 0.1) - 10.0).abs() < 1e-9, "beside it: {}", z(top_r + 0.1));
+        let mut vol = crate::cam::rest_volume3d::RestVolume3D::from_stock(&stock, 0.2);
+        vol.apply_toolpath_append(&path, 1.0, 4.0, DVec3::Z, profile, tool.flute_length);
+        for (d, h, there) in [(1.2, 5.5, false), (2.0, 7.5, true), (2.0, 9.5, false), (3.2, 9.5, true), (0.0, 3.7, true)] {
+            assert_eq!(vol.contains_world(dvec3(10.0 + d, 10.0, h)), there, "{d} beside the axis at {h}");
+        }
+        // Without a pilot, or with a shank as thin as itself: pointed.
+        lib.no_pilot = true;
+        assert_eq!(RemovalProfile::from_tool(&lib.to_cutting_spec(&CutValues::default())), RemovalProfile::cone(45.0, 0.0));
+        (lib.no_pilot, lib.shank_diameter) = (false, 3.15);
+        assert!(lib.to_cutting_spec(&CutValues::default()).centre.is_none());
+    }
 
     /// A 90° chamfer mill (pointed) along the +X edge of a block, axis 0.5
     /// beside it, tip 1.0 below the top: a 45° chamfer of 0.5 mm. 0.25 inside

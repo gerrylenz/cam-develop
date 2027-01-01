@@ -912,6 +912,12 @@ pub struct LibraryTool {
     /// Fixed spindle speed of this tool [1/min]; 0 = from vc.
     #[serde(default)]
     pub spindle_rpm: f64,
+    /// Centre drill: length of the pilot [mm]; 0 = the usual one of its size.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pilot_length: f64,
+    /// Centre drill without a pilot (spotting drill): pointed up to its Ø.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_pilot: bool,
     /// Chamfer mill that is an engraving point: listed in a section of its
     /// own, cuts like every other cone. Not said: one with a single flute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -928,6 +934,9 @@ pub struct LibraryTool {
     pub work: Option<ToolWork>,
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -1108,13 +1117,30 @@ impl LibraryTool {
         Ok(())
     }
 
+    /// Shape of a centre drill with its body Ø. `None`: another tool, or a
+    /// spotting drill (said so, or its shank is no thicker than its Ø).
+    pub fn centre_form(&self) -> Option<(crate::cam::tool::CentreForm, f64)> {
+        let thin = self.shank_diameter > 0.0 && self.shank_diameter < 1.2 * self.diameter;
+        if self.kind != ToolKind::CenterDrill || self.no_pilot || thin {
+            return None;
+        }
+        let (length, body) = crate::cam::tool::CentreForm::usual(self.diameter);
+        let length = if self.pilot_length > 0.0 { self.pilot_length } else { length };
+        let body = if self.shank_diameter > 0.0 { self.shank_diameter } else { body };
+        let c = crate::cam::tool::CentreForm { diameter: self.diameter, length };
+        Some((crate::cam::tool::CentreForm { length: length.max(c.point_height()), ..c }, body))
+    }
+
     pub fn to_cutting_spec(&self, cuts: &CutValues) -> CuttingToolSpec {
         let kind = self.kind.normalize(self.corner_radius);
+        let centre = self.centre_form();
         let flute = if self.flute_length > 0.05 {
             self.flute_length
         } else {
             self.diameter * 3.0
         };
+        // Cuts at least to the end of its cone.
+        let flute = centre.map_or(flute, |(c, body)| flute.max(c.height_at(body)));
         let overall = if self.overall_length > flute {
             self.overall_length
         } else {
@@ -1123,7 +1149,7 @@ impl LibraryTool {
         CuttingToolSpec {
             id: ToolId(self.number as u64),
             name: self.name.clone(),
-            diameter: self.diameter,
+            diameter: centre.map_or(self.diameter, |c| c.1),
             flute_length: flute,
             overall_length: overall,
             pocket: Some(self.number),
@@ -1136,7 +1162,9 @@ impl LibraryTool {
                 self.corner_radius.clamp(0.0, self.diameter * 0.5)
             },
             flutes: self.flutes.max(1),
-            tip_angle_deg: if kind.is_drill() {
+            tip_angle_deg: if centre.is_some() {
+                Some(crate::cam::tool::CentreForm::POINT_DEG)
+            } else if kind.is_drill() {
                 Some(if self.tip_angle_deg > 1.0 {
                     self.tip_angle_deg
                 } else if matches!(kind, ToolKind::CenterDrill) {
@@ -1162,9 +1190,11 @@ impl LibraryTool {
             stepover: Some(cuts.stepover),
             plunge: Some(cuts.plunge),
             assembly_cad: None,
-            reach_length: if self.shoulder_length > flute { self.shoulder_length } else { 0.0 },
+            reach_length: if centre.is_none() && self.shoulder_length > flute { self.shoulder_length } else { 0.0 },
             // No neck Ø given: the neck is as thick as the shank.
-            neck_diameter: if self.shoulder_diameter > 0.0 {
+            neck_diameter: if centre.is_some() {
+                None
+            } else if self.shoulder_diameter > 0.0 {
                 Some(self.shoulder_diameter)
             } else if self.shoulder_length > flute && self.shank_diameter > 0.0 {
                 Some(self.shank_diameter)
@@ -1177,6 +1207,7 @@ impl LibraryTool {
             tool_material: crate::cam::tool::ToolMaterial::parse(&self.tool_material),
             thread_pitch: if matches!(kind, ToolKind::ThreadMill | ToolKind::Tap) { self.thread_pitch.max(0.0) } else { 0.0 },
             thread_rows: if kind == ToolKind::ThreadMill { self.thread_rows.max(1) } else { 1 },
+            centre: centre.map(|c| c.0),
         }
     }
 }
@@ -1357,7 +1388,7 @@ impl ToolLibrary {
     fn auto_values(&self, tool: &LibraryTool) -> (f64, f64) {
         (
             Self::body_end(tool) + crate::cam::tool::ToolMount::STICKOUT_ALLOWANCE_MM,
-            tool.diameter,
+            tool.centre_form().map_or(tool.diameter, |c| c.1),
         )
     }
 
@@ -2046,6 +2077,8 @@ fn migrate_library_json(value: Value) -> ToolLibrary {
                 stickout: 0.0,
                 shank_diameter: 0.0,
                 spindle_rpm: 0.0,
+                pilot_length: 0.0,
+                no_pilot: false,
                 engraving: None,
                 own: false,
                 available: true,
@@ -2268,6 +2301,8 @@ fn fusion_tool_from_json(item: &Value) -> Option<LibraryTool> {
         stickout: 0.0,
         shank_diameter,
         spindle_rpm: 0.0,
+        pilot_length: 0.0,
+        no_pilot: false,
         engraving: None,
         own: false,
         available: true,
@@ -2404,7 +2439,9 @@ fn drill_cuts(
     let industrial = Material::parse(&mat.id).is_some_and(|m| m.data().drill_industrial);
     let hobby = if industrial && machine.class() == MachineClass::Hobby { crate::cam::work_material::HOBBY_DRILL_SHARE } else { 1.0 };
     let vc = mat.vc_drill * hobby * if center { 0.85 } else { 1.0 };
-    let mut rpm = rpm_from_vc(vc, d);
+    // A centre drill's speed by the widest it cuts, its feed by the pilot.
+    let wide = tool.centre_form().map_or(d, |c| c.1.clamp(0.8, 40.0));
+    let mut rpm = rpm_from_vc(vc, wide);
     rpm = fixed_rpm(tool).unwrap_or(rpm);
     rpm = machine.clamp_rpm(rpm);
     let f_rev = (mat.f_rev * (d / 6.0).powf(0.2).clamp(0.6, 1.3)).clamp(0.01, 0.35);
@@ -2501,6 +2538,8 @@ fn mill_tool(number: u32, diameter: f64) -> LibraryTool {
         stickout: 0.0,
         shank_diameter: 0.0,
         spindle_rpm: 0.0,
+        pilot_length: 0.0,
+        no_pilot: false,
         engraving: None,
         own: false,
         available: true,
@@ -2555,6 +2594,8 @@ fn drill_tool(number: u32, name: &str, diameter: f64, kind: ToolKind) -> Library
         stickout: 0.0,
         shank_diameter: 0.0,
         spindle_rpm: 0.0,
+        pilot_length: 0.0,
+        no_pilot: false,
         engraving: None,
         own: false,
         available: true,

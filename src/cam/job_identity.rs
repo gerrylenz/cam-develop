@@ -192,6 +192,11 @@ pub fn hash_cutting_tool_digest(tool: &CuttingToolSpec) -> Result<IdentityDigest
         }
         None => h.tag_u8(0),
     }
+    if let Some(c) = tool.centre {
+        h.tag_u8(2);
+        h.f64(c.diameter)?;
+        h.f64(c.length)?;
+    }
     // Explicit collision envelope (detects holder radius even when lengths match).
     let profile = ToolAssemblyProfile::from_tool(tool);
     hash_tool_assembly(&mut h, &profile)?;

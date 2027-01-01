@@ -785,7 +785,7 @@ fn remaining_stock_vs_profile(
                 crate::cam::heightfield::RemovalProfile::BallNose => {
                     tip_f.z + r - (r2 - d2).max(0.0).sqrt()
                 }
-                crate::cam::heightfield::RemovalProfile::Cone { .. } => {
+                crate::cam::heightfield::RemovalProfile::Cone { .. } | crate::cam::heightfield::RemovalProfile::Centre { .. } => {
                     tip_f.z + profile.cone_shape().map_or(0.0, |c| c.height_at(d2.sqrt()))
                 }
                 crate::cam::heightfield::RemovalProfile::Torus { .. } => {

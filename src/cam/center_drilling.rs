@@ -4,7 +4,8 @@
 //! The centre drill goes in at feed until its cone is as wide as the hole
 //! (the narrowest step of a stepped hole: the bore the drill makes), at most
 //! as wide as the centre drill itself; a depth set on the operation is taken
-//! instead. Planned as an operation of its own, or for every hole drilled
+//! instead. A centre drill with a pilot (2027-01-01) goes as deep as its cone
+//! needs, its tip never below the hole's depth. Planned as an operation of its own, or for every hole drilled
 //! with a drill at once before the drilling (Setup → Machine: „Centre drill
 //! before drilling“); holes milled on a helix get none.
 
@@ -33,9 +34,23 @@ pub fn spot_depth(set: f64, tool_d: f64, tip: Option<f64>, bore: f64) -> f64 {
     (cone * 0.5 / half.tan()).max(0.05)
 }
 
-/// [`spot_depth`] of `op` with `tool` in `feature`.
+/// How deep `tool` goes in a hole of these steps: `set` when given, else
+/// until its cone is as wide as the bore. A pilot stays within the hole's
+/// depth `hole`; a hole no wider than the pilot is only marked by its point.
+pub fn depth_with(set: f64, tool: &CuttingToolSpec, primary: f64, hole: f64, steps: &[crate::cam::feature::HoleStep]) -> f64 {
+    let bore = bore_of(primary, steps);
+    let Some(c) = tool.centre.filter(|_| set <= 1e-6) else {
+        return spot_depth(set, tool.diameter, tool.tip_angle_deg, bore);
+    };
+    let wide = if bore > 1e-6 { bore.min(tool.diameter) } else { c.diameter };
+    let floor = steps.iter().map(|s| s.depth.abs()).fold(hole.max(0.0), f64::max);
+    let depth = c.height_at(wide);
+    (if floor > 1e-6 { depth.min(floor) } else { depth.min(c.length) }).max(0.05)
+}
+
+/// [`depth_with`] of `op` with `tool` in `feature`.
 pub fn depth_of(op: &CamOperation, feature: &CamFeature, tool: &CuttingToolSpec) -> f64 {
-    spot_depth(op.depth, tool.diameter, tool.tip_angle_deg, bore_of(feature.dimensions.primary, &feature.hole_steps))
+    depth_with(op.depth, tool, feature.dimensions.primary, feature.dimensions.depth, &feature.hole_steps)
 }
 
 /// Why `tool` cannot spot `feature`, if it cannot.
@@ -64,6 +79,28 @@ pub fn pick(tools: &[CuttingToolSpec], bore: f64) -> Option<&CuttingToolSpec> {
 mod tests {
     use super::*;
     use crate::cam::feature::HoleStep;
+
+    /// 2027-01-01: Ø3.15 on Ø8: the pilot, then the 60° cone to the bore's Ø;
+    /// never below the hole, a small hole only marked.
+    #[test]
+    fn a_pilot_goes_before_the_cone() {
+        use crate::cam::tool::CentreForm;
+        let (length, body) = CentreForm::usual(3.15);
+        assert_eq!((length, body), (3.9, 8.0));
+        assert_eq!(CentreForm::usual(3.0).1, 8.0);
+        let mut t = CuttingToolSpec::end_mill(crate::scene::object_id::ToolId(1), "c", body);
+        t.kind = ToolKind::CenterDrill;
+        t.centre = Some(CentreForm { diameter: 3.15, length });
+        let d = |bore: f64, hole: f64| depth_with(0.0, &t, bore, hole, &[]);
+        assert!((d(6.0, 20.0) - (3.9 + 1.425 * 3f64.sqrt())).abs() < 1e-9, "{}", d(6.0, 20.0));
+        assert_eq!(d(12.0, 20.0), d(8.0, 20.0), "at most the body");
+        assert_eq!(d(6.0, 3.0), 3.0, "not below the hole");
+        assert!(d(2.5, 20.0) < 1.0);
+        assert!(d(6.0, 0.0) <= length, "depth of the hole unknown: the pilot only");
+        assert_eq!(depth_with(1.2, &t, 6.0, 20.0, &[]), 1.2);
+        let steps = [HoleStep { diameter: 12.0, depth: 4.0 }, HoleStep { diameter: 6.0, depth: 21.0 }];
+        assert_eq!(depth_with(0.0, &t, 12.0, 4.0, &steps), d(6.0, 20.0));
+    }
 
     #[test]
     fn the_cone_is_as_wide_as_the_hole_at_most_the_tool() {

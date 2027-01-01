@@ -309,7 +309,7 @@ pub fn assess_coverage_ex(
                     }
                 }
             }
-            RemovalProfile::Cone { .. } | RemovalProfile::Unsupported | RemovalProfile::Torus { .. } => (CoverageClass::Uncertain, None),
+            RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } | RemovalProfile::Unsupported | RemovalProfile::Torus { .. } => (CoverageClass::Uncertain, None),
         };
 
         if matches!(class, CoverageClass::MachinableUncovered) {

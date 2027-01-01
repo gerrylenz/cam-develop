@@ -1731,9 +1731,9 @@ impl RestVolume3D {
         // V-bit / bull nose at a slant to the display rays.
         let pad = self.effective_radius(tool_radius) - tool_radius;
         let turned = match (profile.cone_shape(), profile.torus_shape()) {
-            (Some(c), _) => Some(crate::cam::rest_dexel::TurnedBody::cone(tool_radius, pad, c, flute_len)),
-            (_, Some(t)) => Some(crate::cam::rest_dexel::TurnedBody::torus(tool_radius, pad, t, flute_len)),
-            _ => None,
+            (Some(c), _) => crate::cam::rest_dexel::TurnedBody::cones(tool_radius, pad, c, flute_len),
+            (_, Some(t)) => vec![crate::cam::rest_dexel::TurnedBody::torus(tool_radius, pad, t, flute_len)],
+            _ => Vec::new(),
         };
 
         let fixed_axis = axis;
@@ -1772,7 +1772,7 @@ impl RestVolume3D {
                         RemovalProfile::FlatEnd => flute_len > 0.0,
                         RemovalProfile::BallNose => flute_len + 1e-12 >= 2.0 * tool_radius,
                         // Cone / torus: stamped (their rays below), no exact sweep.
-                        RemovalProfile::Cone { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => false,
+                        RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => false,
                     };
                 self.dexel_defer = sweep;
                 match profile {
@@ -1826,7 +1826,7 @@ impl RestVolume3D {
                             }
                         }
                     }
-                    RemovalProfile::Cone { .. } => {
+                    RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } => {
                         if let (Some(cone), true) = (profile.cone_shape(), flute_len > 0.0) {
                             let mut t = t0;
                             while t <= t1 + 1e-9 {
@@ -1845,7 +1845,7 @@ impl RestVolume3D {
                     self.dexel_sweep_segment(tip_a, tip_b, tool_radius, profile, flute_len);
                 }
                 if !vertical && flute_len > 0.0 {
-                    if let Some(body) = &turned {
+                    for body in &turned {
                         self.dexel_sweep_turned(tip_a, tip_b, axis, tool_radius, body, flute_len);
                     }
                 }
@@ -1893,7 +1893,7 @@ impl RestVolume3D {
                     None,
                 ]
             }),
-            RemovalProfile::Cone { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => {}
+            RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => {}
         }
     }
 
@@ -2715,7 +2715,7 @@ mod tests {
     fn no_tilted_body_reaches_below_its_end_face() {
         use crate::cam::rest_dexel::{SweptCylinder, TurnedBody};
         let (r, flute) = (5.0, 20.0);
-        let cone = crate::cam::heightfield::ConeShape { tip_r: 0.5, tan_half: 30f64.to_radians().tan() };
+        let cone = crate::cam::heightfield::ConeShape { pilot: None, tip_r: 0.5, tan_half: 30f64.to_radians().tan() };
         let torus = crate::cam::heightfield::TorusShape { corner_r: 1.5 };
         let bodies = [TurnedBody::cone(r, 0.0, cone, flute), TurnedBody::torus(r, 0.3, torus, flute)];
         let mut seen = 0usize;
@@ -2856,7 +2856,7 @@ mod cone_tests {
 
     #[test]
     fn point_in_cone_body() {
-        let cone = crate::cam::heightfield::ConeShape { tan_half: 1.0, tip_r: 0.1 };
+        let cone = crate::cam::heightfield::ConeShape { pilot: None, tan_half: 1.0, tip_r: 0.1 };
         let tip = DVec3::new(0.0, 0.0, 0.0);
         let inside = |x: f64, z: f64| point_in_cone(DVec3::new(x, 0.0, z), tip, DVec3::Z, 3.0, 0.0, cone, 6.0);
         assert!(inside(0.1, 0.0));

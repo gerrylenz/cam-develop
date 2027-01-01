@@ -39,6 +39,9 @@ pub struct ToolTableState {
     pub edit_holder: String,
     pub edit_stickout: f64,
     pub edit_shank: f64,
+    /// Centre drill: pilot length (0 = usual), or none at all.
+    pub edit_pilot: f64,
+    pub edit_no_pilot: bool,
     /// Fixed spindle speed of the tool, 0 = machine value / from vc.
     pub edit_rpm: f64,
     /// The tool being edited as stored: keeps the fields without an editor
@@ -93,6 +96,8 @@ impl Default for ToolTableState {
             edit_holder: String::new(),
             edit_stickout: 0.0,
             edit_shank: 0.0,
+            edit_pilot: 0.0,
+            edit_no_pilot: false,
             edit_rpm: 0.0,
             edit_base: None,
             edit_helix: 30.0,
@@ -422,6 +427,7 @@ impl ToolTableState {
             self.edit_holder = t.holder.clone();
             self.edit_stickout = t.stickout;
             self.edit_shank = t.shank_diameter;
+            (self.edit_pilot, self.edit_no_pilot) = (t.pilot_length, t.no_pilot);
             self.edit_rpm = t.spindle_rpm.max(0.0);
             self.edit_base = Some(t.clone());
             self.edit_helix = if t.helix_angle_deg > 0.0 {
@@ -459,6 +465,7 @@ impl ToolTableState {
             self.edit_holder = String::new();
             self.edit_stickout = 0.0;
             self.edit_shank = 0.0;
+            (self.edit_pilot, self.edit_no_pilot) = (0.0, false);
             self.edit_rpm = 0.0;
             self.edit_base = None;
             self.edit_helix = 30.0;
@@ -991,12 +998,32 @@ fn paint_panel(ui: &mut egui::Ui, state: &mut AppState) {
                                     .range(0.0..=60.0)
                                     .suffix(" °"),
                             ).on_hover_text(t!("tool_table.helix_hint"));
-                            ui.label(t!("tool_table.tip")).on_hover_text(t!("tool_table.tip_hint"));
-                            ui.add(
-                                egui::DragValue::new(&mut state.tool_table.edit_tip)
-                                    .range(0.0..=150.0)
-                                    .suffix(" °"),
-                            ).on_hover_text(t!("tool_table.tip_hint"));
+                            let centre = kind_at(state.tool_table.edit_kind) == Some(ToolKind::CenterDrill);
+                            if !centre || state.tool_table.edit_no_pilot {
+                                ui.label(t!("tool_table.tip")).on_hover_text(t!("tool_table.tip_hint"));
+                                ui.add(
+                                    egui::DragValue::new(&mut state.tool_table.edit_tip)
+                                        .range(0.0..=150.0)
+                                        .suffix(" °"),
+                                ).on_hover_text(t!("tool_table.tip_hint"));
+                            }
+                            if centre {
+                                if !state.tool_table.edit_no_pilot {
+                                    ui.label(t!("tool_table.pilot")).on_hover_text(t!("tool_table.pilot_hint"));
+                                    let usual = crate::cam::tool::CentreForm::usual(state.tool_table.edit_diameter).0;
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.tool_table.edit_pilot)
+                                            .speed(0.05)
+                                            .range(0.0..=50.0)
+                                            .unit(" mm"),
+                                    ).on_hover_text(t!("tool_table.pilot_hint"));
+                                    if state.tool_table.edit_pilot <= 0.0 {
+                                        let usual = crate::i18n::units::shown(format!("({usual:.1} mm)"));
+                                        ui.label(egui::RichText::new(usual).weak()).on_hover_text(t!("tool_table.pilot_hint"));
+                                    }
+                                }
+                                ui.checkbox(&mut state.tool_table.edit_no_pilot, t!("tool_table.no_pilot")).on_hover_text(t!("tool_table.no_pilot_hint"));
+                            }
                             if kind_at(state.tool_table.edit_kind) == Some(ToolKind::ChamferMill) {
                                 let tip = t!("tool_table.tip_dia_hint");
                                 ui.label(t!("tool_table.tip_dia")).on_hover_text(tip);
@@ -1266,6 +1293,8 @@ fn tool_sketch_of(state: &AppState) -> crate::ui::tool_sketch::ToolSketch {
         .ok()
         .and_then(|t| state.cam.tool_library.mount_of(&t).ok().flatten());
     let stickout = mount.as_ref().map(|m| m.stickout);
+    // The picture of a centre drill shows a pilot only where it has one.
+    let centre = build_preview_tool(tt).ok().and_then(|t| t.centre_form());
     let shank = if tt.edit_shank > 0.0 { tt.edit_shank } else { mount.map_or(0.0, |m| m.shank_diameter) };
     crate::ui::tool_sketch::ToolSketch {
         kind: kind_at(tt.edit_kind).unwrap_or_default(),
@@ -1281,7 +1310,7 @@ fn tool_sketch_of(state: &AppState) -> crate::ui::tool_sketch::ToolSketch {
         stickout,
         engraving: Section::at(tt.edit_kind).is_some_and(|s| s.engraving),
         tip_dia: tt.edit_tip_dia,
-        pilot_len: 0.0,
+        pilot_len: centre.map_or(0.0, |c| c.0.length),
     }
 }
 
@@ -1333,6 +1362,8 @@ fn build_preview_tool(tt: &ToolTableState) -> Result<LibraryTool, String> {
         stickout: tt.edit_stickout.max(0.0),
         shank_diameter: tt.edit_shank.max(0.0),
         spindle_rpm: tt.edit_rpm.max(0.0),
+        pilot_length: if kind == ToolKind::CenterDrill { tt.edit_pilot.max(0.0) } else { 0.0 },
+        no_pilot: kind == ToolKind::CenterDrill && tt.edit_no_pilot,
         engraving: Section::at(tt.edit_kind).filter(|s| s.kind == ToolKind::ChamferMill).map(|s| s.engraving),
         own: tt.edit_own,
         available: tt.edit_available,
@@ -1529,6 +1560,10 @@ fn take_click(state: &mut AppState, click: TreeClick) {
             }
         }
         TreeClick::Available(numbers, on) => set_available(state, &numbers, on),
+        TreeClick::Material(id) => {
+            let m = id.map_or_else(|| state.cam.library_material.base(), Material::Own);
+            crate::ui::own_materials::open(state, crate::ui::own_materials::For::Table, m);
+        }
         TreeClick::Delete(numbers) => {
             take_click(state, TreeClick::Select(numbers.clone()));
             // Asked for once more on the button.
@@ -1663,6 +1698,8 @@ enum TreeClick {
     New(ToolWork, usize),
     Copy(Vec<u32>),
     Available(Vec<u32>, bool),
+    /// The window of the own work materials: at this one, or at a new one.
+    Material(Option<u64>),
     Delete(Vec<u32>),
 }
 
@@ -1706,6 +1743,7 @@ impl Tree<'_> {
         ui: &mut egui::Ui,
         title: egui::RichText,
         id: impl std::hash::Hash,
+        (own, work): (bool, Option<ToolWork>),
         tools: &[&LibraryTool],
         paint: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
@@ -1718,15 +1756,14 @@ impl Tree<'_> {
             .open((self.reveal && holds).then_some(true))
             .show(ui, |ui| paint(self, ui));
         let header = r.header_response.tip(t!("tool_table.folder_tip"));
-        if !tools.is_empty() {
-            let own = tools[0].own;
-            header.context_menu(|ui| self.menu(ui, own, tools.iter().map(|t| t.number).collect(), true));
+        if own || !tools.is_empty() {
+            header.context_menu(|ui| self.menu(ui, own, work, tools.iter().map(|t| t.number).collect(), true));
         }
     }
 
     /// Right mouse button: on a folder all in it, on a tool the selection it
     /// belongs to.
-    fn menu(&mut self, ui: &mut egui::Ui, own: bool, numbers: Vec<u32>, folder: bool) {
+    fn menu(&mut self, ui: &mut egui::Ui, own: bool, work: Option<ToolWork>, numbers: Vec<u32>, folder: bool) {
         let n = numbers.len();
         let mut entry = |ui: &mut egui::Ui, text: &str, click: TreeClick| {
             if ui.button(text).clicked() {
@@ -1734,6 +1771,19 @@ impl Tree<'_> {
                 ui.close_menu();
             }
         };
+        if own {
+            if folder {
+                entry(ui, t!("tool_table.new_tool"), TreeClick::New(work.unwrap_or(ToolWork::Any), 1));
+            }
+            entry(ui, t!("tool_table.new_material"), TreeClick::Material(None));
+            if let Some(ToolWork::Own(id)) = work {
+                entry(ui, t!("tool_table.edit_material"), TreeClick::Material(Some(id)));
+            }
+            if n == 0 {
+                return;
+            }
+            ui.separator();
+        }
         if folder {
             entry(ui, &t!("tool_table.select_n", n = n), TreeClick::Select(numbers.clone()));
         }
@@ -1757,24 +1807,29 @@ impl Tree<'_> {
             let of_tree: Vec<&LibraryTool> = tools.iter().copied().filter(|t| t.own == own).collect();
             let title = if own { t!("tool_table.own") } else { t!("tool_table.standard") };
             let title = egui::RichText::new(format!("{title} ({})", of_tree.len())).strong();
-            self.folder(ui, title, ("tt_tree", own), &of_tree, |tree, ui| {
+            self.folder(ui, title, ("tt_tree", own), (own, None), &of_tree, |tree, ui| {
                 if own && of_tree.is_empty() && !tree.searching {
                     ui.label(egui::RichText::new(t!("tool_table.own_empty")).small().weak());
                 }
                 for work in ToolWork::list() {
                     let of_work: Vec<&LibraryTool> = of_tree.iter().copied().filter(|t| t.work_material() == work).collect();
-                    if of_work.is_empty() {
+                    // An own work material shows also while no tool is for it.
+                    let made = own && !tree.searching && matches!(work, ToolWork::Own(_));
+                    if of_work.is_empty() && !made {
                         continue;
                     }
                     let title = format!("{} ({})", work.label(), of_work.len());
-                    tree.folder(ui, title.into(), ("tt_work", own, work), &of_work, |tree, ui| {
+                    tree.folder(ui, title.into(), ("tt_work", own, work), (own, Some(work)), &of_work, |tree, ui| {
+                        if of_work.is_empty() && ui.selectable_label(false, t!("tool_table.new")).clicked() {
+                            tree.click = Some(TreeClick::New(work, 1));
+                        }
                         for (ki, section) in Section::all().enumerate() {
                             let of_kind: Vec<&LibraryTool> = of_work.iter().copied().filter(|t| Section::of(t) == section).collect();
                             if of_kind.is_empty() {
                                 continue;
                             }
                             let title = format!("{} ({})", section.label(), of_kind.len());
-                            tree.folder(ui, title.into(), ("tt_kind", own, work, ki), &of_kind, |tree, ui| {
+                            tree.folder(ui, title.into(), ("tt_kind", own, work, ki), (own, Some(work)), &of_kind, |tree, ui| {
                                 for tool in &of_kind {
                                     tree.leaf(ui, tool);
                                 }
@@ -1821,7 +1876,7 @@ impl Tree<'_> {
                 });
             }
             if tool.kind != ToolKind::PlasmaTorch {
-                r.context_menu(|ui| self.menu(ui, tool.own, with, false));
+                r.context_menu(|ui| self.menu(ui, tool.own, Some(tool.work_material()), with, false));
             }
         });
     }
@@ -2397,6 +2452,45 @@ mod tests {
         s.tool_table.reveal = true;
         let (_, folders, tools) = seen(&mut s);
         assert!(folders > 0 && tools > 0);
+    }
+
+    /// 2027-01-01: right click under „Eigene“ makes a work material; its folder
+    /// stands there before any tool is for it, and nothing else changes.
+    #[test]
+    fn a_work_material_from_the_tree() {
+        use crate::ui::own_materials::For;
+        let mut s = AppState::new();
+        s.tool_table.open = true;
+        s.cam.tool_library.copy_to_own(1).unwrap();
+        reload_editor(&mut s);
+        let edited = s.tool_table.edit_work;
+        take_click(&mut s, TreeClick::Material(None));
+        let mut w = s.own_materials.take().unwrap();
+        assert!(w.fresh && w.target == For::Table);
+        w.draft.name = "Hartgewebe Baum".into();
+        let id = s.cam.tool_library.put_own_material(w.draft).unwrap().own_id().unwrap();
+        assert_eq!(s.tool_table.edit_work, edited);
+        let ctx = egui::Context::default();
+        ctx.style_mut(|st| st.animation_time = 0.0);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1800.0, 1000.0));
+        let root = format!("{} (1)", t!("tool_table.own"));
+        let mut events = Vec::new();
+        let mut seen = Vec::new();
+        for k in 0..8 {
+            if k == 3 {
+                let at = seen.iter().find(|t: &&(String, egui::Rect)| t.0 == root).unwrap().1.center();
+                let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                events = vec![egui::Event::PointerMoved(at), button(true), button(false)];
+            }
+            let input = egui::RawInput { screen_rect: Some(screen), events: std::mem::take(&mut events), ..Default::default() };
+            seen = texts(&ctx.run(input, |ctx| show(ctx, &mut s)).shapes);
+        }
+        assert!(seen.iter().any(|t| t.0 == "Hartgewebe Baum (0)"), "{:?}", seen.iter().map(|t| &t.0).collect::<Vec<_>>());
+        take_click(&mut s, TreeClick::Material(Some(id)));
+        assert!(!s.own_materials.take().unwrap().fresh);
+        take_click(&mut s, TreeClick::New(ToolWork::Own(id), 1));
+        assert_eq!(s.tool_table.edit_work, ToolWork::Own(id));
+        s.cam.tool_library.remove_own_material(id);
     }
 
     /// 2026-12-31: no folding to the title bar; one folded before opens again.

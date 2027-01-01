@@ -160,7 +160,8 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
   Zustellung sein.
 - **Zentrieren:** „Vor dem Bohren zentrieren“. Der Auto-Plan setzt dann vor
   das Bohren eine Operation mit dem Zentrierbohrer. Der Kegel wird so breit wie
-  die Bohrung. Ausgefräste Bohrungen werden nicht zentriert. Gilt beim
+  die Bohrung, höchstens so breit wie der Zentrierbohrer. Die Spitze geht nicht
+  tiefer als die Bohrung. Ausgefräste Bohrungen werden nicht zentriert. Gilt beim
   nächsten Planen.
 - **Außenkontur:** Wann die Außenkontur des Teils gefräst wird. Solange sie
   fehlt, sitzt das Teil fest im Rohteil.
@@ -971,11 +972,21 @@ deiner Tabelle, meldet das die Statuszeile.
 Mit dem Import übernimmst du Werkzeuge aus einer Fusion-360-Bibliothek. Der
 Dialog öffnet den Ordner `tools` des Datenordners.
 
+**Zentrierbohrer**
+
+Der Durchmesser ist der des dünnen Zapfens, z. B. 3,15. Zapfenlänge und
+Schaft-Ø nimmt das Programm von den üblichen Größen nach DIN 333, solange du
+keine eigenen Maße einträgst. Miss bei deinem Werkzeug nach. Für einen spitzen
+Anbohrer ohne Zapfen setzt du das Häkchen bei **Ohne Zapfen**.
+
 **Eigene Werkstoffe**
 
 Fehlt dein Werkstoff, legst du ihn selbst an. Den Knopf **Eigene…** gibt es im
 Rohteil-Fenster, oben in der Titelleiste beim Werkstoff und in der
 Werkzeugtabelle neben **Für Werkstoff**.
+
+In der Werkzeugtabelle geht es auch mit Rechtsklick auf **Eigene** oder einen
+Ordner darin: **Neuer Werkstoff…**. Er steht dort gleich als Ordner.
 
 1. Wähle unter **Ähnlich wie** den Werkstoff, der deinem am nächsten kommt. Von
    ihm kommen die Startwerte und die Hinweise.

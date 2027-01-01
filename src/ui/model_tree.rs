@@ -917,8 +917,8 @@ fn show_operation_rows(
         let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t));
         let tool_tag = tool
             .map(|t| match t.pocket {
-                Some(p) => format!("T{p} Ø{:.0}", t.diameter),
-                None => format!("Ø{:.1}", t.diameter),
+                Some(p) => format!("T{p} Ø{:.0}", t.nominal_diameter()),
+                None => format!("Ø{:.1}", t.nominal_diameter()),
             })
             .unwrap_or_else(|| "—".into());
         let suffix = match &status {
@@ -1264,7 +1264,7 @@ pub fn op_branch_rows(
     let tool = op
         .tool_id
         .and_then(|t| state.cam.tools.get(&t))
-        .map(|t| format!("{} · Ø{:.1}", t.name, t.diameter))
+        .map(|t| format!("{} · Ø{:.1}", t.name, t.nominal_diameter()))
         .unwrap_or_else(|| t!("tree.row.no_tool").into());
     let feat = state
         .cam_engine

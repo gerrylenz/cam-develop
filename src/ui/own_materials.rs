@@ -17,6 +17,8 @@ pub enum For {
     Tool,
     /// The stock at once (list in the title bar).
     Workpiece,
+    /// The tree of the tool table: nothing but the material itself.
+    Table,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +68,7 @@ fn save(state: &mut AppState, w: &OwnMaterials) -> Result<(), String> {
             }
         }
         For::Tool => state.tool_table.edit_work = material.own_id().map_or(ToolWork::Any, ToolWork::Own),
+        For::Table => {}
         For::Workpiece => {
             if state.cam.library_material != material {
                 n = state.undoable(crate::i18n::tr("toolbar.title_material_undo"), |s| s.set_workpiece_material(material));

@@ -2384,7 +2384,7 @@ impl CamApplication {
                     .pocket
                     .map(|n| format!("T{n}"))
                     .unwrap_or_else(|| "?".into());
-                self.state.status = t!("app.tool_change", tool = t, dia = format!("{:.1}", spec.diameter));
+                self.state.status = t!("app.tool_change", tool = t, dia = format!("{:.1}", spec.nominal_diameter()));
             }
         }
         if self.state.cam.mesh_uploader.is_none() {

@@ -2476,6 +2476,13 @@ save_tip = "Speichert den Werkstoff. Operationen, die ihn benutzen, werden neu b
 delete_tip = "Löscht den gewählten Werkstoff. Vorher wird noch einmal gefragt."
 
 [tool_table]
+pilot = "Zapfen"
+pilot_hint = "Länge des dünnen Zapfens von der Spitze bis zum Anfang des 60°-Kegels. 0 = übliche Länge der Größe nach DIN 333 (in Klammern). Der Durchmesser oben ist der des Zapfens, der Schaft-Ø der des Körpers."
+no_pilot = "Ohne Zapfen"
+no_pilot_hint = "Spitzer Anbohrer (NC-Anbohrer): kein dünner Zapfen, die Spitze läuft bis zum Durchmesser."
+new_tool = "Neues Werkzeug…"
+new_material = "Neuer Werkstoff…"
+edit_material = "Werkstoff bearbeiten…"
 split_hint = "Ziehen: Liste oder Eigenschaften breiter machen. Doppelklick: wie am Anfang."
 search_hint = "Mehrere Wörter möglich, z. B. „holz 6“ oder „T12“."
 n_picked = "{n} ausgewählt"
@@ -2585,7 +2592,7 @@ center_cutting_hint = "Fräser darf in einer Bohroperation axial eintauchen. Nic
 helix = "Helix"
 helix_hint = "Drallwinkel der Schneiden."
 tip = "Spitze"
-tip_hint = "Spitzenwinkel (Bohrer, Fasen-, Kegelfräser). 0 = Standard: 118° Bohrer, 90° Zentrierbohrer."
+tip_hint = "Spitzenwinkel (Bohrer, Fasen-, Kegelfräser). 0 = Standard: 118° Bohrer, 90° Anbohrer."
 tip_dia_hint = "Durchmesser der abgeflachten Spitze des Fasenfräsers (0 = spitz)."
 tip_dia = "Spitzen-Ø"
 thread_hint = "Mehrzahn-Gewindefräser: feste Steigung und Zahnreihen. Einzahn: Steigung 0, 1 Reihe (jede Steigung)."

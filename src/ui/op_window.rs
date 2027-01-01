@@ -464,7 +464,7 @@ fn cutting_data_page(
         });
         match &tool {
             Some(t) if !drill => info(ui, "op_window.cutting.flutes_dia", crate::i18n::units::shown(format!("{} / {:.2} mm", t.flutes, t.diameter))),
-            Some(t) => info_text(ui, "Ø", t!("op_window.tool.diameter_tip"), crate::i18n::units::shown(format!("{:.2} mm", t.diameter))),
+            Some(t) => info_text(ui, "Ø", t!("op_window.tool.diameter_tip"), crate::i18n::units::shown(format!("{:.2} mm", t.nominal_diameter()))),
             None => {
                 ui.label(egui::RichText::new(t!("op_window.cutting.no_tool")).small().weak());
             }
@@ -1324,7 +1324,7 @@ fn page_content(
                     .cam
                     .tools
                     .values()
-                    .map(|t| (t.id, t.pocket, t.name.clone(), t.diameter, t.kind))
+                    .map(|t| (t.id, t.pocket, t.name.clone(), t.nominal_diameter(), t.kind))
                     .collect();
                 tools.sort_by(|a, b| {
                     a.3.partial_cmp(&b.3)
@@ -1392,7 +1392,7 @@ fn page_content(
             if let Some(tool) = op.tool_id.and_then(|t| state.cam.tools.get(&t)) {
                 card(ui, IconKind::Tool, t!("op_window.tool.data"), |ui| {
                     info(ui, "op_window.tool.type", format!("{:?}", tool.kind));
-                    info(ui, "op_window.tool.diameter", crate::i18n::units::shown(format!("{:.2} mm", tool.diameter)));
+                    info(ui, "op_window.tool.diameter", crate::i18n::units::shown(format!("{:.2} mm", tool.nominal_diameter())));
                     info(ui, "op_window.tool.corner_radius", crate::i18n::units::shown(format!("{:.2} mm", tool.corner_radius)));
                     info(ui, "op_window.tool.flute_length",
                         crate::i18n::units::shown(format!("{:.1} mm", tool.flute_length)),

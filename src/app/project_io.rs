@@ -193,6 +193,10 @@ impl AppState {
         let table = self.cam.tool_library.to_session_tools(self.cam.library_material);
         let same = |a: &crate::cam::tool::CuttingToolSpec, b: &crate::cam::tool::CuttingToolSpec| {
             let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+            // (A centre drill of an earlier version has no pilot in the file.)
+            if a.kind == crate::cam::tool::ToolKind::CenterDrill && b.kind == a.kind {
+                return near(a.nominal_diameter(), b.nominal_diameter());
+            }
             a.kind == b.kind && near(a.diameter, b.diameter) && near(a.corner_radius, b.corner_radius) && a.flutes == b.flutes && near(a.flute_length, b.flute_length)
                 && near(a.tip_angle_deg.unwrap_or(0.0), b.tip_angle_deg.unwrap_or(0.0)) && near(a.tip_diameter, b.tip_diameter)
         };

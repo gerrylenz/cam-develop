@@ -5343,13 +5343,17 @@ fn center_drilling_before_the_drilled_holes() {
         assert_eq!(tool(c).map(|t| t.kind), Some(ToolKind::CenterDrill), "{}", c.name);
         assert!(c.toolpath_id.is_some(), "{}: {:?}", c.name, c.strategy_notes);
         assert_ne!(c.feasibility, crate::cam::feasibility::FeasibilityStatus::Infeasible, "{}: {:?}", c.name, c.strategy_notes);
-        // Only the spot: at most the centre drill's radius deep (90°) below
-        // where it starts cutting.
+        // Only the spot: the pilot and the cone up to the bore's Ø (Ø3 on Ø8),
+        // the tip not below the hole.
         let tp = &s.cam.toolpaths[&c.toolpath_id.unwrap()];
-        let r = tool(c).unwrap().diameter * 0.5;
+        let f = s.cam_engine.features.iter().find(|f| f.id == c.feature_id).unwrap();
+        let t = tool(c).unwrap();
+        assert_eq!((t.nominal_diameter(), t.diameter), (3.0, 8.0));
+        let bore = crate::cam::center_drilling::bore_of(f.dimensions.primary, &f.hole_steps).min(8.0);
+        let want = (3.9 / 3.15 * 3.0 + 0.5 * (bore - 3.0) * 3f64.sqrt()).min(f.hole_steps.iter().map(|h| h.depth.abs()).fold(f.dimensions.depth, f64::max));
         let k = tp.points.iter().position(|p| p.motion == MotionType::Feed).unwrap();
         let spot = tp.points[k - 1].position.z - tp.points[k].position.z;
-        assert!(spot <= r + 0.5 + 1e-6, "{}: {spot} mm", c.name);
+        assert!((spot - want - 0.5).abs() < 1e-3, "{}: {spot} mm, {want}", c.name);
     }
     let order = &s.cam_engine.operation_order;
     let kind = |id| ops.iter().find(|o| o.id == id).map(|o| o.kind);

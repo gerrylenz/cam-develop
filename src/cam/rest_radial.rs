@@ -173,11 +173,11 @@ impl RadialRest {
         // The shank over the flutes takes along what it passes (whether it
         // may is the collision check's business): no roof of material.
         let len = 2.0 * self.top + 1.0;
-        let body = match (tool.profile.cone_shape(), tool.profile.torus_shape()) {
-            (Some(c), _) => TurnedBody::cone(r, 0.0, c, len),
-            (_, Some(t)) => TurnedBody::torus(r, 0.0, t, len),
+        let bodies = match (tool.profile.cone_shape(), tool.profile.torus_shape()) {
+            (Some(c), _) => TurnedBody::cones(r, 0.0, c, len),
+            (_, Some(t)) => vec![TurnedBody::torus(r, 0.0, t, len)],
             _ if matches!(tool.profile, RemovalProfile::Unsupported) => return,
-            _ => TurnedBody::cylinder(r, len),
+            _ => vec![TurnedBody::cylinder(r, len)],
         };
         // Places along the path: a point's groove needs them close together,
         // a round tool's side only so that the ridges stay under 0.005 mm.
@@ -213,7 +213,7 @@ impl RadialRest {
                 let reach = if ball {
                     if h >= r { r } else { (h * (2.0 * r - h)).sqrt() }
                 } else {
-                    body.radius_at(h)
+                    bodies.iter().map(|b| b.radius_at(h)).fold(0.0, f64::max)
                 };
                 let a = ((p.u - reach - grid.u0) / grid.du - 0.5).ceil().max(i0 as f64);
                 let b = ((p.u + reach - grid.u0) / grid.du - 0.5).floor().min((i0 + n) as f64 - 1.0);
@@ -242,17 +242,20 @@ impl RadialRest {
                             continue;
                         }
                         let x = grid.u_at(i) - p.u;
-                        let iv = if ball {
+                        let sphere = if ball {
                             // The sphere; over its middle the shank.
                             let c = tip + axis * r;
                             let q = r * r - x * x - c.y * c.y;
                             if q < 0.0 { continue }
                             Some((c.z - q.sqrt(), f64::INFINITY))
                         } else {
-                            body.interval(x, 0.0, tip, axis)
+                            None
                         };
-                        let Some((z0, z1)) = iv else { continue };
-                        if z0 < now - 1e-6 && z1 > now - 1e-6 {
+                        // Of several parts the lowest that cuts from above.
+                        let of_bodies = bodies.iter().rev().filter(|_| !ball).filter_map(|b| b.interval(x, 0.0, tip, axis));
+                        let cut = sphere.into_iter().chain(of_bodies).fold(now, |now, (z0, z1)| if z0 < now - 1e-6 && z1 > now - 1e-6 { z0 } else { now });
+                        if cut < now {
+                            let z0 = cut;
                             *cell = z0.max(0.0) as f32;
                             // The cells beside shade with this one.
                             for ii in [i.saturating_sub(1), (i + 1).min(grid.nu - 1)] {

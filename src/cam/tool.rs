@@ -389,6 +389,62 @@ pub struct CuttingToolSpec {
     /// Thread mill: tooth rows (1 = single profile).
     #[serde(default = "one_row", skip_serializing_if = "is_one")]
     pub thread_rows: u32,
+    /// Centre drill with a pilot; `diameter` is then that of its body, which
+    /// the cone runs out to. `None`: pointed up to its Ø.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre: Option<CentreForm>,
+}
+
+/// Point of a centre drill (DIN 333 form A): a thin pilot with a drill point,
+/// then the cone up to the body.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CentreForm {
+    /// Pilot Ø [mm], the nominal size.
+    pub diameter: f64,
+    /// Tip to the foot of the cone [mm].
+    pub length: f64,
+}
+
+impl CentreForm {
+    /// Point angle of the pilot [°].
+    pub const POINT_DEG: f64 = 118.0;
+    /// Included angle of the cone [°].
+    pub const CONE_DEG: f64 = 60.0;
+    /// Form A: pilot Ø, body Ø, shortest pilot [mm].
+    const SIZES: [(f64, f64, f64); 11] = [
+        (1.0, 3.15, 1.3),
+        (1.25, 3.15, 1.6),
+        (1.6, 4.0, 2.0),
+        (2.0, 5.0, 2.5),
+        (2.5, 6.3, 3.1),
+        (3.15, 8.0, 3.9),
+        (4.0, 10.0, 5.0),
+        (5.0, 12.5, 6.3),
+        (6.3, 16.0, 8.0),
+        (8.0, 20.0, 10.1),
+        (10.0, 25.0, 12.8),
+    ];
+
+    /// (pilot length, body Ø) of the nominal size `d`: a size between takes
+    /// the body of the next larger one and its pilot by proportion.
+    pub fn usual(d: f64) -> (f64, f64) {
+        let s = Self::SIZES.iter().find(|s| d <= s.0 + 0.01).unwrap_or(&Self::SIZES[10]);
+        let body = if d > s.0 + 0.01 { s.1 * d / s.0 } else { s.1 };
+        (s.2 * (d / s.0), body)
+    }
+
+    /// Height of the pilot's point.
+    pub fn point_height(&self) -> f64 {
+        0.5 * self.diameter / (0.5 * Self::POINT_DEG).to_radians().tan()
+    }
+
+    /// Height above the tip where the cone is `d` wide (at least the pilot).
+    pub fn height_at(&self, d: f64) -> f64 {
+        if d <= self.diameter {
+            return 0.5 * d.max(0.0) / (0.5 * Self::POINT_DEG).to_radians().tan();
+        }
+        self.length + 0.5 * (d - self.diameter) / (0.5 * Self::CONE_DEG).to_radians().tan()
+    }
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -441,6 +497,11 @@ impl CuttingToolSpec {
         self.kind.is_drill() || self.center_cutting
     }
 
+    /// The Ø the tool is called by: a centre drill's pilot.
+    pub fn nominal_diameter(&self) -> f64 {
+        self.centre.map_or(self.diameter, |c| c.diameter)
+    }
+
     pub fn end_mill(id: ToolId, name: impl Into<String>, diameter: f64) -> Self {
         Self {
             id,
@@ -468,6 +529,7 @@ impl CuttingToolSpec {
             tool_material: ToolMaterial::Carbide,
             thread_pitch: 0.0,
             thread_rows: 1,
+            centre: None,
         }
     }
 
@@ -499,6 +561,7 @@ impl CuttingToolSpec {
             tool_material: ToolMaterial::Carbide,
             thread_pitch: 0.0,
             thread_rows: 1,
+            centre: None,
         }
     }
 
@@ -530,6 +593,7 @@ impl CuttingToolSpec {
             tool_material: ToolMaterial::Carbide,
             thread_pitch: 0.0,
             thread_rows: 1,
+            centre: None,
         }
     }
 

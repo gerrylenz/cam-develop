@@ -28,7 +28,7 @@ impl ToolSolidKind {
         match p {
             RemovalProfile::FlatEnd => Some(Self::FlatEnd),
             RemovalProfile::BallNose => Some(Self::BallNose),
-            RemovalProfile::Cone { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => None,
+            RemovalProfile::Cone { .. } | RemovalProfile::Centre { .. } | RemovalProfile::Torus { .. } | RemovalProfile::Unsupported => None,
         }
     }
 }
