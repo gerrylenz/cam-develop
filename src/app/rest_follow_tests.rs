@@ -226,3 +226,58 @@ fn a_loaded_project_gets_its_material_in_the_background() {
     assert!(material(&s) == loaded);
     assert!(loaded.4 > 0, "nothing carved");
 }
+
+/// A workpiece raised onto the sacrificial plate after its rest material was
+/// shown: the first playback shows the material where the stock is, not once
+/// more as high (2026-12-31: it floated 10 mm over the plate until stopped).
+#[test]
+fn the_first_playback_on_a_plate_shows_the_material_in_its_place() {
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("frame.step");
+    let inner = Shape::box_from_corners(glam::dvec3(10.0, 10.0, -1.0), glam::dvec3(90.0, 50.0, 3.0));
+    let frame: Shape = Shape::box_from_corners(glam::DVec3::ZERO, glam::dvec3(100.0, 60.0, 2.0)).subtract(&inner).into();
+    Shape::write_all_step(&[frame], &step).unwrap();
+    for background in [false, true] {
+        let mut s = load(&step, None).unwrap();
+        s.cam.test_table_under_stock = false;
+        s.cam.put_table_at_zero();
+        crate::app::commands::create_stock_from_spec(&mut s).unwrap();
+        s.cam.show_remaining_mesh = true;
+        s.cam.background_rest = background;
+        let do_ = |s: &mut AppState, id: &str| {
+            run(id, s, &mut CommandCtx::new(&mut NoDialogs, false));
+        };
+        do_(&mut s, "plan.auto");
+        do_(&mut s, "plan.toolpaths");
+        frames(&mut s);
+        let _ = s.cam.push_remaining_mesh(&mut s.scene);
+        do_(&mut s, "machine.plate");
+        assert!(s.cam.plate().is_some(), "{}", s.status);
+        let shown = |s: &AppState| {
+            let o = s.scene.get(s.cam.remaining_object_id().expect("rest object")).unwrap();
+            let (m, w) = (&s.scene.render_meshes[&o.mesh_id.unwrap()], s.scene.world_matrix(o.id).unwrap());
+            let z = m.vertices.iter().map(|v| w.transform_point3(*v).z);
+            (z.clone().fold(f64::INFINITY, f64::min), z.fold(f64::NEG_INFINITY, f64::max))
+        };
+        let check = |s: &AppState, when: &str| {
+            let (b, z) = (s.cam.stock.as_ref().unwrap().aabb, shown(s));
+            // (Facing takes the top down.)
+            assert!((z.0 - b.min.z).abs() < 0.05 && z.1 < b.max.z + 0.05 && z.1 > b.min.z + 1.5, "{when} (background {background}): shown {z:?}, stock {} to {}", b.min.z, b.max.z);
+        };
+        check(&s, "raised");
+        do_(&mut s, "plan.toolpaths");
+        check(&s, "planned");
+        s.cam.playback.play();
+        for k in 1..=40 {
+            s.cam.playback.progress = k as f64 * 0.01;
+            let _ = s.cam.sync_heightfield(&mut s.scene);
+            check(&s, "playing");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(s.cam.live_rest_progress().is_some_and(|p| p > 0.0), "nothing played");
+        crate::app::commands::pause_playback(&mut s);
+        frames(&mut s);
+        check(&s, "paused");
+    }
+}

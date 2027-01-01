@@ -380,9 +380,7 @@ impl CamSession {
                 if let Some(l) = self.live_rest.as_mut() {
                     (l.last_mesh, l.pending) = (Some(Instant::now()), None);
                 }
-                if let Some(obj) = scene.get_mut(oid) {
-                    obj.visible = true;
-                }
+                self.place_live_rest(scene, oid);
                 self.remaining_mesh_gpu_dirty |= changed;
                 return changed;
             }
@@ -435,11 +433,22 @@ impl CamSession {
             u.hand_over(mesh_id, ready);
         }
         set_rest_colors(scene, Some(oid), mesh_id, colors);
-        if let Some(obj) = scene.get_mut(oid) {
-            obj.visible = true;
-        }
+        self.place_live_rest(scene, oid);
         self.remaining_mesh_gpu_dirty = true;
         true
+    }
+
+    /// The live mesh stands where the stock is now: what the object was moved
+    /// by with the workpiece ([`Self::translate_stock`]) was for the mesh
+    /// before.
+    fn place_live_rest(&self, scene: &mut Scene, oid: CadObjectId) {
+        if let Some(obj) = scene.get_mut(oid) {
+            obj.transform = Transform3::identity();
+            if let Some(l) = self.live_rest.as_ref() {
+                obj.bounding_box = Some(l.vol.bounds);
+            }
+            obj.visible = true;
+        }
     }
 
     /// Playback runs on from the end of the active path: the live display

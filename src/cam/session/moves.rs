@@ -80,6 +80,8 @@ impl CamSession {
         // Box and shape together: a bar's centre left behind made the chuck
         // jaws close onto its old place.
         stock.translate(delta);
+        // Carved (and its mesh perhaps being built) at the old place.
+        self.live_rest = None;
 
         if let Some(oid) = self.stock_object {
             if let Some(obj) = scene.get_mut(oid) {
