@@ -63,7 +63,7 @@ liegt bei einigen Versionen ein portables ZIP dabei, zuletzt bei
 `CAMbene.exe` starten. Entwickelt und getestet wird unter Linux; die
 Vergleichstests am Referenzteil laufen auch unter Windows.
 
-**macOS (Versuch):** Bei [v0.7.129](https://github.com/gerrylenz/cambene/releases/tag/v0.7.129) liegt ein ZIP für Macs
+**macOS (Versuch):** Bei [v0.7.199](https://github.com/gerrylenz/cambene/releases/tag/v0.7.199) liegt ein ZIP für Macs
 mit Apple-Chip ab macOS 13.3: entpacken und `CAMbene.app` starten. macOS
 blockiert die App beim ersten Start, weil sie nicht bei Apple angemeldet ist;
 erlaubt wird sie unter Systemeinstellungen → Datenschutz & Sicherheit. Start,
@@ -87,6 +87,15 @@ Start bis zum fertigen NC-Programm.
   Einmal ganz herum rasten Anfang und Ende aufeinander ein.
 - **Rohrenden:** Gerade, schräge und geformte Enden runder Rohre werden auf der
   Drehachse abgetrennt, mit dem Fräser oder dem Plasmaschneider.
+- **Fenster und Löcher in runden Rohren:** werden von außen gefräst, das Rohr
+  dreht sich dafür passend. Klicke auf eine Kante des Fensters und räume es aus
+  oder schneide es nur am Rand aus.
+- **Eigene Werkzeuge und Werkstoffe:** In der Werkzeugtabelle stehen deine
+  getrennt von den Standard-Werkzeugen, und der Auto-Plan nimmt nur die, die du
+  als vorhanden markiert hast. Werkstoffe mit eigenen Schnittwerten legst du
+  selbst an.
+- **Werkzeuglängensensor (LinuxCNC):** Beim Wechsel von Hand kann das Programm
+  jedes Werkzeug an einem festen Sensor messen.
 - **Gravieren:** genau den Linien nach und so tief, wie es in der Operation
   steht. Ragt eine Zeichnung über das Teil hinaus, endet die Gravur am
   Teilerand.

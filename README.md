@@ -65,7 +65,7 @@ versions come with a portable ZIP for Windows, most recently
 start `CAMbene.exe`. The program is developed and tested on Linux; the
 comparison tests on the reference part also run on Windows.
 
-**macOS (experimental):** [v0.7.129](https://github.com/gerrylenz/cambene/releases/tag/v0.7.129) has a ZIP for Macs with an
+**macOS (experimental):** [v0.7.199](https://github.com/gerrylenz/cambene/releases/tag/v0.7.199) has a ZIP for Macs with an
 Apple chip, macOS 13.3 or newer: unpack it and start `CAMbene.app`. macOS
 blocks the app at the first start because it is not registered with Apple;
 allow it in System Settings → Privacy & Security. Start, import and planning
@@ -85,6 +85,14 @@ are checked automatically.
   Once all the way round, its start and end snap together.
 - **Tube ends:** straight, mitred and shaped ends of round tubes are parted off
   on the rotary axis, with an end mill or the plasma cutter.
+- **Windows and holes in round tubes:** milled from outside with the tube
+  turned to them. Click an edge of a window and clear it or cut it out along
+  its edge.
+- **Your own tools and materials:** the tool table keeps yours apart from the
+  standard ones, and the Auto-Plan takes only those you have ticked as
+  available. Work materials with your own cutting values can be added.
+- **Tool length sensor (LinuxCNC):** when tools are changed by hand, the
+  program can measure each one on a fixed sensor.
 - **Engraving:** exactly along the lines and as deep as the operation says.
   Where a drawing reaches beyond the part, the engraving ends at the part's
   edge.
