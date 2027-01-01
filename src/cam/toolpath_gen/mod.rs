@@ -23,6 +23,7 @@ pub mod profile_turning;
 pub mod rotary_mesh;
 mod strategies;
 mod inner_edges;
+pub(crate) mod corners;
 mod relief;
 pub(crate) use inner_edges::length_on as inner_edge_length;
 pub(crate) use relief::{REST_MIN_MM, cone_ridge, cone_stepover, finishing_cutter};
@@ -1298,6 +1299,7 @@ fn generate_with_rest_ex_mode(
 
     let mut adaptive_stock = false;
     match job.operation_kind {
+        OperationKind::PocketMilling | OperationKind::ContourMilling if job.corners.is_some() => corners::corner_pass(job, &mut b, rest)?,
         // A tool that does not fit, wanted all the same (slots: as ever).
         OperationKind::Engraving | OperationKind::VCarving | OperationKind::PocketMilling if job.tool_anyway.is_some() => {
             engraving::anyway_groove(job, &mut b)?
@@ -1765,13 +1767,14 @@ mod tests {
     use glam::dvec3;
     const CONTOUR_RAMP_DEG_FOR_TEST: f64 = crate::cam::toolpath_gen::strategies::CONTOUR_RAMP_DEG;
 
-    fn sample_job(kind: OperationKind, feature: FeatureKind) -> ToolpathJobSpec {
+    pub(super) fn sample_job(kind: OperationKind, feature: FeatureKind) -> ToolpathJobSpec {
         ToolpathJobSpec {
             adaptive_profile: false,
             helix_bore: false,
             cutter_comp: false,
             rest_finish: false,
             pencil: false,
+            corners: None,
             rows: Default::default(),
             tool_anyway: None,
             start_depth: None,

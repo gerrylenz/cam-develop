@@ -5158,7 +5158,7 @@ fn outside_entries(job: &ToolpathJobSpec, b: &PathBuilder) -> Vec<LocalEntry> {
 /// above it the tool passes over — the part check (14.28) still checks the
 /// path against the real part. Unknown heights (fail-closed inner contours)
 /// block every layer.
-fn pocket_layer_keepouts(job: &ToolpathJobSpec, kh: &[(KeepOut, f64)], z: f64) -> Vec<KeepOut> {
+pub(super) fn pocket_layer_keepouts(job: &ToolpathJobSpec, kh: &[(KeepOut, f64)], z: f64) -> Vec<KeepOut> {
     let allow = job.floor_allowance.max(0.0);
     kh.iter().filter(|(_, h)| z < h + allow - 1e-6).map(|(k, _)| k.clone()).collect()
 }
@@ -5191,7 +5191,7 @@ const ROW_EDGE_EPS_MM: f64 = 1e-4;
 
 /// Radial offset of the island contour pass beyond the keep-out circle [mm]
 /// (the keep-out boundary itself counts as inside).
-const ISLAND_CONTOUR_EPS_MM: f64 = 0.02;
+pub(super) const ISLAND_CONTOUR_EPS_MM: f64 = 0.02;
 
 /// Tool-centre segment lies inside the clearing region (sampled), or inside
 /// the scan bounds when no region polygon exists.
@@ -5764,6 +5764,44 @@ fn tab_gaps(
     Ok((gaps.iter().map(|g| g.2).fold(f64::NEG_INFINITY, f64::max), gaps))
 }
 
+/// A holding tab as an obstacle: no tool closer than `reach` to `at` below
+/// `top` (cut XY / Z).
+pub(crate) struct TabPlace {
+    pub at: (f64, f64),
+    pub reach: f64,
+    pub top: f64,
+}
+
+/// Where the contour before, cut with a tool of radius `r`, left its tabs.
+pub(crate) fn tab_places(
+    job: &ToolpathJobSpec,
+    b: &PathBuilder,
+    tabs: &crate::cam::operations::HoldingTabs,
+    r: f64,
+    z_final: f64,
+) -> Result<Vec<TabPlace>, ToolpathGenError> {
+    let w = b.frame.local(job.wcs.origin);
+    let lp = start_loop_near(&contour_loop_xy(job, b, r)?, (w.x, w.y));
+    let outward = if polygon::signed_area(&lp) >= 0.0 { 1.0 } else { -1.0 };
+    let outward = if job.feature.inner_contour { -outward } else { outward };
+    let (_, gaps) = tab_gaps(job, b, &lp, tabs, r, outward, z_final)?;
+    let at = |s: f64| {
+        let mut s = s;
+        for w in lp.windows(2) {
+            let l = (w[1].0 - w[0].0).plane_len(w[1].1 - w[0].1);
+            if s <= l {
+                let t = s / l.max(1e-12);
+                return (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t);
+            }
+            s -= l;
+        }
+        lp[0]
+    };
+    // (It stands across the whole kerf.)
+    let reach = (0.5 * tabs.width).plane_len(r);
+    Ok(gaps.iter().map(|g| TabPlace { at: at(0.5 * (g.0 + g.1)), reach, top: g.2 }).collect())
+}
+
 /// Stock a tab must have beyond the kerf [mm].
 const TAB_ANCHOR_MM: f64 = 2.0;
 
@@ -6127,7 +6165,7 @@ pub(crate) fn contour_notch_left(job: &ToolpathJobSpec, b: &PathBuilder) -> Opti
 /// M69 — largest chord sagitta of a closed polyline sampled from a curve:
 /// at gently turning vertices (turn < 30°; sharper ones are real corners)
 /// the local radius is ρ ≈ c / (2·sin(θ/2)), the sagitta c²/(8ρ) = c·sin(θ/2)/4.
-fn polyline_max_sagitta(pts: &[(f64, f64)]) -> f64 {
+pub(super) fn polyline_max_sagitta(pts: &[(f64, f64)]) -> f64 {
     let mut ring = pts.to_vec();
     if ring.len() > 1 && ring.first() == ring.last() {
         ring.pop();

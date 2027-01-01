@@ -1462,7 +1462,19 @@ fn page_content(
             if op.kind == crate::cam::OperationKind::FaceMilling {
                 face_finish_card(ui, op);
             }
-            if op.kind == crate::cam::operations::OperationKind::PocketMilling {
+            if op.corners {
+                let d = op.tool_id.and_then(|t| state.cam.tools.get(&t)).map_or(0.0, |t| t.diameter);
+                card(ui, IconKind::StratPocket, t!("op_window.corners.title"), |ui| {
+                    row(ui, t!("op_window.corners.ae"), |ui| {
+                        ui.add(egui::DragValue::new(&mut op.finish.wall_step).speed(0.01).range(0.01..=5.0).max_decimals(2).unit(" mm"));
+                        if d > 1e-6 && crate::ui::chrome::icon_button(ui, "calc", "5 % Dc").clicked() {
+                            op.finish.wall_step = crate::cam::cutting_data::pocket_finish_defaults(d).wall_step;
+                        }
+                    });
+                    ui.label(egui::RichText::new(t!("op_window.corners.note")).small().weak());
+                });
+            }
+            if op.kind == crate::cam::operations::OperationKind::PocketMilling && !op.corners {
                 let tool = op.tool_id.and_then(|t| state.cam.tools.get(&t)).cloned();
                 pocket_finish_card(ui, op, tool.as_ref());
             }
@@ -1514,7 +1526,7 @@ fn page_content(
                     });
                 });
             }
-            let contour = op.kind == crate::cam::operations::OperationKind::ContourMilling;
+            let contour = op.kind == crate::cam::operations::OperationKind::ContourMilling && !op.corners;
             if op.kind == crate::cam::operations::OperationKind::StockClearing {
                 let walls = state
                     .cam_engine
@@ -1591,7 +1603,7 @@ fn page_content(
                     }
                 });
             }
-            if op.kind == crate::cam::operations::OperationKind::PocketMilling {
+            if op.kind == crate::cam::operations::OperationKind::PocketMilling && !op.corners {
                 // M72: dogbone reliefs (released per operation).
                 card(ui, IconKind::StratPocket, t!("op_window.passes.corners"), |ui| {
                     ui.checkbox(&mut op.dogbone, t!("op_window.passes.dogbone"))
@@ -1627,7 +1639,7 @@ fn page_content(
                         );
                 });
             }
-            if op.kind == crate::cam::operations::OperationKind::ContourMilling {
+            if op.kind == crate::cam::operations::OperationKind::ContourMilling && !op.corners {
                 // M69: adaptive profiling (engagement controlled) instead of a
                 // plain contour pass.
                 card(ui, IconKind::StratAdaptive, t!("op_window.passes.profile"), |ui| {

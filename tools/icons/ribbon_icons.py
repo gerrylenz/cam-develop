@@ -306,6 +306,17 @@ ic.stroke(poly([pr.p(-8, -8, 4), pr.p(-8, -8, 12)], False), INK, OW)
 ic.stroke(pr.poly((-8, -8, 12), (8, -8, 12), (8, 8, 12), (-8, 8, 12)), INK, OW)
 add('strat_pocket', svg_of(ic))
 
+# Ecken nacharbeiten: a pocket, the way of the small cutter in its corners.
+ic = Icon('strat_corners', 'Ecken nacharbeiten'); pr = box(30, 30, 12)
+pr.extrude(ic, [[(-15, -15), (15, -15), (15, 15), (-15, 15)], [(-10, -10), (10, -10), (10, 10), (-10, 10)]], 0, 12)
+ic.fill(pr.poly((-10, -10, 7), (10, -10, 7), (10, 10, 7), (-10, 10, 7)), P1)
+ic.fill(pr.poly((-10, -10, 12), (-10, 10, 12), (-10, 10, 7), (-10, -10, 7)), P2)
+ic.fill(pr.poly((-10, -10, 12), (10, -10, 12), (10, -10, 7), (-10, -10, 7)), P3)
+ic.stroke(pr.poly((-10, -10, 12), (10, -10, 12), (10, 10, 12), (-10, 10, 12)), INK, OW)
+for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+    ic.stroke(poly([pr.p(10 * sx, 3 * sy, 12), pr.p(10 * sx, 10 * sy, 12), pr.p(3 * sx, 10 * sy, 12)], False), A3, AW * 1.3)
+add('strat_corners', svg_of(ic))
+
 ic = Icon('strat_adaptive', 'Adaptives Räumen'); pr = box(30, 30, 10)
 pr.box(ic, -15, -15, 0, 15, 15, 10)
 pts = []

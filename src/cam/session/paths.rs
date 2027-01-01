@@ -710,7 +710,7 @@ impl CamSession {
             // the guard, its highest point (M36 — no layer more than ap).
             let job_lowered;
             let sloped = engine.feature(job.feature.feature_id).is_some_and(|f| f.is_tube_window());
-            let job = match guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame, sloped)) {
+            let job = match guard_hf.as_ref().and_then(|hf| outline_material_top(job, hf, &job_frame, sloped || job.corners.is_some())) {
                 Some(s) => {
                     let mut j = job.clone();
                     j.feature.material_top_axis = Some(s);
@@ -718,6 +718,20 @@ impl CamSession {
                     &job_lowered
                 }
                 None => job,
+            };
+            // Ecken nacharbeiten: what stands there now, finely — no air cuts
+            // on an open side or above a face milled before.
+            let with_material;
+            let job = if job.corners.is_some() {
+                let mut j = job.clone();
+                let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles, &mut kept_fine));
+                if let Some(c) = j.corners.as_mut() {
+                    c.material = fine.map(|f| std::sync::Arc::new(f.field));
+                }
+                with_material = j;
+                &with_material
+            } else {
+                job
             };
             // Gravieren / V-Carving start at the stock top, not at the coarse
             // field's; a mantle cut before is known exactly.
@@ -1320,6 +1334,17 @@ impl CamSession {
                             .and_then(|v| {
                                 super::judged_on_fine_field(v, ghf.cell_size_xy(), &tp, job, &params, plan_stock.as_ref(), &job_frame, (&guard_priors, &mantles))
                             })
+                            // What stands in a corner is narrower than the
+                            // shared field's cells: nothing of it is seen
+                            // there. Its layers are judged on the fine one,
+                            // too.
+                            .or_else(|| {
+                                use crate::cam::engagement_guard::{GuardRules, check_toolpath_engagement_rules};
+                                job.corners.as_ref()?;
+                                let fine = plan_stock.as_ref().and_then(|st| fine_guard_field(job.feature.bounds, &job.tool, st, &job_frame, &guard_priors, &mantles, &mut kept_fine))?;
+                                let params = crate::cam::engagement_guard::GuardParams { removal_step: fine.step, ..params };
+                                check_toolpath_engagement_rules(&tp, &fine.field, &params, GuardRules::STEPDOWN)
+                            })
                             .map(|v| v.message_de())
                             .map(|v| {
                                 // A chamfer needs the opening or the outside
@@ -1576,7 +1601,9 @@ impl CamSession {
                             // drowns in them. The balance is then drawn on a
                             // fine grid around the pocket: the stock's own
                             // columns, less what this plan took before.
-                            let mut fine = if turned { None } else { footprint.as_ref().and_then(|(r, _)| self.fine_pocket_volume(vol, r)) };
+                            let mut fine = if turned { None } else { footprint.as_ref().and_then(|(r, _)| {
+                                self.fine_pocket_volume(vol, r).or_else(|| job.corners.as_ref().and_then(|c| self.fine_corner_volume(r, c.cell_mm(0.5 * job.tool.diameter), &guard_priors)))
+                            }) };
                             let before = match fine.as_ref() {
                                 Some(f) => footprint.as_ref().and_then(|(r, reach)| sample(f, r, *reach)),
                                 None => footprint.as_ref().and_then(|(r, reach)| sample(vol, r, *reach)),
@@ -1609,7 +1636,12 @@ impl CamSession {
                                     job.tool.flute_length.max(0.0),
                                 );
                                 if let Some(f) = fine.as_mut() {
-                                    f.apply_toolpath_append(path, 1.0, radius, job_frame.z, profile, job.tool.flute_length.max(0.0));
+                                    let flute = job.tool.flute_length.max(0.0);
+                                    if job.corners.is_some() {
+                                        Self::carve_near(f, path, radius, job_frame.z, profile, flute);
+                                    } else {
+                                        f.apply_toolpath_append(path, 1.0, radius, job_frame.z, profile, flute);
+                                    }
                                 }
                             }
                             let after = match fine.as_ref() {

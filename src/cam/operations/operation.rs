@@ -330,6 +330,10 @@ pub struct CamOperation {
     /// sides (Kehlen nachfahren / pencil, 2026-12-27).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pencil: bool,
+    /// Ecken nacharbeiten (2027-01-01): only the corners a larger cutter of
+    /// the operations before on this pocket or contour did not get into.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub corners: bool,
     /// Runs after this operation of the same feature and kind: a copy after
     /// its original, a finer pencil pass after the coarser one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -742,6 +746,7 @@ impl CamOperation {
             helix_bore: false,
             rest_finish: false,
             pencil: false,
+            corners: false,
             rows: Default::default(),
             surface_level: None,
             rest_of: None,

@@ -670,6 +670,14 @@ impl RestVolume3D {
         }
     }
 
+    /// For a volume whose cells alone are read (a material balance), never
+    /// shown: flat sweeps ([`Self::carve_flat_cylinder_sweep`]) leave the
+    /// display rays as they are. The cells are cut the same.
+    pub(crate) fn cells_only(mut self) -> Self {
+        self.dexel_defer = true;
+        self
+    }
+
     /// M44: largest odd `k ≤` the display rays per cell with `nx·ny·k² ≤ DEXEL_MAX_RAYS`.
     fn plan_dexel_k(nx: usize, ny: usize) -> usize {
         Self::plan_dexel_k_for(

@@ -45,6 +45,7 @@ pub struct DependencyEdge {
 const R_ROUGH: &str = "planning.dep.rough";
 const R_REST_FINISH: &str = "planning.dep.rest_finish";
 const R_PENCIL: &str = "planning.dep.pencil";
+const R_CORNERS: &str = "planning.dep.corners";
 const R_COPY: &str = "planning.dep.copy";
 const R_STOCK: &str = "planning.dep.stock";
 const R_FACE: &str = "planning.dep.face";
@@ -194,12 +195,19 @@ pub fn build_edges_ex(
                     edges.push(DependencyEdge { prerequisite: f.id, dependent: p.id, reason: R_PENCIL });
                 }
             }
+            // Ecken nacharbeiten: after all other cuts along the outline.
+            for (f, c) in [(a, b), (b, a)] {
+                let along = |o: &CamOperation| matches!(o.kind, OperationKind::PocketMilling | OperationKind::ContourMilling);
+                if f.feature_id == c.feature_id && along(f) && along(c) && !f.corners && c.corners {
+                    edges.push(DependencyEdge { prerequisite: f.id, dependent: c.id, reason: R_CORNERS });
+                }
+            }
             // A copy after its original (while both still are the same work:
             // changed into another, the rules above say the order).
             for (o, c) in [(a, b), (b, a)] {
                 if c.runs_after == Some(o.id)
                     && (o.feature_id, o.setup_id, o.kind, o.rough_finish) == (c.feature_id, c.setup_id, c.kind, c.rough_finish)
-                    && (o.rest_finish, o.pencil) == (c.rest_finish, c.pencil)
+                    && (o.rest_finish, o.pencil, o.corners) == (c.rest_finish, c.pencil, c.corners)
                 {
                     edges.push(DependencyEdge { prerequisite: o.id, dependent: c.id, reason: R_COPY });
                 }

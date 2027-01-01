@@ -108,7 +108,12 @@ pub fn run_pocket_strategy(mut req: PocketStrategyRequest) -> PocketStrategyResu
 
     let tool_d = req.job.tool.diameter.max(0.1);
     let mut ledger = ResidualLedger::new();
-    let subs = classify_subregions(&region, &req.stock, tool_d, req.budget.coverage_tolerance);
+    // (Ecken nacharbeiten is one path along the walls, no regions to clear.)
+    let subs = if req.job.corners.is_some() {
+        Vec::new()
+    } else {
+        classify_subregions(&region, &req.stock, tool_d, req.budget.coverage_tolerance)
+    };
 
     let weights = StrategyCostWeights::default();
     let mut decisions = Vec::new();

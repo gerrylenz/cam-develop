@@ -946,6 +946,57 @@ impl CamSession {
         Some(fine)
     }
 
+    /// The material of a pocket whose corners are reworked, on a fine grid:
+    /// what stands in them is narrower than a cell of the plan's volume, its
+    /// balance would be drawn on walls and rounding alone. The stock over the
+    /// outline from its floor up, less every path accepted before. `cell`: its
+    /// cells [mm].
+    pub(super) fn fine_corner_volume(&self, region: &crate::cam::pocket_strategy::PocketRegion, cell: f64, priors: &[GuardPrior]) -> Option<RestVolume3D> {
+        let stock = self.stock.as_ref()?;
+        let first = *region.outer_polyline.first().filter(|_| region.outer_polyline.len() >= 3)?;
+        let (lo, hi) = region.outer_polyline.iter().fold((first, first), |(a, b), p| (a.min(*p), b.max(*p)));
+        let sub = Aabb { min: DVec3::new(lo.x - 1.0, lo.y - 1.0, hi.z - 1.0), max: DVec3::new(hi.x + 1.0, hi.y + 1.0, stock.aabb.max.z) };
+        if sub.size().min_element() <= 1e-9 {
+            return None;
+        }
+        let mut fine = RestVolume3D::from_stock_ex(&stock.window(sub), cell.max(Self::FINE_BALANCE_CELL_MM), Self::FINE_BALANCE_MAX_CELLS).cells_only();
+        for (path, r, profile, axis) in priors {
+            let flute = self.toolpath_flute_length.get(&path.id).copied().unwrap_or(0.0);
+            Self::carve_near(&mut fine, path, *r, *axis, *profile, flute);
+        }
+        Some(fine)
+    }
+
+    /// Takes off `vol` what `path` cuts of it. `vol` is a small window of the
+    /// part: motions that stay clear of it are passed over, and a flat end
+    /// mill is swept exactly instead of stamped every half cell.
+    pub(super) fn carve_near(vol: &mut RestVolume3D, path: &Toolpath, r: f64, axis: DVec3, profile: RemovalProfile, flute: f64) {
+        if path.is_simultaneous() || axis.z < 1.0 - 1e-9 {
+            vol.apply_toolpath_append(path, 1.0, r, axis, profile, flute);
+            return;
+        }
+        let (lo, hi) = (vol.bounds.min, vol.bounds.max);
+        // (The cutter counts up to a cell wider than it is.)
+        let reach = r + vol.cell_size().max_element();
+        let near = |a: DVec3, b: DVec3| {
+            let (min, max) = (a.min(b), a.max(b));
+            min.z <= hi.z && (0..2).all(|k| min[k] - reach <= hi[k] && max[k] + reach >= lo[k])
+        };
+        if matches!(profile, RemovalProfile::FlatEnd) {
+            for w in path.points.windows(2).filter(|w| w[1].motion == crate::cam::toolpath::MotionType::Feed && near(w[0].position, w[1].position)) {
+                vol.carve_flat_cylinder_sweep(w[0].position, w[1].position, axis, r, flute);
+            }
+            return;
+        }
+        let mut part = path.clone();
+        for k in 1..part.points.len() {
+            if !near(path.points[k - 1].position, path.points[k].position) {
+                part.points[k].motion = crate::cam::toolpath::MotionType::Rapid;
+            }
+        }
+        vol.apply_toolpath_append(&part, 1.0, r, axis, profile, flute);
+    }
+
     /// [`crate::cam::stock::trim_path_to_columns`] on the stock an earlier
     /// clamping left, less what this plan took before (`rest`); `false`
     /// when nothing of the path cuts. Unchanged without such a stock.

@@ -141,6 +141,36 @@ pub struct FacingObstaclePoly {
     pub bottom: Option<f64>,
 }
 
+/// A cut along the same outline before this operation.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EarlierCut {
+    /// Radius of its cutter [mm].
+    pub radius: f64,
+    /// Wall allowance it left [mm].
+    pub wall_left: f64,
+}
+
+/// Ecken nacharbeiten: what was cut before.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct CornerJob {
+    pub earlier: Vec<EarlierCut>,
+    /// Holding tabs the contour before left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<crate::cam::operations::HoldingTabs>,
+    /// The material now, finely (set by the session): runs that meet none of
+    /// it are left out. Not known: all are made.
+    #[serde(skip)]
+    pub material: Option<std::sync::Arc<crate::cam::heightfield::HeightField>>,
+}
+
+impl CornerJob {
+    /// Cells [mm] that show what these cutters leave for one of radius `r`.
+    pub fn cell_mm(&self, r: f64) -> f64 {
+        let smallest = self.earlier.iter().map(|e| e.radius).fold(f64::INFINITY, f64::min);
+        (0.15 * (smallest - r)).clamp(0.25, 0.6)
+    }
+}
+
 /// Neutral job description consumed by Phase-9 path generation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolpathJobSpec {
@@ -209,6 +239,10 @@ pub struct ToolpathJobSpec {
     pub rest_finish: bool,
     /// 3D finishing: only along the inner edges (pencil).
     pub pencil: bool,
+    /// Ecken nacharbeiten: what the operations before on this feature left
+    /// (set by the engine; without any the path is refused).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<CornerJob>,
     /// 3D finishing in rows: their direction.
     pub rows: crate::cam::operations::RowDirection,
     /// The tool does not fit the feature, its cut is wanted all the same.
@@ -336,8 +370,9 @@ impl ToolpathJobSpec {
             cutter_comp: op.cutter_comp.is_some(),
             rest_finish: op.rest_finish,
             pencil: op.pencil,
+            corners: op.corners.then(CornerJob::default),
             rows: op.rows,
-            tool_anyway: crate::cam::tool_anyway::accepted(op, feature, tool),
+            tool_anyway: crate::cam::tool_anyway::accepted(op, feature, tool).filter(|_| !op.corners),
             start_depth: None,
             dogbone: op.dogbone,
             tabs: op.tabs,

@@ -2838,7 +2838,8 @@ pub(crate) fn body_breps(doc: Option<&CadDocument>, scene: &Scene) -> BodyBreps 
 /// cuts). `None`: other jobs, no outline, nothing sampled. `sloped`: a
 /// window in a round tube, whose surface falls off across it — its highest
 /// edge lies in that allowance (the first layer was too deep there), so the
-/// outline is taken a cell larger instead: rather a layer in air.
+/// outline is taken a cell larger instead: rather a layer in air. So are the
+/// corners a cutter left, which no cell of the field shows.
 fn outline_material_top(
     job: &crate::cam::toolpath_job::ToolpathJobSpec,
     hf: &HeightField,

@@ -310,6 +310,8 @@ This page lists every limitation the code shows.
     material model is too coarse for it; it only detects a hole that is not
     pre-drilled or not deep enough.
 - No pocket clearing with a tapered mill.
+- Corner rework needs a pocket or contour on the same feature before it, and
+  an end mill or bull nose; the auto plan does not add it.
 - Stock only as a box, rotated box, cylinder or coarse voxel model, not as an
   arbitrary body.
 - If trochoidal clearing is not possible, the program falls back to stock

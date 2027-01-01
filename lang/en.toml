@@ -733,6 +733,11 @@ position = "Position in plan"
 position_value = "{pos} of {total}"
 order_note = "The order follows from planning (dependencies)."
 
+[op_window.corners]
+title = "Corners"
+ae = "Width of cut per pass (ae)"
+note = "In every corner the passes run from the inside out up to the wall. Their number follows from the cutter before."
+
 [op_window.pocket]
 title = "Stock to leave & finishing passes"
 wall_passes = "Wall: passes"
@@ -1681,6 +1686,10 @@ short = "3D finish"
 [cmd."strat.pencil"]
 label = "Pencil finishing (once along the inner edges of the marked surfaces, in addition to the finishing)"
 short = "Pencil"
+
+[cmd."strat.corners"]
+label = "Rework corners (only the corners of the marked pockets and contours with a smaller cutter, in addition to their operations)"
+short = "Corners"
 
 [cmd."strat.chamfer"]
 label = "Chamfer (break edge / model chamfer)"
@@ -3623,6 +3632,10 @@ rest_finish3d_op = "3D rest finishing"
 pencil_op = "Pencil finishing"
 pencil_note = "Once along the inner edges where the cutter touches on two sides at once; after the finishing"
 pencil_worth = "Worth it here: about {length} mm of inner edges"
+corners_op = "Rework corners"
+corners_note = "Rework corners: Ø{d} after Ø{before} — cuts only where the larger cutter did not reach"
+corners_nothing_before = "Nothing to rework here yet — reworking corners needs a pocket or contour before it"
+corners_no_tool = "No end mill smaller than Ø{before} in the tool table that reaches {depth} mm deep"
 rest_finish3d_note = "3D rest finishing: goes only where the Ø{d} ball mill left material; then at most about {left} mm are left on 90 % of the surface"
 rest_finish3d_part_note = "3D rest finishing: goes only where the Ø{d} ball mill left material; calculated on about {area} mm², up to {high} mm high"
 rest3d_note = "Rest roughing with a smaller cutter: clears the hollows and steps the Ø{d} cutter left, before the 3D finishing"
@@ -3653,6 +3666,7 @@ left_hand_thread = "{des}: left-hand thread — no tap, only the core hole is dr
 no_thread_for_tap = "Hole Ø{d} is no core hole of a table thread — enter the thread in the operation"
 
 [planning.alt]
+mill_before_corners = "plan a pocket or contour for this feature first"
 smaller_mill = "add a smaller end mill to the tool table"
 drill_hole = "drill or bore the hole (Drilling tile)"
 counterbore = "Drill hole Ø{bore}, create the counterbore Ø{sink}×{depth} manually with a counterbore tool Ø{sink} or as a circular pocket"
@@ -3690,6 +3704,7 @@ center = "Centre drilling before drilling the same hole"
 core_hole = "Drilling before reaming, tapping or thread milling the same hole"
 rest_finish = "3D rest finishing after the 3D finishing whose rest it takes"
 pencil = "Pencil finishing after the finishing of the same surface"
+corners = "Rework corners after the operations whose corners it takes"
 copy = "The copy after its original, the finer pass after the coarser one"
 rough = "Roughing before finishing on the same feature"
 stock = "Clear the stock before facing the same face"
@@ -5669,6 +5684,13 @@ wall_no_entry = "Wall finishing: no free entry in the cleared area"
 adaptive_profile_uncut = "Adaptive profiling: the adaptive core leaves {uncut} mm² of {target} mm² (narrow material band) — normal contour toolpath"
 rest_pieces_skipped = "Rest material: {n} toolpath piece(s) or pocket part(s) without ramp and without side entry skipped"
 wall_finish_no_passes = "Wall finishing without wall finishing passes"
+corners_nothing_before = "Rework corners: no pocket or contour on this feature before it"
+corners_tool_not_smaller = "Rework corners: Ø{d} is not smaller than the cutter before (Ø{before})"
+corners_nothing_left = "Nothing is left in the corners — the Ø{d} cutter gets everywhere"
+corners_no_way_in = "Rework corners: no free way into the corners"
+corners_done = "{n} corner(s) reworked that Ø{before} did not reach (Ø{d})"
+corners_left = "{n} toolpath piece(s) without a free way there skipped — material stays there"
+corners_at_tab = "The corner at a holding tab stays"
 wall_pass_no_contour = "Wall finishing pass without pocket contour"
 tool_not_fit_wall = "Tool does not fit against the pocket wall"
 pocket_no_entry = "Ø{d} gets into too little of the pocket: most pieces of its path are too short for a ramp — choose a smaller cutter"

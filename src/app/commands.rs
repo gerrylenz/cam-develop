@@ -2171,6 +2171,42 @@ fn r_strat_pencil(s: &mut AppState, _: &mut CommandCtx) {
     }
     s.status = t!("commands.strategy_planned", msg = msg);
 }
+/// Ecken nacharbeiten: the corners of the marked pockets and contours once
+/// more with a smaller cutter, beside the operations they have.
+fn r_strat_corners(s: &mut AppState, _: &mut CommandCtx) {
+    let marked = s.cam_engine.marked_features();
+    if marked.is_empty() {
+        s.status = t!("commands.select_feature").into();
+        return;
+    }
+    if let Err(e) = s.cam.sync_tools_from_library(&mut s.scene) {
+        s.status = t!("commands.tool_table_error", e = e);
+        return;
+    }
+    s.meshes_dirty = true;
+    let tools: Vec<_> = s.cam.tools.values().cloned().collect();
+    let before = op_ids(s);
+    let mut msg = String::new();
+    for pool in tool_pools(s) {
+        s.cam_engine.last_refusals.clear();
+        msg = s.cam_engine.plan_corners(&pool, &tools, s.cam.stock.as_ref(), &marked);
+        if op_ids(s) != before {
+            break;
+        }
+    }
+    if op_ids(s) == before {
+        s.show_refused(&t!("planning.corners_op"), &msg);
+    } else {
+        // What runs after the new ones starts from other rest material.
+        if let Some(i) = s.cam_engine.operation_order.iter().position(|id| !before.contains(id)) {
+            s.invalidate_from(i);
+        }
+        apply_formula_cuts_to_new(s, &before);
+        let body_bb = s.document.as_ref().and_then(|d| d.bounding_box);
+        s.cam_engine.validate_all(&tools, s.cam.stock.as_ref(), body_bb.as_ref());
+    }
+    s.status = t!("commands.strategy_planned", msg = msg);
+}
 /// Gravieren; on wrapped features (lettering in a shaft's mantle) Gravieren
 /// abgewickelt about the rotary axis.
 fn r_strat_engrave(s: &mut AppState, _: &mut CommandCtx) {
@@ -3238,6 +3274,7 @@ static REGISTRY: &[CommandSpec] = &[
     cmd!("strat.steps", Strat3D, None, can_plan_marked, r_strat_steps),
     cmd!("strat.3d", Strat3D, None, can_plan_marked, r_strat_3d),
     cmd!("strat.pencil", Strat3D, None, can_plan_marked, r_strat_pencil),
+    cmd!("strat.corners", StratPocket, None, can_plan_marked, r_strat_corners),
     cmd!("strat.chamfer", StratContour, None, can_plan_marked, r_strat_chamfer),
     cmd!("strat.thread", StratDrill, None, can_plan_marked, r_strat_thread),
     cmd!("strat.ream", StratDrill, None, can_plan_marked, r_strat_ream),

@@ -452,6 +452,7 @@ mod tests {
             cutter_comp: false,
             rest_finish: false,
             pencil: false,
+            corners: None,
             rows: Default::default(),
             tool_anyway: None,
             start_depth: None,

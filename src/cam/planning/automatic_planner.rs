@@ -1299,7 +1299,7 @@ fn reweigh_pocket_tools(
             continue;
         };
         for op in operations.iter_mut().filter(|o| {
-            o.feature_id == fid && o.kind == OperationKind::PocketMilling
+            o.feature_id == fid && o.kind == OperationKind::PocketMilling && !o.corners
         }) {
             let (choice, finish) = match op.rough_finish {
                 RoughFinish::Finish => (&plan.finish, true),
@@ -1341,7 +1341,7 @@ fn reweigh_pocket_tools(
         if let Some((rt, wall_left)) = rough {
             let rough_d = d_of(rt).unwrap_or(0.0);
             for op in operations.iter_mut().filter(|o| {
-                o.feature_id == fid && o.kind == OperationKind::PocketMilling && o.rough_finish == RoughFinish::Finish
+                o.feature_id == fid && o.kind == OperationKind::PocketMilling && !o.corners && o.rough_finish == RoughFinish::Finish
             }) {
                 let finish_d = d_of(op.tool_id).unwrap_or(rough_d);
                 op.finish.wall_passes = crate::cam::cutting_data::pocket_wall_finish_passes(
@@ -1485,6 +1485,72 @@ pub(crate) fn as_pencil(op: &mut CamOperation, feat: &CamFeature, tool: &Cutting
     op.pencil = true;
     op.strategy_notes = vec![t!("planning.pencil_note").into()];
     apply_tool_defaults(op, tool);
+}
+
+/// Turns a pocket or contour operation into Ecken nacharbeiten with `tool`,
+/// after `last`; the smallest cutter before has Ø `before`.
+pub(crate) fn as_corners(op: &mut CamOperation, feat: &CamFeature, tool: &CuttingToolSpec, last: &CamOperation, before: f64) {
+    op.name = t!("planning.op_name", op = t!("planning.corners_op"), feature = feat.name);
+    op.corners = true;
+    op.rough_finish = RoughFinish::Finish;
+    (op.approach, op.depth, op.floor_allowance, op.clearance) = (last.approach, last.depth, last.floor_allowance, last.clearance);
+    op.finish = crate::cam::cutting_data::pocket_finish_defaults(tool.diameter);
+    op.finish.floor_passes = 0;
+    op.strategy_notes.push(t!("planning.corners_note", d = format!("{:.1}", tool.diameter), before = format!("{before:.1}")));
+    apply_tool_defaults(op, tool);
+}
+
+/// The cutter for the corners a cutter of Ø `before` left in `feat` (`last`:
+/// the operation it ran in): the largest that gets into rounded corners
+/// completely, in sharp ones the largest up to half that Ø, else the smallest.
+pub(crate) fn corner_tool<'a>(
+    tools: &'a [CuttingToolSpec],
+    feat: &CamFeature,
+    last: &CamOperation,
+    before: f64,
+    stock: Option<&crate::cam::stock::StockBox>,
+) -> Result<&'a CuttingToolSpec, crate::cam::refusal::Refusal> {
+    use crate::cam::refusal::Refusal;
+    /// Less than this left in all corners together is nothing [mm²].
+    const NOTHING_MM2: f64 = 0.2;
+    /// This share may stay for a still smaller cutter.
+    const ALL_BUT: f64 = 0.02;
+    let frame = crate::cam::cut_frame::CutFrame::from_approach(feat.position, last.approach);
+    let ring = feat.boundary_polyline.iter().map(|p| frame.local_xy(*p)).collect();
+    let outside = last.kind == OperationKind::ContourMilling && !feat.inner_contour && !feat.is_tube_window();
+    let Some(outline) = crate::cam::toolpath_gen::corners::Outline::new(ring, outside) else {
+        return Err(Refusal::new(&feat.name, t!("toolpath_gen.contour_line_missing")));
+    };
+    let r0 = 0.5 * before;
+    if outline.left_for(r0, 0.25 * r0) < NOTHING_MM2 {
+        return Err(Refusal::new(&feat.name, t!("toolpath_gen.corners_nothing_left", d = format!("{before:.1}"))));
+    }
+    let smaller = |t: &&CuttingToolSpec| matches!(t.kind.normalize(t.corner_radius), ToolKind::EndMill | ToolKind::BullNose) && t.diameter > 1e-6 && t.diameter < before - 0.05;
+    let wall = pocket_wall_depth(feat, last.approach, stock);
+    let deep = |d: f64| tools.iter().filter(smaller).filter(|t| t.usable_depth() + 1e-6 >= d).collect::<Vec<_>>();
+    // Its shank above the stock; else once the face round it is milled.
+    let mut fit = deep(wall);
+    if fit.is_empty() {
+        fit = deep(feat.dimensions.depth.max(last.depth));
+    }
+    fit.sort_by(|a, b| {
+        let flat = |t: &CuttingToolSpec| t.kind.normalize(t.corner_radius) == ToolKind::EndMill;
+        b.diameter.total_cmp(&a.diameter).then(flat(b).cmp(&flat(a))).then(a.id.0.cmp(&b.id.0))
+    });
+    let complete = |t: &&&CuttingToolSpec| {
+        let r = 0.5 * t.diameter;
+        outline.left_for(r, 0.5 * r) <= ALL_BUT * outline.left_for(r0, 0.5 * r)
+    };
+    let smallest = fit.last().map(|t| t.diameter);
+    fit.iter()
+        .find(complete)
+        .or_else(|| fit.iter().find(|t| t.diameter <= 0.5 * before + 1e-6))
+        .or_else(|| fit.iter().find(|t| Some(t.diameter) == smallest))
+        .copied()
+        .ok_or_else(|| {
+            let why = t!("planning.corners_no_tool", before = format!("{before:.1}"), depth = format!("{:.1}", feat.dimensions.depth));
+            Refusal::new(&feat.name, why).advise(t!("planning.alt.smaller_mill"))
+        })
 }
 
 /// The ball for the inner edges of `feat`: the one that takes the rest there,

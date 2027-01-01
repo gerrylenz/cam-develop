@@ -389,7 +389,7 @@ pub fn pocket_wall_finish_passes(wall_left: f64, rough_d: f64, finish_d: f64, st
 pub fn match_wall_finish(fin: &mut CamOperation, finish_d: f64, rough: &CamOperation, rough_d: f64) -> Option<u32> {
     use crate::cam::operations::RoughFinish;
     const NOTE: &str = "planning.wall_finish_note";
-    let pocket = |o: &CamOperation, rf| o.kind == OperationKind::PocketMilling && o.rough_finish == rf;
+    let pocket = |o: &CamOperation, rf| o.kind == OperationKind::PocketMilling && !o.corners && o.rough_finish == rf;
     if !pocket(fin, RoughFinish::Finish) || !pocket(rough, RoughFinish::Rough) || fin.feature_id != rough.feature_id {
         return None;
     }

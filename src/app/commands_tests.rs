@@ -507,7 +507,7 @@ fn m54_strategy_tiles_create_operations() {
         // These find what they cut themselves (no marked feature).
         .filter(|id| id.starts_with("strat.") && !["strat.mantle", "strat.turning", "strat.round_mesh", "strat.tube_end", "strat.rough3d_part"].contains(id))
         // (Beside the operations a feature has: its own test.)
-        .filter(|id| *id != "strat.pencil")
+        .filter(|id| !["strat.pencil", "strat.corners"].contains(id))
         .collect();
     assert_eq!(strat.len(), tiles.len());
     let mut s = headless_state();
@@ -4856,4 +4856,88 @@ fn simple_shapes_are_planned_like_any_other_part() {
         let ops: Vec<_> = s.cam_engine.operations.iter().map(|o| (o.name.clone(), o.toolpath_id.is_some(), o.strategy_notes.clone())).collect();
         assert!(!ops.is_empty() && ops.iter().all(|o| o.1), "{kind:?}: {ops:?}");
     }
+}
+
+/// Plans `cmd` and then Ecken nacharbeiten on every feature `want` takes, and
+/// all paths; checks what holds for every corner operation. Their number.
+fn with_corners(s: &mut AppState, cmd: &str, want: impl Fn(&crate::cam::feature::CamFeature) -> bool) -> usize {
+    for f in s.cam_engine.features.iter().filter(|f| want(f)).map(|f| f.id).collect::<Vec<_>>() {
+        for c in [cmd, "strat.corners"] {
+            s.cam_engine.select_feature_only(f);
+            assert_eq!(run(s, c).0, Dispatch::Ran, "{c}: {}", s.status);
+        }
+    }
+    run(s, "plan.toolpaths");
+    let mut n = 0;
+    for o in s.cam_engine.operations.iter().filter(|o| o.corners) {
+        let before = s.cam_engine.operations.iter().find(|p| p.feature_id == o.feature_id && p.kind == o.kind && !p.corners).expect("the operation before stays");
+        let tool = |o: &crate::cam::operations::CamOperation| s.cam.tools[&o.tool_id.expect("a tool")].diameter;
+        assert!(tool(o) < tool(before), "{}: Ø{} after Ø{}", o.name, tool(o), tool(before));
+        let place = |id| s.cam_engine.operation_order.iter().position(|x| *x == id).unwrap();
+        assert!(place(o.id) > place(before.id), "{}: after the larger cutter", o.name);
+        let id = o.toolpath_id.unwrap_or_else(|| panic!("{}: no path: {:?}", o.name, o.strategy_notes));
+        let path = &s.cam.toolpaths[&id];
+        assert!(path.has_cutting_move(), "{}", o.name);
+        // Shorter than the operation before: the corners only.
+        let feed = |p: &crate::cam::toolpath::Toolpath| -> f64 {
+            let cut = p.points.windows(2).filter(|w| w[1].motion == crate::cam::toolpath::MotionType::Feed);
+            cut.map(|w| w[0].position.distance(w[1].position)).sum()
+        };
+        let whole = &s.cam.toolpaths[&before.toolpath_id.expect("the path before")];
+        eprintln!("{}: Ø{} {:.0} mm after Ø{} {:.0} mm {:?}", o.name, tool(o), feed(path), tool(before), feed(whole), o.strategy_notes);
+        // In layers no deeper than the operation's stepdown.
+        let mut z: Vec<f64> = path.points.windows(2)
+            .filter(|w| w[1].motion == crate::cam::toolpath::MotionType::Feed && w[0].position.truncate().distance(w[1].position.truncate()) > 1e-6)
+            .map(|w| w[1].position.z).collect();
+        z.sort_by(f64::total_cmp);
+        z.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        assert!(z.windows(2).all(|w| w[1] - w[0] <= o.stepdown + 1e-6), "{}: layers {z:?}, stepdown {}", o.name, o.stepdown);
+        assert_ne!(s.cam.pocket_export_ok.get(&id), Some(&false), "{}: locked {:?}", o.name, o.strategy_notes);
+        n += 1;
+    }
+    n
+}
+
+/// Ecken nacharbeiten (2027-01-01): after a pocket with a large cutter only
+/// its corners are run along with a smaller one, beside the pocket's own
+/// operation, released like it.
+#[test]
+fn corners_of_a_pocket_are_reworked() {
+    let mut s = headless_state();
+    load_gallery(&mut s);
+    assert_eq!(run(&mut s, "feature.recognize").0, Dispatch::Ran);
+    assert_eq!(run(&mut s, "stock.from_model").0, Dispatch::Ran);
+    s.cam_engine.selected_feature = None;
+    assert!(matches!(run(&mut s, "strat.corners").0, Dispatch::Refused(_)), "without a feature");
+    let t = std::time::Instant::now();
+    assert_eq!(with_corners(&mut s, "strat.pocket", |f| f.name.contains("Tasche")), 4);
+    eprintln!("planned in {:?}", t.elapsed());
+    for o in s.cam_engine.operations.iter().filter(|o| o.corners) {
+        assert_eq!(s.cam.pocket_export_ok.get(&o.toolpath_id.unwrap()), Some(&true), "{}", o.name);
+    }
+    // Clicked once more: the same operation again, not a second one.
+    let f = s.cam_engine.operations.iter().find(|o| o.corners).unwrap().feature_id;
+    s.cam_engine.select_feature_only(f);
+    run(&mut s, "strat.corners");
+    assert_eq!(s.cam_engine.operations.iter().filter(|o| o.corners && o.feature_id == f).count(), 1);
+    assert_eq!(s.cam_engine.operations.iter().filter(|o| !o.corners && o.feature_id == f).count(), 1);
+}
+
+/// The inner corner of an angle's outer contour.
+#[test]
+fn the_inner_corner_of_an_angle_is_reworked() {
+    use glam::DVec3;
+    use opencascade::primitives::Shape;
+    let dir = tempfile::tempdir().unwrap();
+    let step = dir.path().join("angle.step");
+    let a = Shape::box_from_corners(DVec3::ZERO, DVec3::new(80.0, 30.0, 12.0));
+    let b = Shape::box_from_corners(DVec3::ZERO, DVec3::new(30.0, 80.0, 12.0));
+    crate::cad::step_io::write_step(&a.union(&b).into(), &step).unwrap();
+    let mut s = headless_state();
+    let (doc, scene) = StepImporter::new(OcctKernel::new()).import(&step, 0.2).unwrap();
+    s.replace_model(doc, scene);
+    run(&mut s, "feature.recognize");
+    s.stock_spec = crate::cam::stock_spec::StockSpec { x_neg: 3.0, x_pos: 3.0, y_neg: 3.0, y_pos: 3.0, z_neg: 0.0, z_pos: 1.0, ..Default::default() };
+    commands::create_stock_from_spec(&mut s).unwrap();
+    assert_eq!(with_corners(&mut s, "strat.contour", |f| f.kind == crate::cam::FeatureKind::Contour), 1);
 }

@@ -733,6 +733,11 @@ position = "Position im Plan"
 position_value = "{pos} von {total}"
 order_note = "Die Reihenfolge ergibt sich aus der Planung (Abhängigkeiten)."
 
+[op_window.corners]
+title = "Ecken"
+ae = "Zustellung je Gang (ae)"
+note = "Die Gänge laufen in jeder Ecke von innen nach außen bis an die Wand. Wie viele es sind, ergibt sich aus dem Fräser davor."
+
 [op_window.pocket]
 title = "Aufmaß & Schlichtdurchgänge"
 wall_passes = "Wand: Gänge"
@@ -1681,6 +1686,10 @@ short = "Schlichten"
 [cmd."strat.pencil"]
 label = "Kehlen nachfahren (Pencil: einmal entlang der Innenkanten der markierten Flächen, zusätzlich zum Schlichten)"
 short = "Kehlen"
+
+[cmd."strat.corners"]
+label = "Ecken nacharbeiten (nur die Ecken der markierten Taschen und Konturen mit einem kleineren Fräser, zusätzlich zu ihren Operationen)"
+short = "Ecken"
 
 [cmd."strat.chamfer"]
 label = "Fasen (Kante brechen / Modellfase)"
@@ -3623,6 +3632,10 @@ rest_finish3d_op = "3D-Restschlichten"
 pencil_op = "Kehlen nachfahren"
 pencil_note = "Einmal entlang der Innenkanten (Pencil), an denen der Fräser auf zwei Seiten zugleich anliegt; nach dem Schlichten"
 pencil_worth = "Lohnt sich hier: rund {length} mm Innenkanten"
+corners_op = "Ecken nacharbeiten"
+corners_note = "Ecken nacharbeiten: Ø{d} nach Ø{before} — fährt nur dort, wo der größere Fräser nicht hinkam"
+corners_nothing_before = "Hier gibt es noch nichts nachzuarbeiten — Ecken nacharbeiten braucht eine Tasche oder Kontur davor"
+corners_no_tool = "Kein Schaftfräser kleiner als Ø{before} in der Werkzeugtabelle, der {depth} mm tief reicht"
 rest_finish3d_note = "3D-Restschlichten: fährt nur dort, wo der Kugelfräser Ø{d} Material stehen ließ; danach bleiben auf 90 % der Fläche höchstens etwa {left} mm"
 rest_finish3d_part_note = "3D-Restschlichten: fährt nur dort, wo der Kugelfräser Ø{d} Material stehen ließ; berechnet auf etwa {area} mm², bis {high} mm hoch"
 rest3d_note = "Restschruppen mit kleinerem Werkzeug: räumt Hohlkehlen und Stufen, die der Fräser Ø{d} stehen ließ, vor dem 3D-Schlichten"
@@ -3653,6 +3666,7 @@ left_hand_thread = "{des}: Linksgewinde — kein Gewindebohrer, nur das Kernloch
 no_thread_for_tap = "Bohrung Ø{d} ist kein Kernloch eines Tabellengewindes — Gewinde in der Operation angeben"
 
 [planning.alt]
+mill_before_corners = "zuerst Tasche oder Kontur für dieses Feature planen"
 smaller_mill = "kleineren Schaftfräser in die Werkzeugtabelle aufnehmen"
 drill_hole = "die Bohrung bohren oder ausfräsen (Kachel Bohren)"
 counterbore = "Bohrung Ø{bore} bohren, Senkstufe Ø{sink}×{depth} manuell mit Flachsenker Ø{sink} oder als Zirkular-/Kreistasche anlegen"
@@ -3690,6 +3704,7 @@ center = "Zentrieren vor dem Bohren derselben Bohrung"
 core_hole = "Bohren vor dem Reiben, Gewindebohren oder Gewindefräsen derselben Bohrung"
 rest_finish = "3D-Restschlichten nach dem 3D-Schlichten, dessen Rest es nimmt"
 pencil = "Kehlen nachfahren nach dem Schlichten derselben Fläche"
+corners = "Ecken nacharbeiten nach den Operationen, deren Ecken es nimmt"
 copy = "Die Kopie nach ihrem Original, der feinere Durchgang nach dem gröberen"
 rough = "Schruppen vor Schlichten am selben Feature"
 stock = "Rohteil räumen vor Planfräsen derselben Fläche"
@@ -5669,6 +5684,13 @@ wall_no_entry = "Wandschlichten: kein freier Einstieg im geräumten Bereich"
 adaptive_profile_uncut = "Adaptiv profilieren: der adaptive Kern lässt {uncut} mm² von {target} mm² stehen (schmales Materialband) — normale Konturbahn"
 rest_pieces_skipped = "Restmaterial: {n} Bahnstück(e) oder Taschenteil(e) ohne Rampe und ohne seitlichen Einstieg ausgelassen"
 wall_finish_no_passes = "Wand schlichten ohne Wand-Schlichtgänge"
+corners_nothing_before = "Ecken nacharbeiten: davor steht keine Tasche oder Kontur an diesem Feature"
+corners_tool_not_smaller = "Ecken nacharbeiten: Ø{d} ist nicht kleiner als der Fräser davor (Ø{before})"
+corners_nothing_left = "In den Ecken steht nichts mehr — der Fräser Ø{d} kommt überall hin"
+corners_no_way_in = "Ecken nacharbeiten: kein freier Weg in die Ecken"
+corners_done = "{n} Ecke(n) nachgearbeitet, die Ø{before} nicht erreicht hat (Ø{d})"
+corners_left = "{n} Bahnstück(e) ohne freien Weg dorthin ausgelassen — dort bleibt Material stehen"
+corners_at_tab = "An einem Haltesteg bleibt die Ecke stehen"
 wall_pass_no_contour = "Wand-Schlichtgang ohne Taschenkontur"
 tool_not_fit_wall = "Werkzeug passt nicht an die Taschenwand"
 pocket_no_entry = "Ø{d} kommt in zu wenig von der Tasche hinein: Den meisten Bahnstücken fehlt die Länge für eine Rampe — kleineren Fräser wählen"

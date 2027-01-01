@@ -1033,6 +1033,69 @@ impl CamEngine {
         msg
     }
 
+    /// Ecken nacharbeiten: the corners the cutters of each of these pockets and
+    /// contours did not get into once more with a smaller one, beside the
+    /// operations they have. An earlier one with the proposed cutter is
+    /// replaced; one with a tool chosen by hand and a copy stay, those with a
+    /// finer tool after the new one.
+    pub fn plan_corners(&mut self, tools: &[CuttingToolSpec], all_tools: &[CuttingToolSpec], stock: Option<&StockBox>, features: &[FeatureId]) -> String {
+        use crate::cam::planning::automatic_planner as planner;
+        let (mut names, mut refused, mut replaced) = (Vec::new(), Vec::new(), 0);
+        for &fid in features {
+            let Some(feat) = self.feature(fid).cloned() else { continue };
+            let before: Vec<CamOperation> = self
+                .operation_order
+                .iter()
+                .filter_map(|id| self.operation(*id))
+                .filter(|o| o.enabled && !o.corners && runs_along_outline(o, fid))
+                .cloned()
+                .collect();
+            let d_of = |o: &CamOperation| o.tool_id.and_then(|id| all_tools.iter().find(|t| t.id == id)).map(|t| t.diameter);
+            let (Some(last), Some(d)) = (before.last(), before.iter().filter_map(d_of).reduce(f64::min)) else {
+                refused.push(Refusal::new(&feat.name, t!("planning.corners_nothing_before")).advise(t!("planning.alt.mill_before_corners")));
+                continue;
+            };
+            let tool = match planner::corner_tool(tools, &feat, last, d, stock) {
+                Ok(t) => t.clone(),
+                Err(r) => {
+                    refused.push(r);
+                    continue;
+                }
+            };
+            let old: Vec<OperationId> = self.operations.iter().filter(|o| o.feature_id == fid && o.corners && o.runs_after.is_none() && o.tool_id == Some(tool.id)).map(|o| o.id).collect();
+            self.operations.retain(|o| !old.contains(&o.id));
+            for s in &mut self.setups {
+                s.operation_ids.retain(|id| !old.contains(id));
+            }
+            if self.selected_operation.is_some_and(|id| old.contains(&id)) {
+                self.selected_operation = None;
+            }
+            replaced += old.len();
+            let setup = last.setup_id.or_else(|| self.setups.iter().find(|s| s.operation_ids.contains(&last.id)).map(|s| s.id)).or(self.selected_setup);
+            let oid = self.add_operation(fid, last.kind, Some(tool.id), setup);
+            if let Some(op) = self.operations.iter_mut().find(|o| o.id == oid) {
+                planner::as_corners(op, &feat, &tool, last, d);
+            }
+            let finer = |o: &CamOperation| o.tool_id.and_then(|id| all_tools.iter().find(|t| t.id == id)).is_some_and(|t| t.diameter < tool.diameter - 1e-6);
+            for o in self.operations.iter_mut().filter(|o| o.id != oid && o.feature_id == fid && o.corners) {
+                if o.runs_after.is_some_and(|a| old.contains(&a)) || (o.runs_after.is_none() && finer(o)) {
+                    o.runs_after = Some(oid);
+                }
+            }
+            if let Some(f) = self.features.iter_mut().find(|f| f.id == fid) {
+                f.machining = MachiningStatus::Planned;
+            }
+            names.push(feat.name);
+        }
+        self.recompute_order();
+        let mut msg = t!("engine.scoped_plan_done", strategy = t!("planning.corners_op"), n = names.len(), names = names.join(", "), replaced = replaced);
+        if !refused.is_empty() {
+            msg.push_str(&t!("engine.scoped_plan_refused", list = Refusal::list(&refused)));
+        }
+        self.last_refusals = refused;
+        msg
+    }
+
     /// [`Self::run_scoped_plan`] with the bodies' B-Rep (see
     /// [`Self::run_automatic_plan_ex`]).
     pub fn run_scoped_plan_ex(
@@ -1067,6 +1130,8 @@ impl CamEngine {
             .filter(|o| !o.roughs_whole_part())
             // Kehlen nachfahren stands beside them: its own tile replaces it.
             .filter(|o| !o.pencil)
+            // So does Ecken nacharbeiten, after a cut of its kind.
+            .filter(|o| !(o.corners && o.kind == strategy))
             .map(|o| o.id)
             .collect();
         let before = PlanBefore {
@@ -2286,6 +2351,9 @@ impl CamEngine {
                     job.face_rough_job = Some(Box::new(rough));
                 }
             }
+            if op.corners {
+                job.corners = Some(self.cut_before_corners(op, tools));
+            }
             if let Some(d) = self.blind_full_bore_depth(op, feature, tools) {
                 if op.bore_floor {
                     job.start_depth = Some(d);
@@ -2296,6 +2364,25 @@ impl CamEngine {
             jobs.push(job);
         }
         jobs
+    }
+
+    /// Ecken nacharbeiten `op`: the operations before it along the same
+    /// outline, with their cutters.
+    fn cut_before_corners(&self, op: &CamOperation, tools: &[CuttingToolSpec]) -> crate::cam::toolpath_job::CornerJob {
+        let end = self.operation_order.iter().position(|id| *id == op.id).unwrap_or(0);
+        let before: Vec<&CamOperation> = self.operation_order[..end].iter().filter_map(|id| self.operation(*id)).filter(|o| o.enabled && o.feasibility != FeasibilityStatus::Infeasible && runs_along_outline(o, op.feature_id)).collect();
+        crate::cam::toolpath_job::CornerJob {
+            earlier: before
+                .iter()
+                .filter_map(|o| {
+                    let t = o.tool_id.and_then(|id| tools.iter().find(|t| t.id == id))?;
+                    let rough = o.rough_finish == crate::cam::operations::RoughFinish::Rough;
+                    Some(crate::cam::toolpath_job::EarlierCut { radius: 0.5 * t.diameter, wall_left: if rough { o.finish.wall_total() } else { 0.0 } })
+                })
+                .collect(),
+            tabs: before.iter().rev().find(|o| !o.corners).and_then(|o| o.tabs),
+            material: None,
+        }
     }
 
     /// Reiben / Gewindefräsen in a blind hole that is drilled: the depth down
@@ -3184,6 +3271,12 @@ pub(crate) fn face_is_outermost_with_stock(
 /// Rundum 3D roughs only where the stock stands more than this over the
 /// part [mm].
 const ROUND_MESH_STOCK_OVER_MM: f64 = 0.1;
+
+/// An operation that cuts along the outline of this feature: what it leaves
+/// in the corners follows from its cutter.
+fn runs_along_outline(o: &CamOperation, feature: FeatureId) -> bool {
+    o.feature_id == feature && matches!(o.kind, OperationKind::PocketMilling | OperationKind::ContourMilling) && o.tool_anyway.is_none()
+}
 
 /// The stock's stretch along a rotary axis [mm].
 fn stock_along(s: &StockBox, axis: &crate::cam::wrap::WrapAxis) -> (f64, f64) {

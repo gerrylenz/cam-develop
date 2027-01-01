@@ -1411,6 +1411,22 @@ auch, lässt das Fenster aber offen.
 Browser. Klicke dann eine Strategie an, zum Beispiel **Tasche**, **Bohren**
 oder **Kontur**.
 
+**Ecken nacharbeiten:** Ein großer Fräser räumt eine Tasche schnell, lässt in
+den Innenecken aber Material stehen. Das holt ein kleinerer Fräser danach:
+
+1. Plane die Tasche oder Kontur, zum Beispiel mit der Kachel **Tasche**.
+2. Lass das Feature markiert und klicke unter PLANEN → 2D-Fräsen auf
+   **Ecken**.
+3. Klicke auf **Bahnen**.
+
+Die neue Operation läuft nach der Tasche oder Kontur und fährt nur in die
+Ecken, die der große Fräser nicht erreicht hat. Den kleineren Fräser wählt das
+Programm aus der Werkzeugtabelle, du kannst ihn in der Operation ändern. Eine
+spitze Innenecke behält immer den Radius des kleineren Fräsers. An einem
+Haltesteg bleibt die Ecke stehen. Steht in den Ecken nichts mehr, sagt das
+Programm das und legt keine Bahn an. Änderst du den großen Fräser, berechne
+die Bahnen neu. Der Auto-Plan legt diese Operation nicht von selbst an.
+
 Stock-Räumen und Stufenfräsen einer ausgewählten Fläche bleiben bei dieser
 Fläche. Das Aufmaß auf den Nachbarseiten und auf der Oberseite daneben bleibt
 stehen, bis auf einen Streifen von etwa einem Fräserradius. Den Rest nehmen
