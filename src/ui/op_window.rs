@@ -615,6 +615,9 @@ fn cutting_data_page(
     }
     if let Some(t) = &tool {
         let warn = crate::ui::theme::tokens().warning;
+        if t.work_fit == crate::cam::tool::WorkFit::Other {
+            ui.colored_label(warn, t!("op_window.cutting.tool_other_material", tool = t.name, material = state.cam.library_material.label()));
+        }
         for w in cut_warnings(op, t, &machine, state.cam.library_material) {
             ui.colored_label(warn, w);
         }

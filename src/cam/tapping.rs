@@ -90,7 +90,7 @@ pub fn pick_tap(tools: &[CuttingToolSpec], nominal: f64, pitch: f64, length: f64
         .iter()
         .filter(|t| tap_fits(t, nominal, pitch))
         .filter(|t| length <= 0.0 || t.usable_depth() + 1e-6 >= tip_depth(length, pitch))
-        .min_by_key(|t| t.id.0)
+        .min_by_key(|t| (t.work_fit, t.id.0))
 }
 
 /// The thread a tapping operation cuts in `feature` (`depth` the hole

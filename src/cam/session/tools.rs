@@ -8,19 +8,10 @@ impl CamSession {
     pub fn sync_tools_from_library(&mut self, scene: &mut Scene) -> Result<(), SceneError> {
         let specs = self.tool_library.to_session_tools(self.library_material);
         // Drop existing tool scene nodes (catalog is data, not a scene hierarchy).
-        let old_ids: Vec<CadObjectId> = self.tool_objects.values().copied().collect();
-        for id in old_ids {
-            let _ = scene.remove(id);
-        }
-        if let Some(hid) = self.holder_object.take() {
-            let _ = scene.remove(hid);
-        }
-        self.holder_mesh_id = None;
+        self.drop_tool_objects(scene);
         let shown = self.active_tool;
         self.tools.clear();
-        self.tool_objects.clear();
         self.active_tool = None;
-        self.tool_mesh_id = None;
         for spec in specs {
             let id = spec.id;
             self.tools.insert(id, spec);
@@ -42,6 +33,29 @@ impl CamSession {
         Ok(())
     }
 
+    /// Takes every cutter and holder out of the view, also one the session no
+    /// longer knows: a project opened left the tool shown before standing
+    /// there without its holder (2027-01-01).
+    pub(super) fn drop_tool_objects(&mut self, scene: &mut Scene) {
+        let gone: Vec<(CadObjectId, Option<MeshId>)> = scene
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, ObjectKind::CuttingTool | ObjectKind::ToolHolder))
+            .map(|o| (o.id, o.mesh_id))
+            .collect();
+        for (id, mesh) in gone {
+            let _ = scene.remove(id);
+            if let Some(m) = mesh {
+                scene.render_meshes.remove(&m);
+            }
+        }
+        self.tool_objects.clear();
+        self.tool_mesh_id = None;
+        self.holder_object = None;
+        self.holder_mesh_id = None;
+        self.tool_mesh_gpu_dirty = true;
+    }
+
     /// Create viewport mesh + holder for a library tool if missing.
     pub fn ensure_tool_scene(
         &mut self,
@@ -56,11 +70,7 @@ impl CamSession {
             return Ok(());
         }
         // Remove other tool scene nodes — only the active cutter is visualized.
-        let stale: Vec<CadObjectId> = self.tool_objects.values().copied().collect();
-        for oid in stale {
-            let _ = scene.remove(oid);
-        }
-        self.tool_objects.clear();
+        self.drop_tool_objects(scene);
 
         let name = tool.name.clone();
         let mesh_id = MeshId(9_100_000 + self.ids.next());
@@ -87,10 +97,6 @@ impl CamSession {
         self.active_tool = Some(tool_id);
         self.tool_mesh_id = Some(mesh_id);
         self.tool_mesh_gpu_dirty = true;
-        // Another tool: the holder drawn so far is not its holder.
-        if let Some(hid) = self.holder_object.take() {
-            let _ = scene.remove(hid);
-        }
         self.ensure_holder(scene, &tool)?;
         Ok(())
     }

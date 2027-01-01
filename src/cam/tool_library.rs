@@ -947,7 +947,8 @@ fn yes() -> bool {
     true
 }
 
-/// Work material a tool is meant for: only sorts the tool table.
+/// Work material a tool is meant for: sorts the tool table, and the choice of
+/// a tool prefers those for the material of the stock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolWork {
@@ -1008,9 +1009,41 @@ impl ToolWork {
 
     /// The material named in `text`; several give [`Self::Any`], none `None`.
     pub fn named_in(text: &str) -> Option<Self> {
+        match Self::all_in(text)[..] {
+            [] => None,
+            [one] => Some(one),
+            _ => Some(Self::Any),
+        }
+    }
+
+    /// What a tool must be meant for to suit a stock of `m`.
+    fn of_stock(m: Material) -> Vec<Self> {
+        use MaterialGroup as G;
+        let group = match m.group() {
+            G::Wood => Self::Wood,
+            G::Plastic => Self::Plastic,
+            G::AluWrought | G::AluCast => Self::Aluminum,
+            G::Copper => Self::Copper,
+            G::Steel => Self::Steel,
+            G::Stainless => Self::Stainless,
+            G::CastIron => Self::CastIron,
+            G::Composite => Self::Composite,
+            G::Hrsa | G::Titanium => Self::Titanium,
+            G::Hardened => Self::Hardened,
+        };
+        let mut all = vec![group];
+        if let Material::Own(id) = m {
+            all.push(Self::Own(id));
+            all.extend(Self::all_in(m.label()));
+        }
+        all
+    }
+
+    /// Every material named in `text`.
+    fn all_in(text: &str) -> Vec<Self> {
         let mut text = text.to_lowercase();
-        // Coatings, no work materials.
-        for coating in ["titanium nitride", "titannitrid"] {
+        // Coatings and what the tool is made of, no work materials.
+        for coating in ["titanium nitride", "titannitrid", "schnellarbeitsstahl", "high speed steel", "high-speed steel"] {
             text = text.replace(coating, " ");
         }
         let mut found: Vec<Self> = Vec::new();
@@ -1023,7 +1056,7 @@ impl ToolWork {
                 Self::Hardened
             } else if holds(&["stahl"]) || w == "steel" || w == "steels" {
                 Self::Steel
-            } else if starts(&["alu"]) {
+            } else if holds(&["alu"]) && !holds(&["valu"]) {
                 Self::Aluminum
             } else if holds(&["holz", "hölzer", "wood"]) || starts(&["mdf", "laminat"]) {
                 Self::Wood
@@ -1048,11 +1081,7 @@ impl ToolWork {
         if found.iter().any(|m| matches!(m, Self::Stainless | Self::Hardened)) {
             found.retain(|m| *m != Self::Steel);
         }
-        match found[..] {
-            [] => None,
-            [one] => Some(one),
-            _ => Some(Self::Any),
-        }
+        found
     }
 }
 
@@ -1094,6 +1123,30 @@ impl LibraryTool {
             .or_else(|| ToolWork::named_in(&self.name))
             .or_else(|| ToolWork::named_in(&self.description))
             .unwrap_or(ToolWork::Any)
+    }
+
+    /// How it suits a stock of `m`: a name that says the material counts,
+    /// whatever else it says; what was set in the table comes first.
+    pub fn work_fit(&self, m: Material) -> crate::cam::tool::WorkFit {
+        use crate::cam::tool::WorkFit;
+        let set = self.work_material();
+        let mut meant = vec![set];
+        if set == ToolWork::Any {
+            meant = ToolWork::all_in(&self.name);
+            if meant.is_empty() {
+                meant = ToolWork::all_in(&self.description);
+            }
+        } else if let ToolWork::Own(id) = set {
+            meant.extend(ToolWork::of_stock(Material::Own(id)));
+        }
+        let stock = ToolWork::of_stock(m);
+        if meant.iter().any(|w| stock.contains(w)) {
+            WorkFit::Meant
+        } else if set == ToolWork::Any {
+            WorkFit::General
+        } else {
+            WorkFit::Other
+        }
     }
 
     /// Of the catalog „Standard“, which the plan leaves alone (the torch,
@@ -1208,6 +1261,7 @@ impl LibraryTool {
             thread_pitch: if matches!(kind, ToolKind::ThreadMill | ToolKind::Tap) { self.thread_pitch.max(0.0) } else { 0.0 },
             thread_rows: if kind == ToolKind::ThreadMill { self.thread_rows.max(1) } else { 1 },
             centre: centre.map(|c| c.0),
+            work_fit: Default::default(),
         }
     }
 }
@@ -1562,6 +1616,7 @@ impl ToolLibrary {
                 let cuts = self.derive_cuts(t, material);
                 let mut spec = t.to_cutting_spec(&cuts);
                 spec.mount = self.mount_of(t).ok().flatten();
+                spec.work_fit = t.work_fit(material);
                 spec
             })
             .collect()

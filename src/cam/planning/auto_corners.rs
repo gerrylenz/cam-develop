@@ -4,7 +4,7 @@
 //! to size. Where the last cutter of a pocket or a contour still leaves its
 //! radius in corners, a smaller one of the table reworks them.
 
-use super::automatic_planner::{as_corners, corner_outline, corner_tool};
+use super::automatic_planner::{as_corners, corner_outline, corner_tool, extra};
 use crate::cam::cutting_data as cd;
 use crate::cam::feature::CamFeature;
 use crate::cam::operations::{self, CamOperation, OperationKind, RoughFinish};
@@ -81,11 +81,10 @@ fn after_last(ops: &mut Vec<CamOperation>, feat: &CamFeature, tools: &[CuttingTo
     let along = |o: &CamOperation| o.feature_id == feat.id && matches!(o.kind, OperationKind::PocketMilling | OperationKind::ContourMilling);
     let Some(last) = ops.iter().rposition(along) else { return };
     let Some(d) = ops.iter().filter(|o| along(o)).filter_map(|o| tool_of(o, tools)).map(|t| t.diameter).reduce(f64::min) else { return };
-    if tool_of(&ops[last], tools).is_none() {
-        return;
-    }
+    let Some(first) = tool_of(&ops[last], tools) else { return };
     let Some(outline) = corner_outline(feat, &ops[last]) else { return };
-    let Ok(tool) = corner_tool(tools, feat, &ops[last], d, stock) else { return };
+    let tools: Vec<CuttingToolSpec> = tools.iter().filter(|t| extra(t, first)).cloned().collect();
+    let Ok(tool) = corner_tool(&tools, feat, &ops[last], d, stock) else { return };
     if outline.left_for(0.5 * d, 0.5 * tool.diameter) < WORTH_MM2 {
         return;
     }

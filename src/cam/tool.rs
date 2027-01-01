@@ -393,6 +393,40 @@ pub struct CuttingToolSpec {
     /// the cone runs out to. `None`: pointed up to its Ø.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<CentreForm>,
+    /// How it suits the material of the stock (from the tool table, never
+    /// stored: the material may change).
+    #[serde(skip)]
+    pub work_fit: WorkFit,
+}
+
+/// How a tool suits the work material, best first. The choice of a tool
+/// takes the first that does the job in this order, before its size counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum WorkFit {
+    /// Made for it.
+    Meant,
+    /// For all materials, or none is said.
+    #[default]
+    General,
+    /// Made for others only.
+    Other,
+}
+
+impl WorkFit {
+    pub const ALL: [WorkFit; 3] = [Self::Meant, Self::General, Self::Other];
+}
+
+/// Greater: `a` suits the work material better than `b`.
+pub fn by_work(a: &CuttingToolSpec, b: &CuttingToolSpec) -> std::cmp::Ordering {
+    b.work_fit.cmp(&a.work_fit)
+}
+
+/// `tools` without the milling cutters made for other materials, unless
+/// there is no other milling cutter.
+pub fn suited(tools: &[CuttingToolSpec]) -> Vec<CuttingToolSpec> {
+    let other = |t: &CuttingToolSpec| t.work_fit == WorkFit::Other && !t.kind.is_axial();
+    let any = tools.iter().any(|t| !t.kind.is_axial() && !other(t));
+    tools.iter().filter(|t| !any || !other(t)).cloned().collect()
 }
 
 /// Point of a centre drill (DIN 333 form A): a thin pilot with a drill point,
@@ -530,6 +564,7 @@ impl CuttingToolSpec {
             thread_pitch: 0.0,
             thread_rows: 1,
             centre: None,
+            work_fit: WorkFit::General,
         }
     }
 
@@ -562,6 +597,7 @@ impl CuttingToolSpec {
             thread_pitch: 0.0,
             thread_rows: 1,
             centre: None,
+            work_fit: WorkFit::General,
         }
     }
 
@@ -594,6 +630,7 @@ impl CuttingToolSpec {
             thread_pitch: 0.0,
             thread_rows: 1,
             centre: None,
+            work_fit: WorkFit::General,
         }
     }
 

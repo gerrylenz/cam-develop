@@ -623,7 +623,7 @@ pub fn pick_tool(spec: &ThreadSpec, site: &ThreadSite, tools: &[crate::cam::tool
         .iter()
         .filter(|tl| tl.kind == crate::cam::tool::ToolKind::ThreadMill)
         .filter(|tl| ride(&t, site, &tool_of(tl), 5.0).is_ok())
-        .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)))
+        .max_by(|a, b| crate::cam::tool::by_work(a, b).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)))
         .map(|tl| tl.id)
 }
 

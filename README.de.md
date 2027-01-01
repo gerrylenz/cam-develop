@@ -92,8 +92,9 @@ Start bis zum fertigen NC-Programm.
   oder schneide es nur am Rand aus.
 - **Eigene Werkzeuge und Werkstoffe:** In der Werkzeugtabelle stehen deine
   getrennt von den Standard-Werkzeugen. Geplant wird nur mit deinen eigenen, und
-  der Auto-Plan nimmt nur die, die du als vorhanden markiert hast. Werkstoffe mit eigenen Schnittwerten legst du
-  selbst an.
+  der Auto-Plan nimmt nur die, die du als vorhanden markiert hast, zuerst die für
+  den Werkstoff des Rohteils. Werkstoffe mit eigenen Schnittwerten legst du selbst
+  an.
 - **Werkzeuglängensensor (LinuxCNC):** Beim Wechsel von Hand kann das Programm
   jedes Werkzeug an einem festen Sensor messen.
 - **Gravieren:** genau den Linien nach und so tief, wie es in der Operation

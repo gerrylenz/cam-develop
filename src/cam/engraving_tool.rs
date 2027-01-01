@@ -54,13 +54,19 @@ fn line_plan(tool: &CuttingToolSpec, depth: f64) -> Result<EngravePlan, String> 
     Ok(EngravePlan { kind: EngraveKind::Flat, depth, r_top, rings: false, note: None })
 }
 
+/// What a tool less suited to the work material loses in a rank: less than
+/// the kind of tool counts, more than its tip or angle.
+fn unsuited(tool: &CuttingToolSpec, step: f64) -> f64 {
+    step * tool.work_fit as u8 as f64
+}
+
 /// Auto-Plan rank of `tool` along lines (higher is better): the full depth,
 /// a pointed tool, then the finer groove.
 pub fn line_rank(tool: &CuttingToolSpec, depth: f64) -> Option<f64> {
     let p = line_plan(tool, depth).ok()?;
     let share = if depth > 1e-9 { (p.depth / depth).min(1.0) } else { 1.0 };
     let pointed = if p.kind == EngraveKind::Flat { 0.0 } else { 100.0 };
-    (2.0 * p.r_top <= MAX_LINE_GROOVE_MM).then_some(1000.0 * share + pointed - 2.0 * p.r_top)
+    (2.0 * p.r_top <= MAX_LINE_GROOVE_MM).then_some(1000.0 * share + pointed - 2.0 * p.r_top - unsuited(tool, 30.0))
 }
 
 /// How `tool` engraves a stroke `width` wide and `depth` deep.
@@ -140,7 +146,7 @@ pub const MIN_APPROX_DEPTH_MM: f64 = 0.05;
 pub fn engrave_rank(tool: &CuttingToolSpec, width: f64, depth: f64) -> Option<f64> {
     let p = engrave_plan(tool, width, depth).ok()?;
     let tan = tool.engraving_cone().map_or(0.0, |c| c.1);
-    Some(match p.kind {
+    Some(-unsuited(tool, 50.0) + match p.kind {
         EngraveKind::Flat => tool.diameter,
         EngraveKind::Taper | EngraveKind::Point => {
             let share = if depth > 1e-9 { (p.depth / depth).min(1.0) } else { 1.0 };
@@ -172,7 +178,7 @@ pub fn vcarve_rank(tool: &CuttingToolSpec, depth: f64) -> Option<f64> {
     let (tip_r, _) = tool.engraving_cone()?;
     let share = if depth > 1e-9 { (d / depth).min(1.0) } else { 1.0 };
     let point = if tool.kind.normalize(tool.corner_radius) == ToolKind::ChamferMill { 1.0 } else { 0.0 };
-    Some(100.0 * share + 10.0 * point - tip_r)
+    Some(100.0 * share + 10.0 * point - tip_r - unsuited(tool, 12.0))
 }
 
 /// How a tool engraves a wrapped feature (Gravieren abgewickelt, 2026-12-27).

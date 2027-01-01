@@ -52,7 +52,7 @@ pub fn pick_reamer(tools: &[CuttingToolSpec], bore: f64, depth: f64) -> Option<&
     tools
         .iter()
         .filter(|t| reamer_fits(t, bore) && (depth <= 0.0 || t.usable_depth() + 1e-6 >= depth))
-        .min_by(|a, b| (a.diameter - bore).abs().total_cmp(&(b.diameter - bore).abs()).then(a.id.0.cmp(&b.id.0)))
+        .min_by(|a, b| a.work_fit.cmp(&b.work_fit).then((a.diameter - bore).abs().total_cmp(&(b.diameter - bore).abs())).then(a.id.0.cmp(&b.id.0)))
 }
 
 /// The drill that pre-drills a bore Ø `bore` for reaming: allowance within
@@ -72,7 +72,7 @@ pub fn pick_predrill(tools: &[CuttingToolSpec], bore: f64, depth: f64) -> Option
         .min_by(|a, b| {
             let da = ((bore - a.diameter) - mid).abs();
             let db = ((bore - b.diameter) - mid).abs();
-            da.total_cmp(&db).then(a.id.0.cmp(&b.id.0))
+            da.total_cmp(&db).then(a.work_fit.cmp(&b.work_fit)).then(a.id.0.cmp(&b.id.0))
         })
 }
 

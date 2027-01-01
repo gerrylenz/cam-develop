@@ -2047,6 +2047,31 @@ mod project_tests {
         assert_eq!(cutters, 1, "only the torch is on the scene");
     }
 
+    /// 2027-01-01: a project opened left the tool shown before in the view, a
+    /// cutter without a holder in the middle of the part; its other tools
+    /// stood at the origin.
+    #[test]
+    fn a_project_opened_shows_one_tool() {
+        let mut scene = Scene::new();
+        let mut cam = CamSession::new();
+        let ids: Vec<_> = [12.0, 6.0, 4.0].map(|d| cam.add_default_end_mill(&mut scene, d).unwrap()).into();
+        cam.active_tool = Some(ids[1]);
+        let project = cam.to_project(None, &scene);
+        let shown = |s: &Scene, k: ObjectKind| s.objects.iter().filter(|o| o.kind == k).count();
+        // With its model (a new view) and into the view as it is, twice.
+        let mut fresh = Scene::new();
+        cam.active_tool = Some(ids[0]);
+        cam.reset_for_new_document(&mut fresh).unwrap();
+        for s in [&mut fresh, &mut scene] {
+            for _ in 0..2 {
+                cam.apply_project(s, &project).unwrap();
+                assert_eq!((shown(s, ObjectKind::CuttingTool), shown(s, ObjectKind::ToolHolder)), (1, 1));
+                assert_eq!((cam.active_tool, cam.tools.len()), (Some(ids[1]), 3));
+                assert_eq!(cam.tool_objects.keys().copied().collect::<Vec<_>>(), vec![ids[1]]);
+            }
+        }
+    }
+
     #[test]
     fn sync_tool_from_pose_t_switches_pocket() {
         let mut scene = Scene::new();

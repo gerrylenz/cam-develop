@@ -961,6 +961,20 @@ nur eigene Werkzeuge mit Häkchen. Fehlt ein passendes, meldet er es. Solange
 dann dein erstes eigenes an, kommen die Werkzeuge des vorhandenen Plans mit
 ihren Nummern dazu.
 
+Der Auto-Plan achtet auf den **Werkstoff** des Rohteils. Er sucht in dieser
+Reihenfolge und nimmt die nächste Gruppe erst, wenn in der davor keines passt:
+
+1. Werkzeuge für diesen Werkstoff. Steht „Alu“ im Namen, gilt es als
+   Alu-Werkzeug, egal was noch im Namen steht. Bei Holz, Kupfer, Stahl und den
+   anderen ist es genauso. Was du mit **Für Werkstoff** einstellst, geht vor.
+2. Werkzeuge unter **Alle Werkstoffe**.
+3. Werkzeuge für einen anderen Werkstoff. Die Statuszeile sagt dann, wie viele
+   Operationen das betrifft, und im Fenster der Operation steht ein Hinweis.
+
+Der Werkstoff geht vor der Größe: Ein Alu-Fräser Ø 6 mm kommt vor einem Fräser
+Ø 12 mm für alle Werkstoffe. Bei Bohrungen zählt zuerst der Durchmesser, beim
+Gravieren zuerst die Form.
+
 Wählst du eine Bearbeitung selbst, nimmt das Programm zuerst ein vorhandenes
 eigenes Werkzeug und sonst ein anderes eigenes. Im Fenster der Operation
 kannst du jedes eigene Werkzeug wählen. Wählst du dort über die Tabelle eines

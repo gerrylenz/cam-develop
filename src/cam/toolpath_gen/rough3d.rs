@@ -140,7 +140,8 @@ pub(crate) fn steps_cleared(tp: &crate::cam::toolpath::Toolpath) -> bool {
 }
 
 /// Roughing cutter for a 3D roughing `depth` deep (stock top to the lowest
-/// point): flat end mills and bull noses, the largest that reaches the depth;
+/// point): flat end mills and bull noses, the largest that reaches the depth
+/// (one for the work material first);
 /// without one the one that reaches deepest. Ball noses only when nothing
 /// else is there; face mills (short, wide) are never picked.
 pub(crate) fn pick_tool(tools: &[crate::cam::tool::CuttingToolSpec], depth: f64) -> Option<&crate::cam::tool::CuttingToolSpec> {
@@ -157,7 +158,7 @@ pub(crate) fn pick_tool(tools: &[crate::cam::tool::CuttingToolSpec], depth: f64)
             .iter()
             .copied()
             .filter(|t| t.reach_depth() + 1e-6 >= depth)
-            .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)));
+            .max_by(|a, b| crate::cam::tool::by_work(a, b).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)));
         // Equal tools: the lowest id, whatever order the list has.
         if let Some(t) = reaching.or_else(|| {
             pool.iter().copied().max_by(|a, b| a.reach_depth().total_cmp(&b.reach_depth()).then(b.id.0.cmp(&a.id.0)))

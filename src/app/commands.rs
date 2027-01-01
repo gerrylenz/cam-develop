@@ -1677,6 +1677,9 @@ fn auto_plan_take(
     if s.cam.tool_library.numbers_at_hand().is_some() {
         msg = format!("{msg} · {}", t!("commands.own_tools_only", n = tools.len()));
     }
+    if let Some(m) = work_material_said(s) {
+        msg = format!("{msg} · {m}");
+    }
     for k in kept {
         if let Some(o) = s.cam_engine.operation_mut(k.id) {
             (o.feasibility, o.feasibility_before_paths, o.strategy_notes) = (k.feasibility, k.feasibility_before_paths, k.strategy_notes);
@@ -1875,6 +1878,21 @@ pub(crate) fn add_strategy_op(s: &mut AppState, kind: crate::cam::OperationKind)
 
 /// Plans `kind` for `marked` as the strategy tile does (replacing their
 /// operations by its rules). Returns the ids of the new operations.
+/// What the plan took for the material of the stock, where the table tells
+/// its tools apart by it: the operations whose tool is made for another one.
+fn work_material_said(s: &AppState) -> Option<String> {
+    use crate::cam::tool::WorkFit;
+    let material = s.cam.library_material.label();
+    if s.cam.tools.values().all(|t| t.work_fit == WorkFit::General) {
+        return None;
+    }
+    let other = |o: &&crate::cam::operations::CamOperation| o.tool_id.and_then(|t| s.cam.tools.get(&t)).is_some_and(|t| t.work_fit == WorkFit::Other);
+    Some(match s.cam_engine.operations.iter().filter(other).count() {
+        0 => t!("commands.tools_for_material", material = material),
+        n => t!("commands.tools_other_material", material = material, n = n),
+    })
+}
+
 /// Tools for an operation asked for by hand, in turn: the own ones at hand
 /// (with those the plan has already), then every own one. The standard table only
 /// serves while there is no own tool.

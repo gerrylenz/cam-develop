@@ -176,13 +176,8 @@ impl CamSession {
         }
         self.plate = project.machine.plate;
         self.tools.clear();
-        self.tool_objects.clear();
         self.active_tool = None;
-        self.tool_mesh_id = None;
-        self.holder_mesh_id = None;
-        if let Some(hid) = self.holder_object.take() {
-            let _ = scene.remove(hid);
-        }
+        self.drop_tool_objects(scene);
 
         for tp in &project.toolpaths {
             self.add_toolpath(tp.clone(), scene)
@@ -190,8 +185,10 @@ impl CamSession {
         }
 
         for tool in &project.tools {
-            self.add_tool_spec(scene, tool.clone())
-                .map_err(|e| CamProjectError::Other(e.to_string()))?;
+            // (Not stored; a tool of that number with another name is another.)
+            let listed = self.tool_library.tools.iter().find(|t| u64::from(t.number) == tool.id.0 && t.name == tool.name);
+            let work_fit = listed.map_or_else(Default::default, |t| t.work_fit(self.library_material));
+            self.tools.insert(tool.id, crate::cam::tool::CuttingToolSpec { work_fit, ..tool.clone() });
         }
 
         let max_tid = project
@@ -234,7 +231,8 @@ impl CamSession {
             .or_else(|| self.toolpaths.keys().next().copied());
         self.active_tool = project
             .active_tool
-            .or_else(|| self.tools.keys().next().copied());
+            .filter(|id| self.tools.contains_key(id))
+            .or_else(|| self.tools.keys().copied().min_by_key(|id| id.0));
 
         self.playback = ToolpathPlayback {
             progress: project.playback.progress.clamp(0.0, 1.0),
@@ -252,6 +250,10 @@ impl CamSession {
         self.show_stock = v.show_stock;
         self.show_tool_mesh = v.show_tool_mesh;
         self.show_tool_holder = v.show_tool_holder;
+        // Only the active one stands in the view.
+        if let Some(id) = self.active_tool {
+            self.ensure_tool_scene(scene, id).map_err(|e| CamProjectError::Other(e.to_string()))?;
+        }
         self.show_tool_preview = v.show_tool_preview;
         self.show_machining_progress = v.show_machining_progress;
         self.show_remaining_mesh = v.show_remaining_mesh;

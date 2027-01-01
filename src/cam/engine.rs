@@ -11,7 +11,7 @@ use crate::cam::planning::{AutoPlanInput, ManualPlanner, plan_automatic};
 use crate::cam::refusal::Refusal;
 use crate::cam::setup::CamSetup;
 use crate::cam::stock::StockBox;
-use crate::cam::tool::CuttingToolSpec;
+use crate::cam::tool::{CuttingToolSpec, by_work};
 use crate::cam::toolpath_job::ToolpathJobSpec;
 use crate::cam::validation::{ValidationContext, facing_islands, validate_operation};
 use crate::cam::wcs::{WcsFrame, WcsSlot, WcsTable};
@@ -1341,7 +1341,7 @@ impl CamEngine {
                                 .iter()
                                 .filter(|t| engrave && mill(t) && along(t).is_some_and(|d| t.reach_depth() + 1e-6 >= d))
                                 .map(|t| (t, held(t)))
-                                .max_by(|(a, ha), (b, hb)| ha.cmp(hb).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)))
+                                .max_by(|(a, ha), (b, hb)| ha.cmp(hb).then(by_work(a, b)).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)))
                         })
                 } else {
                     tools
@@ -1355,7 +1355,7 @@ impl CamEngine {
                         .max_by(|(a, ha, fa), (b, hb, fb)| {
                             let wide = a.diameter.total_cmp(&b.diameter);
                             let wide = if *fa == WrapFit::Part { wide.reverse() } else { wide };
-                            ha.cmp(hb).then(fa.cmp(fb)).then(wide).then(b.id.0.cmp(&a.id.0))
+                            ha.cmp(hb).then(fa.cmp(fb)).then(by_work(a, b)).then(wide).then(b.id.0.cmp(&a.id.0))
                         })
                         .map(|(t, h, _)| (t, h))
                 };
@@ -1476,8 +1476,8 @@ impl CamEngine {
                 let tool = fits
                     .iter()
                     .filter(|f| f.0.diameter <= widest + 1e-6 && f.2 <= least + SAME_MM)
-                    .max_by(|a, b| a.1.cmp(&b.1).then(a.0.diameter.total_cmp(&b.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0)))
-                    .or_else(|| fits.iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.diameter.total_cmp(&a.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0))));
+                    .max_by(|a, b| a.1.cmp(&b.1).then(by_work(a.0, b.0)).then(a.0.diameter.total_cmp(&b.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0)))
+                    .or_else(|| fits.iter().max_by(|a, b| a.1.cmp(&b.1).then(by_work(a.0, b.0)).then(b.0.diameter.total_cmp(&a.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0))));
                 let Some(&(tool, held, _)) = tool else {
                     refused.push(Refusal::new(&feat.name, t!("tube_end.no_tool", depth = format!("{depth:.1}"))).advise(t!("wrap.add_mill")));
                     continue;
@@ -1524,7 +1524,7 @@ impl CamEngine {
                 let span = stock.map(|s| stock_along(s, &job.axis));
                 let room = crate::cam::holder_room::Obstacles::new(&job, self.chuck_outline.as_ref(), span, crate::cam::holder_room::outline_span(&job));
                 let held = |t: &CuttingToolSpec| room.cleared_by(t, &crate::cam::holder_room::mantle_tips(&job, 0.5 * t.diameter, span));
-                let better = |a: &(&CuttingToolSpec, bool), b: &(&CuttingToolSpec, bool)| a.1.cmp(&b.1).then(a.0.diameter.total_cmp(&b.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0));
+                let better = |a: &(&CuttingToolSpec, bool), b: &(&CuttingToolSpec, bool)| a.1.cmp(&b.1).then(by_work(a.0, b.0)).then(a.0.diameter.total_cmp(&b.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0));
                 let rough = tools
                     .iter()
                     .filter(|t| matches!(t.kind.normalize(t.corner_radius), K::EndMill | K::BullNose))
@@ -1539,7 +1539,7 @@ impl CamEngine {
                     .filter(|t| t.0.diameter <= (0.2 * outer).max(1.0) + 1e-6)
                     .max_by(better)
                     .filter(|t| t.1 || balls.iter().all(|b| !b.1))
-                    .or_else(|| balls.iter().copied().max_by(|a, b| a.1.cmp(&b.1).then(b.0.diameter.total_cmp(&a.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0))));
+                    .or_else(|| balls.iter().copied().max_by(|a, b| a.1.cmp(&b.1).then(by_work(a.0, b.0)).then(b.0.diameter.total_cmp(&a.0.diameter)).then(b.0.id.0.cmp(&a.0.id.0))));
                 let name = feat.name.clone();
                 // No stock over the part (the bar is the stock): nothing to
                 // rough, the finishing alone.
@@ -2771,7 +2771,7 @@ impl CamEngine {
         for id in ids {
             let Some(f) = self.feature(id).cloned() else { continue };
             let most = crate::cam::tube_window::slim_tool_d(&f);
-            let slim: Vec<CuttingToolSpec> = tools.iter().filter(|t| t.diameter <= most + 1e-6).cloned().collect();
+            let slim: Vec<CuttingToolSpec> = crate::cam::tool::suited(tools).into_iter().filter(|t| t.diameter <= most + 1e-6).collect();
             let planned = |e: &Self| e.operations.iter().any(|o| o.feature_id == id);
             let mut plan = |tools: &[CuttingToolSpec]| self.run_scoped_plan_ex(tools, origin_hint, Some(stock), &[id], OperationKind::PocketMilling, body_brep);
             let mut msg = if slim.is_empty() { String::new() } else { plan(&slim) };

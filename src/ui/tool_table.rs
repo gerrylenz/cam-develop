@@ -2258,6 +2258,35 @@ mod tests {
         }
     }
 
+    /// 2027-01-01 (the user): alu in the name is alu whatever else the name
+    /// says, the same for the others; what the table says by hand counts first.
+    #[test]
+    fn a_tool_suits_the_stock_by_its_name() {
+        use crate::cam::tool::WorkFit::{General, Meant, Other};
+        let base = crate::cam::tool_library::ToolLibrary::default().tools[0].clone();
+        let fit = |name: &str, work: Option<ToolWork>, m: Material| {
+            LibraryTool { name: name.into(), description: String::new(), work, ..base.clone() }.work_fit(m)
+        };
+        for (name, work, m, want) in [
+            ("VHM-Einschneider für Aluminium (DLC) D6", None, Material::Al7075, Meant),
+            ("Alu Schrupper XY-200", None, Material::AluminumCast, Meant),
+            ("UniAlu D6", None, Material::Aluminum, Meant),
+            ("Fräser für Alu und Messing", None, Material::Aluminum, Meant),
+            ("Fräser für Alu und Messing", None, Material::Copper, Meant),
+            ("Fräser für Alu und Messing", None, Material::Wood, General),
+            ("Fräser für Alu und Messing", Some(ToolWork::Any), Material::Aluminum, Meant),
+            ("VHM-Fräser für Holz D6", None, Material::Mdf, Meant),
+            ("VHM-Fräser für Holz D6", None, Material::Copper, Other),
+            ("End mill 6", None, Material::Copper, General),
+            ("End mill 6", Some(ToolWork::Copper), Material::Copper, Meant),
+            ("Alu D6", Some(ToolWork::Wood), Material::Aluminum, Other),
+            ("Bohrer Schnellarbeitsstahl D6", None, Material::Aluminum, General),
+            ("Best value D6", None, Material::Aluminum, General),
+        ] {
+            assert_eq!(fit(name, work, m), want, "{name} {work:?} in {m:?}");
+        }
+    }
+
     #[test]
     fn new_tool_never_replaces_another() {
         let mut s = AppState::new();

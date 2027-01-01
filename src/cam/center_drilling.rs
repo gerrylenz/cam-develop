@@ -71,7 +71,7 @@ pub fn pick(tools: &[CuttingToolSpec], bore: f64) -> Option<&CuttingToolSpec> {
     let centre = || tools.iter().filter(|t| t.kind == ToolKind::CenterDrill);
     centre()
         .filter(|t| t.diameter + 1e-6 >= bore)
-        .min_by(|a, b| a.diameter.total_cmp(&b.diameter).then(a.id.0.cmp(&b.id.0)))
+        .min_by(|a, b| a.work_fit.cmp(&b.work_fit).then(a.diameter.total_cmp(&b.diameter)).then(a.id.0.cmp(&b.id.0)))
         .or_else(|| centre().max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0))))
 }
 

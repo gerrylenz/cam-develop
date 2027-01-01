@@ -452,7 +452,7 @@ fn pick_reaching<'a>(
         let held = holder.is_none_or(|h| f.left_and_reach(c, a, h).1 <= t.reach_depth() + 1e-6);
         flutes <= t.usable_depth() + 1e-6 && held && f.tips(c, a).iter().any(|x| x.is_finite())
     };
-    let better = |a: &&crate::cam::tool::CuttingToolSpec, b: &&crate::cam::tool::CuttingToolSpec| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0));
+    let better = |a: &&crate::cam::tool::CuttingToolSpec, b: &&crate::cam::tool::CuttingToolSpec| crate::cam::tool::by_work(a, b).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0));
     let rough = tools
         .iter()
         .copied()
@@ -465,7 +465,7 @@ fn pick_reaching<'a>(
         .filter(|t| t.kind.normalize(t.corner_radius) == K::BallMill)
         .filter_map(|t| Cutter::of(t).filter(|c| reaches(t, *c, 0.0)).map(|c| (t, f.left_and_reach(c, 0.0, c.r).0)))
         .collect();
-    let finish = balls.iter().filter(|b| b.1 <= 0.1).map(|b| b.0).max_by(better).or_else(|| balls.iter().map(|b| b.0).min_by(|a, b| a.diameter.total_cmp(&b.diameter).then(a.id.0.cmp(&b.id.0))));
+    let finish = balls.iter().filter(|b| b.1 <= 0.1).map(|b| b.0).max_by(better).or_else(|| balls.iter().map(|b| b.0).min_by(|a, b| a.work_fit.cmp(&b.work_fit).then(a.diameter.total_cmp(&b.diameter)).then(a.id.0.cmp(&b.id.0))));
     (rough, finish)
 }
 

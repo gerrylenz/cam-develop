@@ -178,7 +178,9 @@ pub fn build_edges_ex(
                 if d.feature_id == f.feature_id
                     && d.kind == OperationKind::Drilling
                     && !d.bore_floor
-                    && matches!(f.kind, OperationKind::Reaming | OperationKind::Tapping | OperationKind::ThreadMilling)
+                    // (The floor of a bore too: with the cutter of another
+                    // operation it went before the drill, 2027-01-01.)
+                    && (f.bore_floor || matches!(f.kind, OperationKind::Reaming | OperationKind::Tapping | OperationKind::ThreadMilling))
                 {
                     edges.push(DependencyEdge { prerequisite: d.id, dependent: f.id, reason: R_CORE_HOLE });
                 }
@@ -767,6 +769,25 @@ mod tests {
             assert_eq!(order_operations(&ops), ids(&[2, 3, 1]), "{kind:?}");
             assert_eq!(order_operations_with(&ops, true, &|_| false), ids(&[2, 3, 1]), "{kind:?}");
         }
+    }
+
+    /// The floor of a bore is planed after its drilling, also where the
+    /// operation before uses the same cutter (2027-01-01: it went first and
+    /// met the full hole).
+    #[test]
+    fn a_bore_is_drilled_before_its_floor() {
+        let op = |id: u64, kind: OperationKind, feat: u64, tool: u64| {
+            let mut o = CamOperation::base(OperationId(id), kind, "O", FeatureId(feat));
+            o.tool_id = Some(ToolId(tool));
+            o.setup_id = Some(SetupId(1));
+            o.sequence = id as u32;
+            o
+        };
+        let mut floor = op(3, OperationKind::Drilling, 10, 6);
+        (floor.helix_bore, floor.bore_floor) = (true, true);
+        let ops = [op(1, OperationKind::PocketMilling, 11, 6), op(2, OperationKind::Drilling, 10, 8), floor];
+        let ids = |v: &[u64]| v.iter().map(|i| OperationId(*i)).collect::<Vec<_>>();
+        assert_eq!(order_operations(&ops), ids(&[1, 2, 3]));
     }
 
     /// The outer contour: after drilling (as shipped), at the very end with

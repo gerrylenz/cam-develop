@@ -7,7 +7,7 @@ use crate::cam::setup::CamSetup;
 use crate::cam::stock::StockBox;
 use crate::cam::strategy::{StrategyVerdict, evaluate_strategy};
 use crate::cam::tolerance::dirs_codirectional;
-use crate::cam::tool::{CuttingToolSpec, ToolKind};
+use crate::cam::tool::{CuttingToolSpec, ToolKind, WorkFit, by_work};
 use crate::cam::validation::max_facing_tool_diameter;
 use crate::cam::wcs::WcsFrame;
 use crate::scene::object_id::{FeatureId, IdGenerator, OperationId, SetupId, ToolId};
@@ -307,6 +307,31 @@ pub(crate) fn inner_corner_count(poly: &[DVec3], axis: DVec3) -> usize {
         .count()
 }
 
+/// How well a cutter suits the work material where a flat one is asked for:
+/// a ball mill made for it is no reason to leave a flat one.
+fn flat_fit(t: &CuttingToolSpec) -> WorkFit {
+    if t.kind == ToolKind::BallMill { t.work_fit.max(WorkFit::General) } else { t.work_fit }
+}
+
+/// The best answer of `pick` among the tools made for the work material,
+/// else among those for all, else among those for others: the first that is
+/// `good`. Without a good one: `pick` among all tools.
+fn first_by_work<T>(
+    tools: &[CuttingToolSpec],
+    pick: impl Fn(&[CuttingToolSpec]) -> Option<T>,
+    good: impl Fn(&T) -> bool,
+) -> Option<T> {
+    if tools.iter().any(|t| flat_fit(t) != flat_fit(&tools[0])) {
+        for fit in WorkFit::ALL {
+            let some: Vec<CuttingToolSpec> = tools.iter().filter(|t| flat_fit(t) == fit).cloned().collect();
+            if let Some(r) = (!some.is_empty()).then(|| pick(&some)).flatten().filter(&good) {
+                return Some(r);
+            }
+        }
+    }
+    pick(tools)
+}
+
 fn pick_tool(
     tools: &[CuttingToolSpec],
     kind: OperationKind,
@@ -339,7 +364,9 @@ fn pick_tool(
         None
     };
 
-    let mut best: Option<(ToolId, f64)> = None;
+    // (Made for the work material first: a whole number, the score counts
+    // among equals.)
+    let mut best: Option<(ToolId, (i32, f64))> = None;
     for t in tools {
         // Gravieren (accepted 2026-12-07): an engraving point or taper mill
         // that roughly fits (the deepest), an end mill only without one;
@@ -355,10 +382,10 @@ fn pick_tool(
             }
             let better = match best {
                 None => true,
-                Some((bid, s)) => score > s || (score == s && t.id.0 < bid.0),
+                Some((bid, (_, s))) => score > s || (score == s && t.id.0 < bid.0),
             };
             if better {
-                best = Some((t.id, score));
+                best = Some((t.id, (0, score)));
             }
             continue;
         }
@@ -376,10 +403,10 @@ fn pick_tool(
             };
             let better = match best {
                 None => true,
-                Some((bid, s)) => score > s || (score == s && t.id.0 < bid.0),
+                Some((bid, (_, s))) => score > s || (score == s && t.id.0 < bid.0),
             };
             if better {
-                best = Some((t.id, score));
+                best = Some((t.id, (0, score)));
             }
             continue;
         }
@@ -406,7 +433,8 @@ fn pick_tool(
             // Closest Ø to the hole; prefer Drill over EndMill on ties.
             let mismatch = (t.diameter - target).abs();
             let kind_bonus = if t.kind == ToolKind::Drill { 0.01 } else { 0.0 };
-            -(mismatch) + kind_bonus
+            // (The Ø first; of the same one that for the work material.)
+            (0, -(mismatch) + kind_bonus - 1e-3 * f64::from(t.work_fit as u8))
         } else {
             // Milling: largest tool that still fits.
             if width.is_finite() && t.diameter > width + 1e-6 {
@@ -426,9 +454,10 @@ fn pick_tool(
                 && feature.round_bottom_radius.is_none()
                 && width.is_finite()
                 && t.diameter > width * crate::cam::validation::tool_validation::NEARLY_WIDE_SHARE;
-            t.diameter + kind_bonus - if full_width { 1.0e4 } else { 0.0 }
+            let fit = if want == ToolKind::BallMill { t.work_fit } else { flat_fit(t) };
+            (-i32::from(fit as u8) - if full_width { 10 } else { 0 }, t.diameter + kind_bonus)
         };
-        // Higher score wins; equal scores → lowest ToolId (deterministic,
+        // The better suited wins, then the higher score; equal scores → lowest ToolId (deterministic,
         // whatever the order of `tools`).
         let better = match best {
             None => true,
@@ -663,6 +692,12 @@ fn pick_pocket_tool_by_clearance_any(
     tools: &[CuttingToolSpec],
     pocket: &SeenPocket<'_>,
 ) -> Option<PocketToolChoice> {
+    first_by_work(tools, |t| pick_pocket_tool_of(t, pocket), |(_, share)| *share >= ROUGH_MIN_REACH - 1e-9).map(|(c, _)| c)
+}
+
+/// The choice among `tools`, whatever they are made for, and the share of
+/// the pocket it reaches (1: gets everywhere).
+fn pick_pocket_tool_of(tools: &[CuttingToolSpec], pocket: &SeenPocket<'_>) -> Option<(PocketToolChoice, f64)> {
     use crate::cam::pocket_strategy::{AccessClass, evaluate_cluster_clearance, required_free_width_mm};
     let feature = &pocket.seen;
     let region = pocket.region();
@@ -721,7 +756,7 @@ fn pick_pocket_tool_by_clearance_any(
             clr.access
         };
         match access {
-            AccessClass::Accessible => return Some(make(AccessClass::Accessible)),
+            AccessClass::Accessible => return Some((make(AccessClass::Accessible), 1.0)),
             AccessClass::Restricted => {
                 let r = t.diameter * 0.5 + POCKET_ROUGH_WALL_MM;
                 let frac = if region.islands.is_empty() {
@@ -744,7 +779,7 @@ fn pick_pocket_tool_by_clearance_any(
         .or_else(|| restricted.iter().max_by(|a, b| a.1.total_cmp(&b.1)))?;
     let (mut c, f) = best.clone();
     c.note.push_str(&t!("planning.reaches_area", pct = format!("{:.0}", f * 100.0)));
-    Some(c)
+    Some((c, f))
 }
 
 /// Reachable share of a pocket with islands for a tool of radius `r`: the
@@ -945,6 +980,17 @@ fn pocket_tool_plan_any(
     used: &[ToolId],
     outside: OutsideEntryCheck<'_>,
 ) -> Option<PocketToolPlan> {
+    first_by_work(tools, |t| pocket_tool_plan_of(t, pocket, used, outside), |(_, good)| *good).map(|(p, _)| p)
+}
+
+/// The plan with `tools`, whatever they are made for, and whether it is a
+/// good one: a cutter that gets in clears at least [`ROUGH_MIN_REACH`].
+fn pocket_tool_plan_of(
+    tools: &[CuttingToolSpec],
+    pocket: &SeenPocket<'_>,
+    used: &[ToolId],
+    outside: OutsideEntryCheck<'_>,
+) -> Option<(PocketToolPlan, bool)> {
     use crate::cam::pocket_strategy::AccessClass;
     let feature = pocket.feature;
     // Candidates with their access class (same rules as the clearance pick).
@@ -1088,6 +1134,7 @@ fn pocket_tool_plan_any(
             };
         }
     }
+    let good = any_entry && best.is_some();
     let rough = match best {
         Some((time, t, ac, frac)) => PocketToolChoice {
             tool_id: t.id,
@@ -1115,7 +1162,7 @@ fn pocket_tool_plan_any(
     for n in &entry_rejected {
         note.push_str(&t!("planning.tradeoff_item", item = n));
     }
-    Some(PocketToolPlan { rough, finish, note })
+    Some((PocketToolPlan { rough, finish, note }, good))
 }
 
 /// A pocket path the engagement guard refused (2026-12-18): the next cutter
@@ -1415,6 +1462,12 @@ fn no_face_tool(max_d: Option<f64>) -> String {
     }
 }
 
+/// May `t` do more than asked for after `first`? Not one made for another
+/// material, where `first` is not.
+pub(super) fn extra(t: &CuttingToolSpec, first: &CuttingToolSpec) -> bool {
+    t.work_fit <= first.work_fit.max(WorkFit::General)
+}
+
 /// Ball mill(s) of a 3D finishing ([`choose_finish_ball`]).
 pub(crate) struct FinishBall {
     /// `None`: no ball mill reaches the feature's depth.
@@ -1437,9 +1490,10 @@ pub(crate) fn choose_finish_ball(
 ) -> FinishBall {
     let mut out = FinishBall { ball: pick_tool(tools, OperationKind::ThreeDFinishing, feat, None), note: None, rest: None };
     let Some(t) = out.ball.and_then(|tid| tools.iter().find(|t| t.id == tid)) else { return out };
-    // Smaller ones must cut down to the surface's lowest point.
-    let reaches = |s: &&CuttingToolSpec| s.kind == ToolKind::BallMill && s.usable_depth() + 1e-6 >= feat.dimensions.depth;
-    let of = |d: f64| tools.iter().filter(reaches).filter(|s| (s.diameter - d).abs() < 1e-6).min_by_key(|s| s.id.0).map(|s| s.id);
+    // Smaller ones must cut down to the surface's lowest point; they are
+    // extra, so none made for another material.
+    let reaches = |s: &&CuttingToolSpec| s.kind == ToolKind::BallMill && s.usable_depth() + 1e-6 >= feat.dimensions.depth && extra(s, t);
+    let of = |d: f64| tools.iter().filter(reaches).filter(|s| (s.diameter - d).abs() < 1e-6).min_by_key(|s| (s.work_fit, s.id.0)).map(|s| s.id);
     let smaller = tools.iter().filter(reaches).map(|s| s.diameter).filter(|d| *d < t.diameter - 1e-6);
     if !crate::cam::feature_recognition::freeform::is_relief(feat) {
         out.rest = parts
@@ -1511,7 +1565,8 @@ pub(crate) fn corner_outline(feat: &CamFeature, last: &CamOperation) -> Option<c
 
 /// The cutter for the corners a cutter of Ø `before` left in `feat` (`last`:
 /// the operation it ran in): the largest that gets into rounded corners
-/// completely, in sharp ones the largest up to half that Ø, else the smallest.
+/// completely, in sharp ones the largest up to half that Ø, else the smallest;
+/// one for the work material before the others.
 pub(crate) fn corner_tool<'a>(
     tools: &'a [CuttingToolSpec],
     feat: &CamFeature,
@@ -1548,9 +1603,12 @@ pub(crate) fn corner_tool<'a>(
         outline.left_for(r, 0.5 * r) <= ALL_BUT * outline.left_for(r0, 0.5 * r)
     };
     let smallest = fit.last().map(|t| t.diameter);
-    fit.iter()
-        .find(complete)
-        .or_else(|| fit.iter().find(|t| t.diameter <= 0.5 * before + 1e-6))
+    WorkFit::ALL
+        .iter()
+        .find_map(|w| {
+            let of = || fit.iter().filter(|t| t.work_fit == *w);
+            of().find(complete).or_else(|| of().find(|t| t.diameter <= 0.5 * before + 1e-6))
+        })
         .or_else(|| fit.iter().find(|t| Some(t.diameter) == smallest))
         .copied()
         .ok_or_else(|| {
@@ -1565,8 +1623,8 @@ pub(crate) fn pencil_ball(tools: &[CuttingToolSpec], choice: &FinishBall, feat: 
     let first = tools.iter().find(|t| Some(t.id) == choice.ball)?;
     let smaller = tools
         .iter()
-        .filter(|t| t.kind == ToolKind::BallMill && t.diameter < first.diameter - 1e-6 && t.usable_depth() + 1e-6 >= feat.dimensions.depth)
-        .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)));
+        .filter(|t| t.kind == ToolKind::BallMill && t.diameter < first.diameter - 1e-6 && t.usable_depth() + 1e-6 >= feat.dimensions.depth && extra(t, first))
+        .max_by(|a, b| by_work(a, b).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)));
     Some(choice.rest.as_ref().map(|(id, _)| *id).or(smaller.map(|t| t.id)).unwrap_or(first.id))
 }
 
@@ -2174,7 +2232,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
         } else if cuts_inside(feat, kind) {
             // Inside an opening: the cutter must fit its narrowest width. A
             // window in a tube: a slim one where there is, as for clearing it.
-            let slim = Some(crate::cam::tube_window::slim_tool_d(feat)).filter(|d| feat.is_tube_window() && pick_tool(input.tools, kind, feat, Some(*d)).is_some());
+            let slim = Some(crate::cam::tube_window::slim_tool_d(feat)).filter(|d| feat.is_tube_window() && pick_tool(&crate::cam::tool::suited(input.tools), kind, feat, Some(*d)).is_some());
             Some(slim.unwrap_or_else(|| inner_contour_max_tool_d(feat)))
         } else if let Some((_, gap)) =
             (kind == OperationKind::ContourMilling).then(|| crate::cam::validation::pocket_around_boss(feat, input.features)).flatten()
@@ -2216,7 +2274,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                 .tools
                 .iter()
                 .filter(|t| crate::cam::chamfer::chamfer_cut(t, &params, feat.chamfer.as_ref()).is_ok())
-                .min_by(|a, b| a.diameter.total_cmp(&b.diameter).then(a.id.0.cmp(&b.id.0)))
+                .min_by(|a, b| a.work_fit.cmp(&b.work_fit).then(a.diameter.total_cmp(&b.diameter)).then(a.id.0.cmp(&b.id.0)))
                 .map(|t| t.id)
         } else {
             pick_tool(input.tools, kind, feat, max_d)
@@ -2635,7 +2693,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             // than the ball leaves hollows and steps the ball would take in
             // one go — a smaller cutter (at most the ball's Ø) roughs them
             // first.
-            let ball_d = ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid)).map(|t| t.diameter);
+            let ball_spec = ball.and_then(|tid| input.tools.iter().find(|t| t.id == tid));
+            let ball_d = ball_spec.map(|t| t.diameter);
             if let (Some(rd), Some(bd)) = (rough_d, ball_d) {
                 if rd > bd + 1e-6 {
                     let depth = match (stock_top, feat.bounds) {
@@ -2643,7 +2702,7 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
                         _ => feat.dimensions.depth,
                     };
                     let small: Vec<crate::cam::tool::CuttingToolSpec> =
-                        input.tools.iter().filter(|t| t.diameter <= bd + 1e-6).cloned().collect();
+                        input.tools.iter().filter(|t| t.diameter <= bd + 1e-6 && ball_spec.is_none_or(|b| extra(t, b))).cloned().collect();
                     if let Some(tool) = crate::cam::toolpath_gen::rough3d::pick_tool(&small, depth) {
                         let mut rest = operations::defaults_for_feature_as(
                             OperationId(ids.next()),
@@ -3046,8 +3105,8 @@ pub(crate) fn pick_helix_bore_tool<'a>(
             .max(crate::cam::entry_calc::min_helix_path_r(t));
             t.diameter > 0.5 && ring >= min_ring
         })
-        // Same Ø: the lowest T number.
-        .max_by(|a, b| a.diameter.total_cmp(&b.diameter).then(b.id.0.cmp(&a.id.0)))
+        // One for the work material first; same Ø: the lowest T number.
+        .max_by(|a, b| by_work(a, b).then(a.diameter.total_cmp(&b.diameter)).then(b.id.0.cmp(&a.id.0)))
 }
 
 /// Bohrungsgrund planen: the largest flat end mill (no corner radius) that
@@ -3171,6 +3230,50 @@ mod tests {
         let ball = |id: u64, d: f64| CuttingToolSpec { kind: ToolKind::BallMill, ..em(id, d) };
         let balls = vec![ball(5, 8.0), ball(6, 6.0)];
         assert_eq!(pick_tool(&balls, OperationKind::SlotMilling, &round, None), Some(ToolId(5)));
+    }
+
+    /// 2027-01-01: a cutter for the work material before a larger one for
+    /// all, that before one for another material; the next group only where
+    /// none of the one before does it.
+    #[test]
+    fn a_cutter_for_the_work_material_comes_first() {
+        let tool = |id: u64, d: f64, flute: f64, work_fit: WorkFit| CuttingToolSpec {
+            flute_length: flute,
+            overall_length: 90.0,
+            work_fit,
+            ..CuttingToolSpec::end_mill(ToolId(id), format!("EM{d}"), d)
+        };
+        let tools = [tool(1, 12.0, 30.0, WorkFit::Other), tool(2, 10.0, 30.0, WorkFit::General), tool(3, 6.0, 15.0, WorkFit::Meant), tool(4, 4.0, 12.0, WorkFit::Meant)];
+        let pocket = |w: f64, h: f64, depth: f64| {
+            let mut f = pocket_with(&[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h), (0.0, 0.0)]);
+            (f.dimensions.primary, f.dimensions.secondary, f.dimensions.depth) = (w, h, depth);
+            f
+        };
+        let plan = |tools: &[CuttingToolSpec], f: &CamFeature| {
+            let p = pocket_tool_plan(tools, f, DVec3::Z, &[f.clone()], None, &[], None, &no_outside_entry).unwrap();
+            (p.rough.tool_id.0, p.finish.tool_id.0)
+        };
+        let wide = pocket(60.0, 40.0, 6.0);
+        assert_eq!(plan(&tools, &wide), (3, 3));
+        // Too deep for those made for it.
+        let deep = pocket(60.0, 40.0, 20.0);
+        assert_eq!(plan(&tools, &deep), (2, 2));
+        // None for it, none for all.
+        assert_eq!(plan(&tools[..2], &wide), (2, 2));
+        assert_eq!(plan(&tools[..1], &wide), (1, 1));
+        // Contour and slot.
+        let pick = |tools: &[CuttingToolSpec], k, f: &CamFeature| pick_tool(tools, k, f, None).map(|t| t.0);
+        assert_eq!(pick(&tools, OperationKind::ContourMilling, &pocket(60.0, 40.0, 6.0)), Some(3));
+        let slot = CamFeature::slot(FeatureId(3), "Nut", BodyId(1), Vec::new(), DVec3::new(0.0, 0.0, 10.0), DVec3::X, 53.0, 12.0, 6.0, None, 1.0);
+        assert_eq!(pick(&tools, OperationKind::SlotMilling, &slot), Some(3));
+        // A ball made for it is no reason to leave a flat one.
+        let ball = CuttingToolSpec { kind: ToolKind::BallMill, ..tool(5, 6.0, 15.0, WorkFit::Meant) };
+        assert_eq!(pick(&[tools[1].clone(), ball], OperationKind::ContourMilling, &wide), Some(2));
+        // A hole keeps the drill of its size.
+        let mut hole = pocket(6.0, 6.0, 10.0);
+        hole.kind = FeatureKind::Hole;
+        let drill = CuttingToolSpec::drill(ToolId(9), "Drill 6", 6.0);
+        assert_eq!(pick(&[tools[2].clone(), drill], OperationKind::Drilling, &hole), Some(9));
     }
 
     /// A slanted slot is as narrow as it is across, not as its box: the

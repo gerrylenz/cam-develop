@@ -2033,3 +2033,49 @@ fn the_auto_plan_takes_own_tools_that_are_there() {
     assert_eq!(new.len(), 1, "{}", s.status);
     assert!(!used(&s).is_empty() && used(&s).iter().all(|n| own.contains(n)), "{:?}", used(&s));
 }
+
+/// 2027-01-01: the auto plan mills with tools for the material of the stock;
+/// without one with those for all; another material's only where there is no
+/// other, and says so.
+#[test]
+fn the_auto_plan_takes_tools_for_the_material() {
+    use crate::cam::tool::ToolKind;
+    use crate::cam::tool_library::Material;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _) = plate(dir.path(), MachineProcess::Milling, None);
+    commands::create_stock_from_spec(&mut s).unwrap();
+    // Own ones: each end mill of the table for wood, for alu and for all.
+    let all: Vec<String> = s.cam.tool_library.tools.iter().filter(|t| t.kind == ToolKind::EndMill).map(|t| t.name.clone()).collect();
+    for name in &all {
+        for of in ["Holz", "Aluminium", ""] {
+            let n = s.cam.tool_library.tools.iter().find(|t| !t.own && t.name == *name).unwrap().number;
+            let n = s.cam.tool_library.copy_to_own(n).unwrap();
+            let t = s.cam.tool_library.find_mut(n).unwrap();
+            t.name = format!("{name} {of} DLC");
+            t.description.clear();
+        }
+    }
+    let mills = |s: &AppState| -> Vec<String> {
+        let tools = s.cam_engine.operations.iter().filter_map(|o| s.cam.tools.get(&o.tool_id?));
+        tools.filter(|t| t.kind == ToolKind::EndMill).map(|t| t.name.clone()).collect()
+    };
+    for (m, of) in [(Material::Al7075, "Aluminium"), (Material::Plywood, "Holz")] {
+        s.set_workpiece_material(m);
+        plan(&mut s);
+        let used = mills(&s);
+        assert!(!used.is_empty() && used.iter().all(|n| n.contains(of)), "{m:?}: {used:?}");
+        assert!(s.cam_engine.operations.iter().all(|o| o.toolpath_id.is_some()), "{m:?}");
+    }
+    s.set_workpiece_material(Material::Copper);
+    plan(&mut s);
+    let used = mills(&s);
+    assert!(!used.is_empty() && used.iter().all(|n| !n.contains("Alu") && !n.contains("Holz")), "{used:?}");
+    // Only tools for other materials left.
+    for t in s.cam.tool_library.tools.iter_mut().filter(|t| t.own && !t.name.contains("Holz")) {
+        t.available = false;
+    }
+    run(&mut s, "plan.auto");
+    let used = mills(&s);
+    assert!(!used.is_empty() && used.iter().all(|n| n.contains("Holz")), "{used:?}");
+    assert!(s.status.contains(Material::Copper.label()), "{}", s.status);
+}
