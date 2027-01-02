@@ -977,7 +977,8 @@ Reihenfolge und nimmt die nächste Gruppe erst, wenn in der davor keines passt:
 
 Der Werkstoff geht vor der Größe: Ein Alu-Fräser Ø 6 mm kommt vor einem Fräser
 Ø 12 mm für alle Werkstoffe. Bei Bohrungen zählt zuerst der Durchmesser, beim
-Gravieren zuerst die Form.
+Gravieren zuerst die Form. Zum Fasen nimmt das Programm immer zuerst einen
+Fasenfräser. Ein Gravierstichel kommt nur dran, wenn kein Fasenfräser passt.
 
 Wählst du eine Bearbeitung selbst, nimmt das Programm zuerst ein vorhandenes
 eigenes Werkzeug und sonst ein anderes eigenes. Im Fenster der Operation

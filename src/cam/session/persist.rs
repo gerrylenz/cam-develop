@@ -188,7 +188,8 @@ impl CamSession {
             // (Not stored; a tool of that number with another name is another.)
             let listed = self.tool_library.tools.iter().find(|t| u64::from(t.number) == tool.id.0 && t.name == tool.name);
             let work_fit = listed.map_or_else(Default::default, |t| t.work_fit(self.library_material));
-            self.tools.insert(tool.id, crate::cam::tool::CuttingToolSpec { work_fit, ..tool.clone() });
+            let engraving_point = listed.map_or(tool.kind == crate::cam::tool::ToolKind::ChamferMill && tool.flutes == 1, |t| t.is_engraving_point());
+            self.tools.insert(tool.id, crate::cam::tool::CuttingToolSpec { work_fit, engraving_point, ..tool.clone() });
         }
 
         let max_tid = project

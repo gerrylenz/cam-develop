@@ -397,6 +397,10 @@ pub struct CuttingToolSpec {
     /// stored: the material may change).
     #[serde(skip)]
     pub work_fit: WorkFit,
+    /// A chamfer mill that is an engraving point (from the tool table, never
+    /// stored): for chamfers it comes after the real chamfer mills.
+    #[serde(skip)]
+    pub engraving_point: bool,
 }
 
 /// How a tool suits the work material, best first. The choice of a tool
@@ -565,6 +569,7 @@ impl CuttingToolSpec {
             thread_rows: 1,
             centre: None,
             work_fit: WorkFit::General,
+            engraving_point: false,
         }
     }
 
@@ -598,6 +603,7 @@ impl CuttingToolSpec {
             thread_rows: 1,
             centre: None,
             work_fit: WorkFit::General,
+            engraving_point: false,
         }
     }
 
@@ -631,6 +637,7 @@ impl CuttingToolSpec {
             thread_rows: 1,
             centre: None,
             work_fit: WorkFit::General,
+            engraving_point: false,
         }
     }
 

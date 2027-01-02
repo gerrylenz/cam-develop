@@ -954,7 +954,8 @@ and takes the next group only if none in the one before fits:
 
 Material comes before size: an aluminium cutter Ø 6 mm comes before a cutter
 Ø 12 mm for all materials. For holes the diameter counts first, for engraving the
-shape.
+shape. For chamfers the program always takes a chamfer mill first. An engraving point only
+gets its turn when no chamfer mill fits.
 
 If you choose a machining method yourself, the program first takes an own tool
 that is available, otherwise another own one. In the window of the operation you

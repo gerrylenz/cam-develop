@@ -1262,6 +1262,7 @@ impl LibraryTool {
             thread_rows: if kind == ToolKind::ThreadMill { self.thread_rows.max(1) } else { 1 },
             centre: centre.map(|c| c.0),
             work_fit: Default::default(),
+            engraving_point: self.is_engraving_point(),
         }
     }
 }

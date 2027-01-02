@@ -114,6 +114,16 @@ pub fn chamfer_cut(
     })
 }
 
+/// The auto plan's tool for a chamfer: one that cuts it (angle, flute,
+/// effective Ø), a real chamfer mill before an engraving point, then the one
+/// that suits the work material, then the smallest.
+pub fn pick<'a>(tools: &'a [CuttingToolSpec], geom: Option<&ChamferGeom>) -> Option<&'a CuttingToolSpec> {
+    let params = ChamferParams::default();
+    tools.iter().filter(|t| chamfer_cut(t, &params, geom).is_ok()).min_by(|a, b| {
+        (a.engraving_point, a.work_fit).cmp(&(b.engraving_point, b.work_fit)).then(a.diameter.total_cmp(&b.diameter)).then(a.id.0.cmp(&b.id.0))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +155,57 @@ mod tests {
         let t = 30f64.to_radians().tan();
         assert!((c.height - 0.5 / t).abs() < 1e-12);
         assert!((c.offset - 0.2 * t).abs() < 1e-12);
+    }
+
+    /// 2027-01-02 (the user's table): the Ø3.175 engraving point of 90° was
+    /// taken for being the smallest.
+    #[test]
+    fn a_chamfer_mill_comes_before_an_engraving_point() {
+        use crate::cam::tool::WorkFit;
+        let of = |id: u64, d: f64, tip: f64, engraving_point: bool, work_fit: WorkFit| CuttingToolSpec {
+            id: ToolId(id),
+            engraving_point,
+            work_fit,
+            ..tool(90.0, tip, d, 4.0)
+        };
+        let point = of(64, 3.175, 0.2, true, WorkFit::General);
+        let (d4, d6) = (of(81, 4.0, 0.0, false, WorkFit::General), of(82, 6.0, 0.0, false, WorkFit::General));
+        let picked = |tools: &[CuttingToolSpec]| pick(tools, None).map(|t| t.id.0);
+        assert_eq!(picked(&[point.clone(), d6.clone(), d4.clone()]), Some(81));
+        // Made for the material counts among chamfer mills, not across.
+        let meant = CuttingToolSpec { work_fit: WorkFit::Meant, ..d6.clone() };
+        assert_eq!(picked(&[point.clone(), d4.clone(), meant]), Some(82));
+        let point_meant = CuttingToolSpec { work_fit: WorkFit::Meant, ..point.clone() };
+        assert_eq!(picked(&[point_meant, d4.clone()]), Some(81));
+        // Only the engraving point, or only it has the angle.
+        assert_eq!(picked(&[point.clone()]), Some(64));
+        let wrong = CuttingToolSpec { tip_angle_deg: Some(60.0), ..d4 };
+        let model = ChamferGeom { model_width: Some(0.5), model_half_angle_deg: Some(45.0), part_inside: true, open: false };
+        assert_eq!(pick(&[point, wrong], Some(&model)).map(|t| t.id.0), Some(64));
+    }
+
+    /// The tool table says which chamfer mills are engraving points.
+    #[test]
+    fn the_table_marks_engraving_points() {
+        let mut lib = crate::cam::tool_library::ToolLibrary::default();
+        let base = lib.tools[0].clone();
+        let of = |number: u32, diameter: f64, flutes: u32, engraving: Option<bool>| crate::cam::tool_library::LibraryTool {
+            number,
+            diameter,
+            flutes,
+            engraving,
+            kind: ToolKind::ChamferMill,
+            tip_diameter: 0.2,
+            tip_angle_deg: 90.0,
+            flute_length: 4.0,
+            ..base.clone()
+        };
+        // One flute is an engraving point, unless the table says otherwise.
+        lib.tools = vec![of(64, 3.175, 1, None), of(81, 4.0, 3, None), of(82, 6.0, 1, Some(false)), of(83, 3.0, 3, Some(true))];
+        let specs = lib.to_session_tools(crate::cam::work_material::Material::default());
+        let points: Vec<u64> = specs.iter().filter(|s| s.engraving_point).map(|s| s.id.0).collect();
+        assert_eq!(points, [64, 83]);
+        assert_eq!(pick(&specs, None).map(|t| t.id.0), Some(81));
     }
 
     #[test]

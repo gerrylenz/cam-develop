@@ -2267,15 +2267,8 @@ pub fn plan_automatic(input: AutoPlanInput<'_>, ids: &mut IdGenerator) -> AutoPl
             // Gewindebohren: a tap of the hole's thread; none → a finding.
             tap_thread_of(feat).and_then(|s| tap_for(input.tools, feat, &s)).map(|t| t.id)
         } else if kind == OperationKind::Chamfering {
-            // Fasen: the smallest chamfer mill that cuts this chamfer (angle,
-            // flute, effective Ø); none → a finding, no substitute tool.
-            let params = crate::cam::operations::ChamferParams::default();
-            input
-                .tools
-                .iter()
-                .filter(|t| crate::cam::chamfer::chamfer_cut(t, &params, feat.chamfer.as_ref()).is_ok())
-                .min_by(|a, b| a.work_fit.cmp(&b.work_fit).then(a.diameter.total_cmp(&b.diameter)).then(a.id.0.cmp(&b.id.0)))
-                .map(|t| t.id)
+            // Fasen: none that cuts this chamfer → a finding, no substitute tool.
+            crate::cam::chamfer::pick(input.tools, feat.chamfer.as_ref()).map(|t| t.id)
         } else {
             pick_tool(input.tools, kind, feat, max_d)
         };

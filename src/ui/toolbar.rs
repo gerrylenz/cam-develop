@@ -744,8 +744,8 @@ pub fn ribbon_layout(tab: RibbonTab) -> &'static [(&'static str, &'static [&'sta
             ),
             ("toolbar.section.milling_3d", &["strat.rough3d", "strat.rough3d_part", "strat.steps", "strat.3d", "strat.pencil"]),
             ("toolbar.section.milling_4axis", &["strat.side_face", "strat.mantle", "strat.turning", "strat.round_mesh", "strat.tube_end", "strat.wrap", "strat.wrap_vcarve", "strat.wrap_engrave"]),
-            ("toolbar.section.holes", &["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap"]),
-            ("toolbar.section.edges", &["strat.chamfer", "strat.engrave", "strat.vcarve"]),
+            ("toolbar.section.holes", &["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap", "strat.chamfer"]),
+            ("toolbar.section.engraving", &["strat.engrave", "strat.vcarve"]),
             // Adding and removing operations: far right (2026-12-18),
             // "Bahnen" is the first tile. Setups: „+“ and „×“ at their tabs
             // in the browser (2026-12-24).
@@ -1768,7 +1768,7 @@ mod tests {
         drag(&mut s, slot, Pos2::new(10.0, 700.0), false);
         let new = ["strat.slot", "strat.stock", "strat.adaptive", "strat.pocket", "strat.face", "strat.contour"];
         assert_eq!(shown(&mut s, &group), new);
-        let holes = ["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap"];
+        let holes = ["strat.center", "strat.drill", "strat.ream", "strat.thread", "strat.tap", "strat.chamfer"];
         assert_eq!(shown(&mut s, &holes), holes);
         // Kept over a restart as the settings store it.
         let text = serde_json::to_string(&s.ribbon_order).unwrap();
