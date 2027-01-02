@@ -363,8 +363,8 @@ anlegen.
   - Helixbohren mit einem Fräser, wenn kein passender Bohrer da ist
   - Sacklöcher mit flachem Boden: nach dem Bohren die Bohrerspitze mit einem
     Schaftfräser plan gefräst
-- **Zentrieren:** mit dem Zentrierbohrer so tief, bis der Kegel so breit ist
-  wie die Bohrung (höchstens der Ø des Zentrierbohrers) oder bis zur
+- **Zentrieren:** mit dem Zentrierbohrer auf Zapfenlänge plus 0,5 mm Kegel, ohne
+  Zapfen so tief, bis der Kegel so breit ist wie die Bohrung, oder bis zur
   eingestellten Tiefe, als G81. Als eigene Operation auf markierte Bohrungen,
   oder mit „Vor dem Bohren zentrieren“ (Setup → Maschine) für jede Bohrung,
   die mit einem Bohrer gebohrt wird – alle nacheinander vor dem Bohren.

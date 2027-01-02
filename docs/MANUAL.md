@@ -160,9 +160,11 @@ data, the NC program and the collision check.
   `G83_PECK_CLEARANCE` from the INI file. This value must be greater than 0
   and smaller than the peck.
 - **Centre drilling:** "Centre drill before drilling". The auto plan then puts
-  an operation with the centre drill before the drilling. The cone becomes as
-  wide as the hole, at most as wide as the centre drill. The tip does not go
-  deeper than the hole. Holes that are milled out are not centred. Applies to
+  an operation with the centre drill before the drilling. It goes in with
+  the pilot and 0.5 mm of the cone, which is enough to keep the drill from
+  wandering. Without a pilot the cone becomes as wide as the hole, at most as
+  wide as the tool. The tip does not go deeper than the hole. You can enter
+  another depth in the operation. Holes that are milled out are not centred. Applies to
   the next planning.
 - **Outer contour:** when the outer contour of the part is milled. As long as
   it is missing, the part sits firmly in the stock.

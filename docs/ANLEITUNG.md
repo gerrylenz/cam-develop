@@ -161,9 +161,11 @@ Schnittwerte, das NC-Programm und die Kollisionsprüfung.
   aus der INI-Datei zurück. Dieser Wert muss größer als 0 und kleiner als die
   Zustellung sein.
 - **Zentrieren:** „Vor dem Bohren zentrieren“. Der Auto-Plan setzt dann vor
-  das Bohren eine Operation mit dem Zentrierbohrer. Der Kegel wird so breit wie
-  die Bohrung, höchstens so breit wie der Zentrierbohrer. Die Spitze geht nicht
-  tiefer als die Bohrung. Ausgefräste Bohrungen werden nicht zentriert. Gilt beim
+  das Bohren eine Operation mit dem Zentrierbohrer. Er geht mit dem
+  Zapfen und 0,5 mm vom Kegel hinein, das reicht, damit der Bohrer nicht
+  verläuft. Ohne Zapfen wird der Kegel so breit wie die Bohrung, höchstens so
+  breit wie das Werkzeug. Die Spitze geht nicht tiefer als die Bohrung. Eine
+  andere Tiefe trägst du in der Operation ein. Ausgefräste Bohrungen werden nicht zentriert. Gilt beim
   nächsten Planen.
 - **Außenkontur:** Wann die Außenkontur des Teils gefräst wird. Solange sie
   fehlt, sitzt das Teil fest im Rohteil.

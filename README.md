@@ -347,8 +347,9 @@ be edited, excluded or added by hand in the browser.
   - helical boring with an end mill when no suitable drill is available
   - blind holes with a flat bottom: the drill point milled flat with an end
     mill after drilling
-- **Centre drilling:** with the centre drill until the cone is as wide as
-  the hole (at most the centre drill Ø) or to the depth set, as G81. As an
+- **Centre drilling:** with the centre drill to the pilot length plus 0.5 mm of
+  the cone, without a pilot until the cone is as wide as the hole, or to the
+  depth set, as G81. As an
   operation of its own on marked holes, or with "Centre drill before
   drilling" (Setup → Machine) for every hole drilled with a drill, all of
   them in a row before the drilling. Holes milled out get none.
